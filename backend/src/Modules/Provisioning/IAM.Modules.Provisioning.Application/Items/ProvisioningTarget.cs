@@ -31,7 +31,14 @@ public enum StepStatus
 }
 
 /// <summary>A step's outcome: a status and the target's short code, never message text.</summary>
-public sealed record StepResult(StepStatus Status, string? Code);
+public sealed record StepResult(StepStatus Status, string? Code)
+{
+    /// <summary>
+    /// Whether the target answered from its own record of an earlier attempt, without changing anything now (DL-109). The runner
+    /// takes such an answer only for a step that may have run before.
+    /// </summary>
+    public bool Replayed { get; init; }
+}
 
 /// <summary>Step codes a target gives that the runner acts on itself.</summary>
 public static class StepCodes
@@ -41,6 +48,28 @@ public static class StepCodes
     /// the change was made is unknown and no retry or read settles it: the item stops for a person.
     /// </summary>
     public const string LedgerDamaged = "LedgerDamaged";
+
+    /// <summary>The code of a removal the runner skipped because another item still holds the access (DL-100).</summary>
+    public const string KeptForOtherItem = "KeptForOtherItem";
+
+    /// <summary>The runner's code for a create or entitlement add whose outcome stayed unknown (DL-101).</summary>
+    public const string OutcomeUnknown = "OutcomeUnknown";
+
+    /// <summary>The runner's code for a call to the target that broke off (DL-102).</summary>
+    public const string CallFailed = "CallFailed";
+
+    /// <summary>The runner's code for an answer it can't take as given: a target used one of the runner's own codes (DL-109).</summary>
+    public const string InvalidResponse = "InvalidResponse";
+
+    /// <summary>
+    /// The codes only the runner gives (DL-109): it acts on them by value (an undo doesn't read back a step it kept for another
+    /// item), so a target that answers with one is not believed. <see cref="LedgerDamaged"/> is a target's word only with
+    /// <see cref="StepStatus.Unknown"/>.
+    /// </summary>
+    public static readonly IReadOnlySet<string> RunnerOnly = new HashSet<string>(StringComparer.Ordinal)
+    {
+        KeptForOtherItem, OutcomeUnknown, CallFailed, InvalidResponse, LedgerDamaged,
+    };
 }
 
 /// <summary>

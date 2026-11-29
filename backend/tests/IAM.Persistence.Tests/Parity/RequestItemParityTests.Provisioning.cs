@@ -295,8 +295,13 @@ public sealed partial class RequestItemParityTests
         (await restarted.ExecuteAsync(operation with { Attributes = new Dictionary<string, string?> { ["sAMAccountName"] = "other" } }, Ct))
             .ShouldSatisfyAllConditions(r => r.Status.ShouldBe(OperationStatus.Rejected), r => r.Code.ShouldBe(ResultCodes.OperationIdReused));
 
-        // The first record stands.
-        await ledger.RecordAsync(new LedgerEntry(operation.OperationId, new string('b', 64), new OperationResult(operation.OperationId, OperationStatus.Rejected, "X")), Ct);
+        // The first record stands. The same record again is ignored; a different one (DL-109) is refused, never passed over.
+        var stored = (await ledger.FindAsync(operation.OperationId, Ct))!;
+        await ledger.RecordAsync(stored with { Result = stored.Result with { Replayed = false } }, Ct);
+        await Should.ThrowAsync<LedgerConflictException>(() =>
+            ledger.RecordAsync(new LedgerEntry(operation.OperationId, new string('b', 64), new OperationResult(operation.OperationId, OperationStatus.Rejected, "X")), Ct));
+        await Should.ThrowAsync<LedgerConflictException>(() =>
+            ledger.RecordAsync(stored with { Result = stored.Result with { Status = OperationStatus.AlreadyInState } }, Ct));
         (await ledger.FindAsync(operation.OperationId, Ct))!.Result.Status.ShouldBe(OperationStatus.Applied);
 
         // A failure is never stored (DL-105, DL-106): the ledger refuses to write one, and so does the database itself, so no

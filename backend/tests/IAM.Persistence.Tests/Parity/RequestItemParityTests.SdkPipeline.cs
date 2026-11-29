@@ -248,6 +248,206 @@ public sealed partial class RequestItemParityTests
         }
     }
 
+    [Fact]
+    public async Task ALedgerRowForACreateThatWasNeverSentIsDamageNotACreatedAccount()
+    {
+        // DL-109: someone else's account is already at the name, as asked. A well-formed row, with the right fingerprint, that no
+        // call to this directory wrote (here: the same create run on another directory that shares the ledger, as anyone who can
+        // write the ledger could forge it) would make the create "applied", and the final read would match that account. The
+        // SDK replays it, but the create was never sent before, so the runner takes it as damage: the account isn't taken as the
+        // item's, and nothing is done to it.
+        var (item, name, _, group) = await PlannedNewAccountAsync();
+        var (_, planned) = await PlannedAsync(item);
+        var create = StepOf(planned.Single(s => s.Step == 1));
+        var ledger = new InMemoryOperationLedger();
+        var elsewhere = SharedLedgerMock(group, ledger);
+        (await new ConnectorTarget(elsewhere).RunAsync(create, Ct)).Status.ShouldBe(StepStatus.Done);
+        var mock = SharedLedgerMock(group, ledger);
+        (await new ConnectorTarget(mock).RunAsync(create with { OperationId = Guid.CreateVersion7() }, Ct)).Status.ShouldBe(StepStatus.Done, "someone else's account");
+        var account = new ObjectRef(ObjectTypes.Account, $"CN={name},{AccountContainer}");
+        var before = (await mock.ReadAsync(account, Ct))!;
+
+        (await RunAsync(item, new ConnectorTarget(mock))).ShouldBeTrue();
+
+        var (failed, steps) = await PlannedAsync(item);
+        failed.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Failed), i => i.Problem.ShouldBe(ProvisioningRunner.LedgerDamaged), i => i.RecordedAccountId.ShouldBeNull());
+        steps.Single(s => s.Step == 1).ResultCode.ShouldBe(ProvisioningRunner.LedgerDamaged);
+        steps.ShouldNotContain(s => s.Step == 2 && s.State != ProvisioningState.Planned, "nothing after the create ran");
+        (await mock.ReadAsync(account, Ct))!.ShouldSatisfyAllConditions(
+            a => a.Enabled.ShouldBe(before.Enabled, "the account was left as it was"), a => a.Links.Count.ShouldBe(before.Links.Count, "the account was left as it was"));
+        (await FinalAuditAsync(item)).ShouldSatisfyAllConditions(p => p["step"].ShouldBe("1"), p => p["code"].ShouldBe(ProvisioningRunner.LedgerDamaged));
+    }
+
+    [Fact]
+    public async Task AReplayOfAnAddThatWasNeverSentIsDamage()
+    {
+        // DL-109: on an existing account, the add's first attempt is answered from a ledger: no call ever sent it, so the row is
+        // not this item's change. The item fails for a person and nothing is undone.
+        var item = await PlannedExistingAsync();
+        var probe = new StepProbeTarget(onRun: _ => Task.FromResult(new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true }));
+        (await RunAsync(item, probe, new MovingClock(DateTimeOffset.UtcNow))).ShouldBeTrue();
+
+        probe.Reads.ShouldBe(0);
+        probe.Removes.ShouldBe(0);
+        var (failed, steps) = await PlannedAsync(item);
+        failed.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Failed), i => i.Problem.ShouldBe(ProvisioningRunner.LedgerDamaged));
+        steps.Single(s => s.Action == ProvisioningPlanner.EntitlementAdd).ResultCode.ShouldBe(ProvisioningRunner.LedgerDamaged);
+    }
+
+    [Theory]
+    [InlineData(StepStatus.Retry)]
+    [InlineData(StepStatus.Unknown)]
+    public async Task AReplayOfTheAddThatWaitedLastTimeIsTaken(StepStatus first)
+    {
+        // DL-109: the add waited (failed for now, or its outcome unknown); the next run's attempt is answered from the ledger.
+        // That step was sent before, so the replay is its own earlier change and the item succeeds. (With Unknown the add is
+        // also marked unsettled, which lets the replay through on its own; Retry is the case for "the step that waited".)
+        var item = await PlannedExistingAsync();
+        var clock = new MovingClock(DateTimeOffset.UtcNow);
+        var calls = 0;
+        var probe = new StepProbeTarget(
+            onRun: _ => Task.FromResult(++calls == 1
+                ? new StepResult(first, ResultCodes.Throttled)
+                : new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true }),
+            onRead: _ => Task.FromResult<bool?>(calls == 1 ? null : true));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Planned, "the add waits");
+
+        clock.Advance(TimeSpan.FromHours(1));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Succeeded);
+    }
+
+    [Fact]
+    public async Task AReplayOfALaterStepThatWaitedLastTimeIsTaken()
+    {
+        // DL-109: on a new account the enable (step 3, not one the ledger settles) broke off and a read couldn't confirm it, so it
+        // waited. The next run reaches it first, and its answer from the ledger is its own earlier change: the item succeeds.
+        var (item, _, _, _) = await PlannedNewAccountAsync();
+        var clock = new MovingClock(DateTimeOffset.UtcNow);
+        var enables = 0;
+        var probe = new StepProbeTarget(
+            onRun: step => Task.FromResult(step.Action != ProvisioningPlanner.AccountEnable
+                ? new StepResult(StepStatus.Done, ProvisioningPlanner.Applied)
+                : ++enables == 1
+                    ? new StepResult(StepStatus.Unknown, ResultCodes.TimedOut)
+                    : new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true }),
+            onRead: step => Task.FromResult<bool?>(step.Action == ProvisioningPlanner.AccountEnable && enables == 1 ? false : true));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Planned, "the enable waits");
+
+        clock.Advance(TimeSpan.FromHours(1));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Succeeded);
+    }
+
+    [Fact]
+    public async Task AReplayOfAStepAfterTheOneThatWaitedIsDamage()
+    {
+        // DL-109: on a new account the create waited; the next run's create succeeds, and the add after it, never sent before, is
+        // answered from a ledger. Only the first step a later run reaches may be its own earlier change: this is damage.
+        var (item, _, _, _) = await PlannedNewAccountAsync();
+        var clock = new MovingClock(DateTimeOffset.UtcNow);
+        var creates = 0;
+        var probe = new StepProbeTarget(onRun: step => Task.FromResult(step.Action switch
+        {
+            ProvisioningPlanner.AccountCreate => ++creates == 1
+                ? new StepResult(StepStatus.Retry, ResultCodes.Throttled)
+                : new StepResult(StepStatus.Done, ProvisioningPlanner.Applied),
+            ProvisioningPlanner.EntitlementAdd => new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true },
+            _ => new StepResult(StepStatus.Done, ProvisioningPlanner.Applied),
+        }));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Planned, "the create waits");
+
+        clock.Advance(TimeSpan.FromHours(1));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        var (failed, steps) = await PlannedAsync(item);
+        failed.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Failed), i => i.Problem.ShouldBe(ProvisioningRunner.LedgerDamaged));
+        steps.Single(s => s.Step == 2).ResultCode.ShouldBe(ProvisioningRunner.LedgerDamaged);
+    }
+
+    [Fact]
+    public async Task AReplayAfterAWaitThatSentNothingIsStillTaken()
+    {
+        // DL-109, a known gap (R-040): the existing account couldn't be read, so the item waited before any step was sent. That
+        // counts an attempt, so the next run takes a replay of its first step as the step that waited, though nothing sent it.
+        // This pins the current rule; a per-step "sent" mark (with the keyed fingerprint) is what would make it damage.
+        var item = await PlannedExistingAsync();
+        var clock = new MovingClock(DateTimeOffset.UtcNow);
+        var reads = 0;
+        var probe = new StepProbeTarget(
+            onRun: _ => Task.FromResult(new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true }),
+            onExists: () => Task.FromResult<bool?>(++reads == 1 ? null : true));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        (await PlannedAsync(item)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Planned), i => i.Attempts.ShouldBe(1));
+
+        clock.Advance(TimeSpan.FromHours(1));
+        (await RunAsync(item, probe, clock)).ShouldBeTrue();
+        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Succeeded);
+    }
+
+    [Fact]
+    public async Task AnUndoThatSaysItKeptTheAccessForAnotherItemIsStillReadBack()
+    {
+        // DL-109: only the runner keeps a removal for another item, and it doesn't read back a removal it kept. A target that
+        // answers a removal with that code is not believed: the removal is unknown, the read finds the access still there, and the
+        // undo isn't done.
+        var item = await PlannedExistingAsync();
+        var probe = new StepProbeTarget(
+            onRun: step => Task.FromResult(step.Action == ProvisioningPlanner.EntitlementRemove
+                ? new StepResult(StepStatus.Done, ProvisioningRunner.KeptForOtherItem)
+                : new StepResult(StepStatus.Done, ProvisioningPlanner.Applied)),
+            onRead: step => Task.FromResult<bool?>(false));
+        (await RunAsync(item, probe, new MovingClock(DateTimeOffset.UtcNow))).ShouldBeTrue();
+
+        probe.Removes.ShouldBe(1);
+        var (waiting, steps) = await PlannedAsync(item);
+        var remove = steps.Single(s => s.Action == ProvisioningPlanner.EntitlementRemove);
+        remove.ShouldSatisfyAllConditions(s => s.State.ShouldNotBe(ProvisioningState.Succeeded), s => s.ResultCode.ShouldNotBe(ProvisioningRunner.KeptForOtherItem));
+        waiting.State.ShouldNotBe(ProvisioningState.Failed, "the undo isn't done while the access is there");
+    }
+
+    [Theory]
+    [InlineData(StepStatus.Done, StepStatus.Unknown)]
+    [InlineData(StepStatus.Rejected, StepStatus.Rejected)]
+    public async Task AStepAnsweredInTheRunnersOwnCodesIsAnInvalidResponse(StepStatus answered, StepStatus taken)
+    {
+        // DL-109: a target can't answer a step in a code only the runner gives (here OutcomeUnknown); a success that does is
+        // unknown, and the code becomes InvalidResponse.
+        var item = await PlannedExistingAsync();
+        var probe = new StepProbeTarget(
+            onRun: _ => Task.FromResult(new StepResult(answered, ProvisioningRunner.OutcomeUnknown)),
+            onRead: _ => Task.FromResult<bool?>(null));
+        (await RunAsync(item, probe, new MovingClock(DateTimeOffset.UtcNow))).ShouldBeTrue();
+
+        var (_, steps) = await PlannedAsync(item);
+        var add = steps.Single(s => s.Action == ProvisioningPlanner.EntitlementAdd);
+        if (taken == StepStatus.Unknown)
+        {
+            add.ShouldSatisfyAllConditions(s => s.Unsettled.ShouldBeTrue("a success in the runner's code is an unknown outcome"), s => s.State.ShouldBe(ProvisioningState.Planned));
+        }
+        else
+        {
+            add.ShouldSatisfyAllConditions(s => s.State.ShouldBe(ProvisioningState.Failed), s => s.ResultCode.ShouldBe(StepCodes.InvalidResponse));
+        }
+    }
+
+    /// <summary>A mock directory over a ledger it shares with others (DL-109).</summary>
+    private static MockActiveDirectoryConnector SharedLedgerMock(string group, IOperationLedger ledger)
+    {
+        var mock = new MockActiveDirectoryConnector(ConnectorSettings.Default, ledger, "DC=corp,DC=test");
+        mock.AddContainer("Users");
+        mock.AddGroup(group["CN=".Length..group.IndexOf(',', StringComparison.Ordinal)], mock.AddContainer("Groups"));
+        return mock;
+    }
+
+    /// <summary>A stored step as the runner hands it to a target.</summary>
+    private static TargetStep StepOf(ProvisioningOperation o) => new(
+        o.Id, o.Action, o.TargetType, o.TargetId, o.RelatedType, o.RelatedId,
+        System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string?>>(o.Attributes) ?? []);
+
     /// <summary>A mock directory over the durable ledger, whose stored record of one operation is damaged (DL-108).</summary>
     private static MockActiveDirectoryConnector DurableMock(string group, Guid damaged, out ServiceProvider services)
     {
@@ -313,7 +513,8 @@ public sealed partial class RequestItemParityTests
     }
 
     /// <summary>A target whose writes and reads are answered by callbacks (by default: applied, and matching); counts them.</summary>
-    private sealed class StepProbeTarget(Func<TargetStep, Task<StepResult>>? onRun = null, Func<TargetStep, Task<bool?>>? onRead = null) : IProvisioningTarget
+    private sealed class StepProbeTarget(
+        Func<TargetStep, Task<StepResult>>? onRun = null, Func<TargetStep, Task<bool?>>? onRead = null, Func<Task<bool?>>? onExists = null) : IProvisioningTarget
     {
         public int Reads { get; private set; }
 
@@ -335,6 +536,7 @@ public sealed partial class RequestItemParityTests
             return onRead?.Invoke(operation) ?? Task.FromResult<bool?>(true);
         }
 
-        public Task<bool?> ExistsAsync(string objectType, string id, CancellationToken cancellationToken) => Task.FromResult<bool?>(true);
+        public Task<bool?> ExistsAsync(string objectType, string id, CancellationToken cancellationToken) =>
+            onExists?.Invoke() ?? Task.FromResult<bool?>(true);
     }
 }
