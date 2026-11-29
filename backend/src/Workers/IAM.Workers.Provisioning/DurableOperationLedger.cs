@@ -1,6 +1,7 @@
 using IAM.Connectors.Sdk;
 using IAM.Modules.Provisioning.Application.Items;
 using IAM.Modules.Provisioning.Domain.Items;
+using IAM.Modules.Provisioning.Infrastructure.Items;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace IAM.Workers.Provisioning;
@@ -55,6 +56,16 @@ public sealed class DurableOperationLedger(IServiceScopeFactory scopes, TimeProv
         var mac = keyring.Sign(entry.OperationId, entry.Fingerprint, status, entry.Result.Code);
         var record = OperationLedgerRecord.Create(entry.OperationId, entry.Fingerprint, status, entry.Result.Code, keyring.ActiveKeyId, mac, clock.GetUtcNow());
         using var scope = scopes.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<IProvisioningLedger>().RecordAsync(record, cancellationToken).ConfigureAwait(false);
+        var store = scope.ServiceProvider.GetRequiredService<IProvisioningLedger>();
+        await store.RecordAsync(record, cancellationToken).ConfigureAwait(false);
+
+        // The store lets an earlier record that says the same stand (DL-109). Only one this worker could have signed may stand
+        // (DL-110): an unsigned copy a login slipped in first would leave this outcome unsigned and turn its replay into damage
+        // later, so the tampering is reported now. A signature is checked, never compared: a takeover may sign with another key.
+        var stored = await store.FindAsync(entry.OperationId, cancellationToken).ConfigureAwait(false);
+        if (stored is null || !keyring.Verify(stored.KeyId, stored.Mac, stored.OperationId, stored.Fingerprint, stored.Status, stored.Code))
+        {
+            throw new LedgerConflictException();
+        }
     }
 }

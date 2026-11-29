@@ -50,9 +50,9 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                 table: "operation_ledger",
                 sql: "\"mac\" <> '' AND \"mac\" = btrim(\"mac\")");
 
-            // DL-110: a row is signed by the worker or not at all (a row from before DL-110 stays, and is never trusted). The
-            // signature itself is checked by the worker, with a key the database never holds.
-            migrationBuilder.Sql(@"ALTER TABLE provisioning.operation_ledger ADD CONSTRAINT ck_operation_ledger_signed CHECK ((key_id IS NULL AND mac IS NULL) OR (key_id ~ '^[0-9A-Za-z._-]{1,32}$' AND mac ~ '^[0-9a-f]{64}$'));");
+            // DL-110: a row is signed by the worker or not at all (a row from before DL-110 stays, and is never trusted). Both columns
+            // are tested for NULL explicitly: a CHECK that comes out NULL passes. The signature itself is checked by the worker, with a key the database never holds.
+            migrationBuilder.Sql(@"ALTER TABLE provisioning.operation_ledger ADD CONSTRAINT ck_operation_ledger_signed CHECK ((key_id IS NULL AND mac IS NULL) OR (key_id IS NOT NULL AND key_id ~ '^[0-9a-z-]{1,32}$' AND mac IS NOT NULL AND mac ~ '^[0-9a-f]{64}$'));");
 
             // DL-110: a step handed to the target stays marked, so no login can make a sent step look never sent, or the reverse
             // once it is set.

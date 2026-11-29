@@ -523,6 +523,8 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                         {
                             t.HasTrigger("tr_provisioning_operation_guarded");
 
+                            t.HasTrigger("tr_provisioning_operation_sent");
+
                             t.HasCheckConstraint("ck_provisioning_operation_action_code", "\"action\" <> '' AND \"action\" = btrim(\"action\")");
 
                             t.HasCheckConstraint("ck_provisioning_operation_related_type_code", "\"related_type\" <> '' AND \"related_type\" = btrim(\"related_type\")");

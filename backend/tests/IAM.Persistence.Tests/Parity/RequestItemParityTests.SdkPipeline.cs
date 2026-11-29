@@ -303,8 +303,8 @@ public sealed partial class RequestItemParityTests
     public async Task AReplayOfTheAddThatWaitedLastTimeIsTaken(StepStatus first)
     {
         // DL-109: the add waited (failed for now, or its outcome unknown); the next run's attempt is answered from the ledger.
-        // That step was sent before, so the replay is its own earlier change and the item succeeds. (With Unknown the add is
-        // also marked unsettled, which lets the replay through on its own; Retry is the case for "the step that waited".)
+        // That step was sent before (DL-110: marked sent before the call), so the replay is its own earlier change and the item
+        // succeeds, with Retry and with Unknown alike: only the mark decides.
         var item = await PlannedExistingAsync();
         var clock = new MovingClock(DateTimeOffset.UtcNow);
         var calls = 0;
@@ -314,7 +314,9 @@ public sealed partial class RequestItemParityTests
                 : new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true }),
             onRead: _ => Task.FromResult<bool?>(calls == 1 ? null : true));
         (await RunAsync(item, probe, clock)).ShouldBeTrue();
-        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Planned, "the add waits");
+        var waited = await PlannedAsync(item);
+        waited.Item.State.ShouldBe(ProvisioningState.Planned, "the add waits");
+        waited.Operations.Single(s => s.Action == ProvisioningPlanner.EntitlementAdd).SentAtUtc.ShouldNotBeNull("the mark is what lets the replay through");
 
         clock.Advance(TimeSpan.FromHours(1));
         (await RunAsync(item, probe, clock)).ShouldBeTrue();
@@ -443,12 +445,35 @@ public sealed partial class RequestItemParityTests
             }
         }
 
-        // The database takes only a row that is signed in the stored form, or not at all.
-        foreach (var (keyId, mac) in new[] { ("'k'", "NULL"), ("NULL", $"'{new string('0', 64)}'"), ("'k k'", $"'{new string('0', 64)}'"), ("'k'", $"'{new string('A', 64)}'") })
+        // The database takes only a row that is signed in the stored form, or not at all. Each refusal is the check meant for it
+        // (a CHECK that comes out NULL passes, so half a signature is the case to watch), never some other error.
+        string Insert(string keyId, string mac) =>
+            $"INSERT INTO {P("OperationLedger")} ({C("OperationId")}, {C("Fingerprint")}, {C("Status")}, {C("Code")}, {C("KeyId")}, {C("Mac")}, {C("RecordedAtUtc")}) VALUES ('{Guid.CreateVersion7()}', '{fingerprint}', 'Applied', NULL, {keyId}, {mac}, {(IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()")})";
+        string[] signedCheck = [IsSqlServer ? "CK_OperationLedger_Signed" : "ck_operation_ledger_signed"];
+        string[] macChecks = [.. signedCheck, IsSqlServer ? "CK_OperationLedger_Mac_Code" : "ck_operation_ledger_mac_code"];
+        string[] tooLong = [IsSqlServer ? "truncated" : "too long"];
+        var zeros = $"'{new string('0', 64)}'";
+        foreach (var (keyId, mac, expected) in new[]
         {
-            var sql = $"INSERT INTO {P("OperationLedger")} ({C("OperationId")}, {C("Fingerprint")}, {C("Status")}, {C("Code")}, {C("KeyId")}, {C("Mac")}, {C("RecordedAtUtc")}) VALUES ('{Guid.CreateVersion7()}', '{fingerprint}', 'Applied', NULL, {keyId}, {mac}, {(IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()")})";
-            await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.ProvisioningAppConnectionString, sql, Ct), sql);
+            ("'k'", "NULL", signedCheck),
+            ("NULL", zeros, signedCheck),
+            ("'k k'", zeros, signedCheck),
+            ("'K'", zeros, signedCheck),
+            ("'k.1'", zeros, signedCheck),
+            ("'k_1'", zeros, signedCheck),
+            ("'k'", $"'{new string('A', 64)}'", signedCheck),
+            ("'k'", $"'{new string('0', 63)}'", macChecks),
+            ("'k'", $"'{new string('0', 63)} '", macChecks),
+            ($"'{new string('k', 33)}'", zeros, tooLong),
+        })
+        {
+            var sql = Insert(keyId, mac);
+            var refused = await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.ProvisioningAppConnectionString, sql, Ct), sql);
+            expected.Any(e => refused.Message.Contains(e, StringComparison.OrdinalIgnoreCase)).ShouldBeTrue($"{sql}: {refused.Message}");
         }
+
+        // A row in the stored form is taken (the signature itself is the worker's to check, with a key the database never holds).
+        await db.ExecuteAsync(db.ProvisioningAppConnectionString, Insert($"'{TestLedgerKeys.ActiveId}'", $"'{new string('a', 64)}'"), Ct);
     }
 
     [Fact]

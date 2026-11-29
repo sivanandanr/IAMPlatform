@@ -1102,8 +1102,12 @@ public sealed partial class ProvisioningRunner(
             // Whether an earlier attempt's outcome is unknown (DL-103).
             payload.Add(Field("unsettled", operation.Unsettled ? "true" : "false"));
 
-            // Whether the step was ever handed to the target (DL-110).
-            payload.Add(Field("sent", operation.SentAtUtc is null ? "false" : "true"));
+            // Whether a plan step was ever handed to the target (DL-110). An undo step carries no mark (its read-back stands in),
+            // so it says nothing rather than a "false" an auditor would read as never sent.
+            if (operation.Step <= ProvisioningPlanner.MaxPlanSteps)
+            {
+                payload.Add(Field("sent", operation.SentAtUtc is null ? "false" : "true"));
+            }
         }
 
         payload.Add(Field("code", ProvisioningItem.ProblemCode(code ?? operation?.ResultCode, "none")));

@@ -2,6 +2,7 @@ using IAM.Connectors.ActiveDirectory.Mock;
 using IAM.Connectors.Sdk;
 using IAM.Modules.Provisioning.Application.Items;
 using IAM.Modules.Provisioning.Domain.Items;
+using IAM.Modules.Provisioning.Infrastructure.Items;
 using IAM.Workers.Provisioning;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -93,6 +94,10 @@ public sealed class LedgerSigningRulesTests
         Should.Throw<InvalidOperationException>(() => From(Active("k"), Key("k", new byte[31])), "too short");
         Should.Throw<InvalidOperationException>(() => From(Active("k"), Key("k", new byte[65])), "too long");
         Should.Throw<InvalidOperationException>(() => From(Active("k k"), Key("k k", new byte[32])), "an id with a space");
+        Should.Throw<InvalidOperationException>(() => From(Active("K1"), Key("K1", new byte[32])), "an upper-case id: configuration ignores case, a signature doesn't");
+        Should.Throw<InvalidOperationException>(() => From(Active("K1"), Key("k1", new byte[32])), "an active id in another case");
+        Should.Throw<InvalidOperationException>(() => From(Active("k.1"), Key("k.1", new byte[32])), "a '.' Key Vault can't name");
+        Should.Throw<InvalidOperationException>(() => From(Active("k_1"), Key("k_1", new byte[32])), "a '_' Key Vault can't name");
         Should.Throw<InvalidOperationException>(() => From(Active("k"), Key(new string('k', 33), new byte[32]), Key("k", new byte[32])), "an id too long");
         Should.Throw<InvalidOperationException>(() => From([Active("k0"), .. Enumerable.Range(0, 11).Select(i => Key($"k{i}", new byte[32]))]), "too many");
 
@@ -107,6 +112,7 @@ public sealed class LedgerSigningRulesTests
         Should.Throw<ArgumentException>(() => new LedgerKeyring("k", new Dictionary<string, byte[]>()));
         Should.Throw<ArgumentException>(() => new LedgerKeyring("k", new Dictionary<string, byte[]> { ["k"] = new byte[16] }));
         Should.Throw<ArgumentException>(() => new LedgerKeyring("other", new Dictionary<string, byte[]> { ["k"] = new byte[32] }));
+        Should.Throw<ArgumentException>(() => new LedgerKeyring("K", new Dictionary<string, byte[]> { ["K"] = new byte[32] }));
     }
 
     [Theory]
@@ -114,6 +120,9 @@ public sealed class LedgerSigningRulesTests
     [InlineData("", "0000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("k k", "0000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", "0000000000000000000000000000000000000000000000000000000000000000")]
+    [InlineData("K", "0000000000000000000000000000000000000000000000000000000000000000")]
+    [InlineData("k.1", "0000000000000000000000000000000000000000000000000000000000000000")]
+    [InlineData("k_1", "0000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("k", null)]
     [InlineData("k", "000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("k", "000000000000000000000000000000000000000000000000000000000000000A")]
@@ -151,6 +160,32 @@ public sealed class LedgerSigningRulesTests
 
         store.Records[id] = MemoryStore.Unsigned(id, Fingerprint, "Applied", "Applied");
         (await ledger.FindAsync(id, CancellationToken.None))!.Result.Status.ShouldBe(DurableOperationLedger.UnknownStatus, "unsigned, as before DL-110");
+    }
+
+    [Fact]
+    public async Task AnUnsignedRowSlippedInBeforeTheRecordIsReportedNotPassedOver()
+    {
+        var store = new MemoryStore();
+        var services = new ServiceCollection().AddSingleton<IProvisioningLedger>(store).BuildServiceProvider();
+        await using var _ = services;
+        var ledger = new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, TestLedgerKeys.Keyring);
+        LedgerEntry Entry(Guid id) => new(id, Fingerprint, new OperationResult(id, OperationStatus.Applied, "Applied"));
+
+        // A login got there first with a copy that says the same but carries no signature: the store lets it stand, the ledger
+        // doesn't pass it over.
+        var forged = Guid.CreateVersion7();
+        store.Records[forged] = MemoryStore.Unsigned(forged, Fingerprint, "Applied", "Applied");
+        await Should.ThrowAsync<LedgerConflictException>(() => ledger.RecordAsync(Entry(forged), CancellationToken.None));
+
+        // A takeover's own record, signed with another key this worker still holds, stands.
+        var takeover = Guid.CreateVersion7();
+        var older = new LedgerKeyring(TestLedgerKeys.RetiredId, new Dictionary<string, byte[]> { [TestLedgerKeys.RetiredId] = TestLedgerKeys.Retired });
+        store.Records[takeover] = OperationLedgerRecord.Create(takeover, Fingerprint, "Applied", "Applied", TestLedgerKeys.RetiredId,
+            older.Sign(takeover, Fingerprint, "Applied", "Applied"), Now);
+        var rotated = new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, new LedgerKeyring(TestLedgerKeys.ActiveId,
+            new Dictionary<string, byte[]> { [TestLedgerKeys.ActiveId] = TestLedgerKeys.Active, [TestLedgerKeys.RetiredId] = TestLedgerKeys.Retired }));
+        await rotated.RecordAsync(Entry(takeover), CancellationToken.None);
+        store.Records[takeover].KeyId.ShouldBe(TestLedgerKeys.RetiredId, "the first record stands");
     }
 
     [Fact]

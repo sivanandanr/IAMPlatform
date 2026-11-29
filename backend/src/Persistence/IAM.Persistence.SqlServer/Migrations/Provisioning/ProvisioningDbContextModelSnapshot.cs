@@ -450,6 +450,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
                         {
                             t.HasTrigger("TR_ProvisioningOperation_Guarded");
 
+                            t.HasTrigger("TR_ProvisioningOperation_Sent");
+
                             t.HasCheckConstraint("CK_ProvisioningOperation_Action_Code", "DATALENGTH([Action]) > 0 AND DATALENGTH([Action]) = DATALENGTH(LTRIM(RTRIM([Action])))");
 
                             t.HasCheckConstraint("CK_ProvisioningOperation_RelatedType_Code", "DATALENGTH([RelatedType]) > 0 AND DATALENGTH([RelatedType]) = DATALENGTH(LTRIM(RTRIM([RelatedType])))");

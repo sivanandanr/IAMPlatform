@@ -52,7 +52,7 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
 
             // DL-110: a row is signed by the worker or not at all (a row from before DL-110 stays, and is never trusted). The
             // signature itself is checked by the worker, with a key the database never holds.
-            migrationBuilder.Sql(@"ALTER TABLE [provisioning].[OperationLedger] ADD CONSTRAINT [CK_OperationLedger_Signed] CHECK (([KeyId] IS NULL AND [Mac] IS NULL) OR ([KeyId] IS NOT NULL AND [KeyId] NOT LIKE '%[^-0-9A-Za-z._]%' AND [Mac] IS NOT NULL AND LEN([Mac]) = 64 AND [Mac] NOT LIKE '%[^0-9a-f]%'));");
+            migrationBuilder.Sql(@"ALTER TABLE [provisioning].[OperationLedger] ADD CONSTRAINT [CK_OperationLedger_Signed] CHECK (([KeyId] IS NULL AND [Mac] IS NULL) OR ([KeyId] IS NOT NULL AND [KeyId] NOT LIKE '%[^-0-9a-z]%' AND [Mac] IS NOT NULL AND LEN([Mac]) = 64 AND [Mac] NOT LIKE '%[^0-9a-f]%'));");
 
             // DL-110: a step handed to the target stays marked, so no login can make a sent step look never sent, or the reverse
             // once it is set.

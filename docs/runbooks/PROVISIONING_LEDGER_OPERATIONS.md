@@ -44,13 +44,22 @@ Find out how the record got there (treat it as possible tampering, and check the
 
 The worker signs every ledger row it records (HMAC-SHA256) and trusts a row only with a valid signature from a key it holds. The keys are never in the database.
 
-- **Where they live:** `Provisioning:Ledger:ActiveKeyId` and `Provisioning:Ledger:Keys:<id>` (base64, 32 to 64 random bytes; ids of letters, digits, `.`, `_` or `-`, up to 32). In production, Key Vault, readable only by the provisioning worker's identity; locally, `dotnet user-secrets`. Never in `appsettings*.json`, git, a ticket or a log. The worker does not start without a valid active key.
+- **Where they live:** `Provisioning:Ledger:ActiveKeyId` and `Provisioning:Ledger:Keys:<id>` (base64, 32 to 64 random bytes; ids of lower-case letters, digits and `-`, up to 32, so a Key Vault secret can carry the same name and no source can change its case). In production they belong in Key Vault, readable only by the provisioning worker's identity; that loading is a deployment control not built yet, and today the worker reads them from any configuration source it has (environment variables and command-line arguments included, which other processes may see), so give it the keys through user-secrets or a secret store only. Use a different key in every environment. Locally, `dotnet user-secrets` (see `LOCAL_ENVIRONMENT.md`). Never in `appsettings*.json`, git, a ticket or a log. The worker does not start without a valid active key.
 - **Who can forge a row:** anyone who can read these keys. Treat them like the worker's other credentials.
 - **Rotation (two people):**
   1. Generate a new key (for example `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`) straight into Key Vault under a new id.
-  2. Add it beside the old key and set `ActiveKeyId` to the new id. Restart the workers. New rows are signed with the new key; the old key still checks the rows it signed.
-  3. Retire the old key only when no item that may still replay one of its rows is planned or running (every item that used it has succeeded or failed and been reconciled). A row whose key is gone is damage: its item stops `LedgerDamaged`.
-- **A key that leaked:** treat every row signed with it as untrusted. Stop the workers, rotate (steps 1 and 2), remove the leaked key at once, and reconcile every item that then stops `LedgerDamaged`. Check the database audit for rows inserted outside the worker.
+  2. **Phase 1, check only:** add the new key beside the old one and leave `ActiveKeyId` on the old id. Restart every provisioning worker and confirm each one is running the new configuration. Nothing changes yet: rows are still signed with the old key.
+  3. **Phase 2, sign:** only then set `ActiveKeyId` to the new id and restart the workers again. During this restart some workers sign with the new key and some with the old; every worker can check both, so a takeover between them is never damage. (Switching the active key in the same change as adding it would let a worker still on the old configuration take over an item whose row the new key signed, fail to check it and stop the item `LedgerDamaged`.)
+  4. Retire the old key only when no item that may still replay one of its rows is planned or running (every item that used it has succeeded or failed and been reconciled). Count them first; the result must be 0:
+     ```sql
+     -- SQL Server (PostgreSQL: provisioning.operation_ledger / provisioning_operation / provisioning_item, snake_case columns)
+     SELECT COUNT(*) FROM provisioning.OperationLedger l
+       JOIN provisioning.ProvisioningOperation o ON o.Id = l.OperationId
+       JOIN provisioning.ProvisioningItem i ON i.Id = o.ItemId
+      WHERE l.KeyId = '<old id>' AND i.State IN ('Planned', 'Running');
+     ```
+     Retiring is again two restarts in the other order: nothing signs with the old key once phase 2 is done, so remove it from every worker and restart. A row whose key is gone is damage: its item stops `LedgerDamaged`.
+- **A key that leaked:** treat every row signed with it as untrusted. Stop every worker (so the two phases can be one change), add the new key as the active key, remove the leaked key at once, start the workers, and reconcile every item that then stops `LedgerDamaged`. Check the database audit for rows inserted outside the worker.
 - **Rows from before DL-110** carry no signature and are damage. Nothing is in production; in a development or test database, finish or fail the items that would replay them before upgrading, or reconcile the items that stop.
 
 Not tested: these steps are reviewed, not rehearsed.

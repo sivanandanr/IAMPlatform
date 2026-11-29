@@ -42,7 +42,7 @@ public sealed class OperationLedgerRecord
             || fingerprint is not { Length: FingerprintLength } || !fingerprint.All(char.IsAsciiHexDigitLower)
             || status is not { Length: > 0 and <= StatusMaxLength } || !status.All(char.IsAsciiLetter)
             || (code is not null && (code.Length is 0 or > CodeMaxLength || !code.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')))
-            || keyId is not { Length: > 0 and <= KeyIdMaxLength } || !keyId.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')
+            || keyId is not { Length: > 0 and <= KeyIdMaxLength } || !keyId.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-')
             || mac is not { Length: MacLength } || !mac.All(char.IsAsciiHexDigitLower))
         {
             throw new ArgumentException("A ledger record needs an operation id, a lower-case SHA-256 fingerprint, a status word, an optional code, a key id and a lower-case signature.", nameof(operationId));

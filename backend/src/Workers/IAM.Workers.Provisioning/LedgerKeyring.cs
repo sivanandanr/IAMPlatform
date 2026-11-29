@@ -8,7 +8,8 @@ namespace IAM.Workers.Provisioning;
 /// <summary>
 /// The keys that sign the durable operation ledger (DL-110): a row is taken only if it carries a signature made with one of these
 /// keys, so a login that can write the ledger table, and the migrator or a DBA, can't write a row the SDK replays. The keys come
-/// from the worker's secret configuration (Key Vault in production), never from the database, git or a log. One key signs; the
+/// from the worker's secret configuration, never from the database, git or a log. Loading them from Key Vault is a deployment
+/// control not built here (R-040): the host reads them from any configuration source it has. One key signs; the
 /// others only check rows signed before a rotation. A row whose key is no longer here is damage.
 /// </summary>
 public sealed class LedgerKeyring
@@ -44,7 +45,7 @@ public sealed class LedgerKeyring
         {
             if (!IsKeyId(id) || key is null || key.Length is < MinKeyBytes or > MaxKeyBytes)
             {
-                throw new ArgumentException($"Each ledger key needs an id of letters, digits, '.', '_' or '-' (up to {KeyIdMaxLength}) and {MinKeyBytes} to {MaxKeyBytes} bytes.", nameof(keys));
+                throw new ArgumentException($"Each ledger key needs an id of lower-case letters, digits or '-' (up to {KeyIdMaxLength}) and {MinKeyBytes} to {MaxKeyBytes} bytes.", nameof(keys));
             }
 
             _keys.Add(id, [.. key]);
@@ -133,6 +134,10 @@ public sealed class LedgerKeyring
         return HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(canonical));
     }
 
+    /// <summary>
+    /// Lower-case letters, digits and '-' only: configuration keys ignore case but a signature doesn't, so an id is never left to
+    /// a source that might change its case, and Key Vault secret names hold nothing else.
+    /// </summary>
     private static bool IsKeyId(string? id) =>
-        id is { Length: > 0 and <= KeyIdMaxLength } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+        id is { Length: > 0 and <= KeyIdMaxLength } && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
 }
