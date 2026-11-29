@@ -145,7 +145,7 @@ public sealed class ProvisioningRulesTests
     [InlineData("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "Applied", "")]
     [InlineData("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "Applied", "bad code")]
     public void ALedgerRecordHoldsOnlyAFingerprintAStatusAndACode(string fingerprint, string status, string? code) =>
-        Should.Throw<ArgumentException>(() => OperationLedgerRecord.Create(Guid.CreateVersion7(), fingerprint, status, code, Now));
+        Should.Throw<ArgumentException>(() => OperationLedgerRecord.Create(Guid.CreateVersion7(), fingerprint, status, code, TestLedgerKeys.ActiveId, new string('0', 64), Now));
 
     [Fact]
     public void TheLogMatchesTheAuditOnlyActionForAction()
@@ -196,6 +196,10 @@ public sealed class ProvisioningRulesTests
         }
 
         Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => s.Key != "Messaging:RabbitMq:UserName")));
+
+        // Without the ledger's signing key it doesn't start (DL-110).
+        Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith(LedgerKeyring.Section, StringComparison.Ordinal))));
+        Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => s.Key != $"{LedgerKeyring.Section}:ActiveKeyId")));
         Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], [.. Complete, new("Provisioning:Connectors:0:ApplicationId", "not-a-guid")]));
         Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], [.. Complete, .. Binding(0, App, "unknown")]));
         Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], [.. Complete, .. Binding(0, App, "mock-ad"), .. Binding(1, App, "mock-ad")]), "an application twice");
@@ -287,6 +291,7 @@ public sealed class ProvisioningRulesTests
         new("Messaging:RabbitMq:UserName", "iam-provisioning"),
         new("Messaging:RabbitMq:Password", "p"),
         new("Messaging:RabbitMq:UseTls", "false"),
+        .. TestLedgerKeys.Settings,
     ];
 
     private static KeyValuePair<string, string?>[] Binding(int index, Guid app, string connector) =>

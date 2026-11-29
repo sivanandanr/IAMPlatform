@@ -1,10 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
+using IAM.BuildingBlocks.Persistence;
 using IAM.Connectors.ActiveDirectory.Mock;
 using IAM.Connectors.Sdk;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Provisioning.Application.Items;
 using IAM.Modules.Provisioning.Domain.Items;
 using IAM.Modules.Provisioning.Infrastructure.Items;
+using IAM.Modules.Provisioning.Infrastructure.Persistence;
 using IAM.Workers.Provisioning;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +33,7 @@ public sealed partial class RequestItemParityTests
         var services = new ServiceCollection().AddSingleton<IProvisioningLedger>(new DamagedLedger()).BuildServiceProvider();
         await using var _ = services;
         var mock = new MockActiveDirectoryConnector(
-            ConnectorSettings.Default, new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System), "DC=corp,DC=test");
+            ConnectorSettings.Default, new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, TestLedgerKeys.Keyring), "DC=corp,DC=test");
         mock.AddContainer("Users");
         mock.AddGroup(group["CN=".Length..group.IndexOf(',', StringComparison.Ordinal)], mock.AddContainer("Groups"));
 
@@ -301,8 +303,8 @@ public sealed partial class RequestItemParityTests
     public async Task AReplayOfTheAddThatWaitedLastTimeIsTaken(StepStatus first)
     {
         // DL-109: the add waited (failed for now, or its outcome unknown); the next run's attempt is answered from the ledger.
-        // That step was sent before, so the replay is its own earlier change and the item succeeds. (With Unknown the add is
-        // also marked unsettled, which lets the replay through on its own; Retry is the case for "the step that waited".)
+        // That step was sent before (DL-110: marked sent before the call), so the replay is its own earlier change and the item
+        // succeeds, with Retry and with Unknown alike: only the mark decides.
         var item = await PlannedExistingAsync();
         var clock = new MovingClock(DateTimeOffset.UtcNow);
         var calls = 0;
@@ -312,7 +314,9 @@ public sealed partial class RequestItemParityTests
                 : new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true }),
             onRead: _ => Task.FromResult<bool?>(calls == 1 ? null : true));
         (await RunAsync(item, probe, clock)).ShouldBeTrue();
-        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Planned, "the add waits");
+        var waited = await PlannedAsync(item);
+        waited.Item.State.ShouldBe(ProvisioningState.Planned, "the add waits");
+        waited.Operations.Single(s => s.Action == ProvisioningPlanner.EntitlementAdd).SentAtUtc.ShouldNotBeNull("the mark is what lets the replay through");
 
         clock.Advance(TimeSpan.FromHours(1));
         (await RunAsync(item, probe, clock)).ShouldBeTrue();
@@ -369,11 +373,10 @@ public sealed partial class RequestItemParityTests
     }
 
     [Fact]
-    public async Task AReplayAfterAWaitThatSentNothingIsStillTaken()
+    public async Task AReplayAfterAWaitThatSentNothingIsDamage()
     {
-        // DL-109, a known gap (R-040): the existing account couldn't be read, so the item waited before any step was sent. That
-        // counts an attempt, so the next run takes a replay of its first step as the step that waited, though nothing sent it.
-        // This pins the current rule; a per-step "sent" mark (with the keyed fingerprint) is what would make it damage.
+        // DL-110 (closes the DL-109 gap): the existing account couldn't be read, so the item waited before any step was sent. The
+        // add was never marked sent, so a replay of it on the next run is a row no call for this item wrote: damage.
         var item = await PlannedExistingAsync();
         var clock = new MovingClock(DateTimeOffset.UtcNow);
         var reads = 0;
@@ -381,11 +384,96 @@ public sealed partial class RequestItemParityTests
             onRun: _ => Task.FromResult(new StepResult(StepStatus.Done, ProvisioningPlanner.Applied) { Replayed = true }),
             onExists: () => Task.FromResult<bool?>(++reads == 1 ? null : true));
         (await RunAsync(item, probe, clock)).ShouldBeTrue();
-        (await PlannedAsync(item)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Planned), i => i.Attempts.ShouldBe(1));
+        var (waiting, before) = await PlannedAsync(item);
+        waiting.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Planned), i => i.Attempts.ShouldBe(1));
+        before.Single(s => s.Action == ProvisioningPlanner.EntitlementAdd).SentAtUtc.ShouldBeNull("nothing was sent");
 
         clock.Advance(TimeSpan.FromHours(1));
         (await RunAsync(item, probe, clock)).ShouldBeTrue();
-        (await PlannedAsync(item)).Item.State.ShouldBe(ProvisioningState.Succeeded);
+        var (failed, steps) = await PlannedAsync(item);
+        failed.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Failed), i => i.Problem.ShouldBe(ProvisioningRunner.LedgerDamaged));
+        steps.Single(s => s.Action == ProvisioningPlanner.EntitlementAdd).ResultCode.ShouldBe(ProvisioningRunner.LedgerDamaged);
+    }
+
+    [Fact]
+    public async Task AnUnsignedLedgerRowALoginWroteIsDamageThroughTheWholeChain()
+    {
+        // DL-110: what the DL-109 re-review found the provisioning login could do. It inserts a well-formed row for the create (the
+        // SDK's own fingerprint, Applied) while someone else's account sits at the name. Unsigned, the durable ledger hands it over
+        // as a status no member has, the SDK refuses it, and the item stops for a person: the account isn't taken, nothing is
+        // written. The step was marked sent in the save before the call, and no login can clear or move that mark.
+        var (item, name, _, group) = await PlannedNewAccountAsync();
+        var (_, planned) = await PlannedAsync(item);
+        var create = StepOf(planned.Single(s => s.Step == 1));
+        var probe = new InMemoryOperationLedger();
+        (await new ConnectorTarget(SharedLedgerMock(group, probe)).RunAsync(create, Ct)).Status.ShouldBe(StepStatus.Done);
+        var fingerprint = (await probe.FindAsync(create.OperationId, Ct))!.Fingerprint;
+        await db.ExecuteAsync(
+            db.ProvisioningAppConnectionString,
+            $"INSERT INTO {P("OperationLedger")} ({C("OperationId")}, {C("Fingerprint")}, {C("Status")}, {C("Code")}, {C("RecordedAtUtc")}) VALUES ('{create.OperationId}', '{fingerprint}', 'Applied', 'Applied', {(IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()")})",
+            Ct);
+
+        var services = new ServiceCollection()
+            .AddSingleton(TestSupport.ProviderFor(db.Provider))
+            .AddScoped(_ => TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString))
+            .AddScoped<IProvisioningLedger>(sp => new ProvisioningLedgerStore(sp.GetRequiredService<ProvisioningDbContext>(), sp.GetRequiredService<IIamDatabaseProvider>()))
+            .BuildServiceProvider();
+        await using var _ = services;
+        var mock = SharedLedgerMock(group, new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, TestLedgerKeys.Keyring));
+        (await new ConnectorTarget(mock).RunAsync(create with { OperationId = Guid.CreateVersion7() }, Ct)).Status.ShouldBe(StepStatus.Done, "someone else's account");
+        var account = new ObjectRef(ObjectTypes.Account, $"CN={name},{AccountContainer}");
+        var before = (await mock.ReadAsync(account, Ct))!;
+
+        (await RunAsync(item, new ConnectorTarget(mock))).ShouldBeTrue();
+
+        var (failed, steps) = await PlannedAsync(item);
+        failed.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Failed), i => i.Problem.ShouldBe(ProvisioningRunner.LedgerDamaged), i => i.RecordedAccountId.ShouldBeNull());
+        var first = steps.Single(s => s.Step == 1);
+        first.ShouldSatisfyAllConditions(s => s.ResultCode.ShouldBe(ProvisioningRunner.LedgerDamaged), s => s.SentAtUtc.ShouldNotBeNull());
+        (await mock.ReadAsync(account, Ct))!.ShouldSatisfyAllConditions(
+            a => a.Enabled.ShouldBe(before.Enabled, "the account was left as it was"), a => a.Links.Count.ShouldBe(before.Links.Count, "the account was left as it was"));
+        (await FinalAuditAsync(item)).ShouldSatisfyAllConditions(p => p["code"].ShouldBe(ProvisioningRunner.LedgerDamaged), p => p["sent"].ShouldBe("true"));
+
+        var sent = $"UPDATE {P("ProvisioningOperation")} SET {C("SentAtUtc")} = {{0}} WHERE {C("Id")} = '{first.Id}'";
+        foreach (var login in new[] { db.ProvisioningAppConnectionString, db.MigratorConnectionString })
+        {
+            foreach (var value in new[] { "NULL", IsSqlServer ? "DATEADD(day, 1, SYSDATETIMEOFFSET())" : "now() + interval '1 day'" })
+            {
+                var sql = string.Format(System.Globalization.CultureInfo.InvariantCulture, sent, value);
+                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, sql, Ct), sql)).Message.ShouldContain("DL-110");
+            }
+        }
+
+        // The database takes only a row that is signed in the stored form, or not at all. Each refusal is the check meant for it
+        // (a CHECK that comes out NULL passes, so half a signature is the case to watch), never some other error.
+        string Insert(string keyId, string mac) =>
+            $"INSERT INTO {P("OperationLedger")} ({C("OperationId")}, {C("Fingerprint")}, {C("Status")}, {C("Code")}, {C("KeyId")}, {C("Mac")}, {C("RecordedAtUtc")}) VALUES ('{Guid.CreateVersion7()}', '{fingerprint}', 'Applied', NULL, {keyId}, {mac}, {(IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()")})";
+        string[] signedCheck = [IsSqlServer ? "CK_OperationLedger_Signed" : "ck_operation_ledger_signed"];
+        string[] macChecks = [.. signedCheck, IsSqlServer ? "CK_OperationLedger_Mac_Code" : "ck_operation_ledger_mac_code"];
+        string[] tooLong = [IsSqlServer ? "truncated" : "too long"];
+        var zeros = $"'{new string('0', 64)}'";
+        foreach (var (keyId, mac, expected) in new[]
+        {
+            ("'k'", "NULL", signedCheck),
+            ("NULL", zeros, signedCheck),
+            ("'k k'", zeros, signedCheck),
+            ("'K'", zeros, signedCheck),
+            ("'k.1'", zeros, signedCheck),
+            ("'k_1'", zeros, signedCheck),
+            ("'k'", $"'{new string('A', 64)}'", signedCheck),
+            ("'k'", $"'{new string('0', 63)}'", macChecks),
+            ("'k'", $"'{new string('0', 63)} '", macChecks),
+            ($"'{new string('k', 33)}'", zeros, tooLong),
+        })
+        {
+            var sql = Insert(keyId, mac);
+            var refused = await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.ProvisioningAppConnectionString, sql, Ct), sql);
+            expected.Any(e => refused.Message.Contains(e, StringComparison.OrdinalIgnoreCase)).ShouldBeTrue($"{sql}: {refused.Message}");
+        }
+
+        // A row in the stored form is taken (the signature itself is the worker's to check, with a key the database never holds).
+        await db.ExecuteAsync(db.ProvisioningAppConnectionString, Insert($"'{TestLedgerKeys.ActiveId}'", $"'{new string('a', 64)}'"), Ct);
     }
 
     [Fact]
@@ -453,7 +541,7 @@ public sealed partial class RequestItemParityTests
     {
         services = new ServiceCollection().AddSingleton<IProvisioningLedger>(new SelectiveLedger(damaged)).BuildServiceProvider();
         var mock = new MockActiveDirectoryConnector(
-            ConnectorSettings.Default, new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System), "DC=corp,DC=test");
+            ConnectorSettings.Default, new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, TestLedgerKeys.Keyring), "DC=corp,DC=test");
         mock.AddContainer("Users");
         mock.AddGroup(group["CN=".Length..group.IndexOf(',', StringComparison.Ordinal)], mock.AddContainer("Groups"));
         return mock;
@@ -489,7 +577,7 @@ public sealed partial class RequestItemParityTests
     private sealed class DamagedLedger : IProvisioningLedger
     {
         public Task<OperationLedgerRecord?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
-            Task.FromResult<OperationLedgerRecord?>(OperationLedgerRecord.Create(operationId, new string('c', 64), nameof(OperationStatus.Failed), ResultCodes.RateLimited, DateTimeOffset.UtcNow));
+            Task.FromResult<OperationLedgerRecord?>(OperationLedgerRecord.Create(operationId, new string('c', 64), nameof(OperationStatus.Failed), ResultCodes.RateLimited, TestLedgerKeys.ActiveId, TestLedgerKeys.Sign(operationId, new string('c', 64), nameof(OperationStatus.Failed), ResultCodes.RateLimited), DateTimeOffset.UtcNow));
 
         public Task RecordAsync(OperationLedgerRecord record, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("Nothing is recorded after a damaged record.");
@@ -502,7 +590,7 @@ public sealed partial class RequestItemParityTests
 
         public Task<OperationLedgerRecord?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
             Task.FromResult(operationId == damaged
-                ? OperationLedgerRecord.Create(operationId, new string('c', 64), nameof(OperationStatus.Failed), ResultCodes.RateLimited, DateTimeOffset.UtcNow)
+                ? OperationLedgerRecord.Create(operationId, new string('c', 64), nameof(OperationStatus.Failed), ResultCodes.RateLimited, TestLedgerKeys.ActiveId, TestLedgerKeys.Sign(operationId, new string('c', 64), nameof(OperationStatus.Failed), ResultCodes.RateLimited), DateTimeOffset.UtcNow)
                 : _records.GetValueOrDefault(operationId));
 
         public Task RecordAsync(OperationLedgerRecord record, CancellationToken cancellationToken)

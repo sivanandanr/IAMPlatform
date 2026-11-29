@@ -45,7 +45,13 @@ public sealed class ProvisioningDbContext(DbContextOptions<ProvisioningDbContext
         item.HasIndex(x => new { x.AccountId, x.EntitlementId });
 
         var operation = modelBuilder.Entity<ProvisioningOperation>();
-        operation.ToTable("ProvisioningOperation", t => t.HasTrigger("TR_ProvisioningOperation_Guarded"));
+        operation.ToTable("ProvisioningOperation", t =>
+        {
+            t.HasTrigger("TR_ProvisioningOperation_Guarded");
+
+            // DL-110: the sent mark never changes once set.
+            t.HasTrigger("TR_ProvisioningOperation_Sent");
+        });
         operation.HasKey(x => x.Id);
         operation.Property(x => x.Id).ValueGeneratedNever();
         operation.Property(x => x.Action).IsRequired().IsCode(64);
@@ -67,6 +73,8 @@ public sealed class ProvisioningDbContext(DbContextOptions<ProvisioningDbContext
         ledger.Property(x => x.Fingerprint).IsRequired().IsCode(OperationLedgerRecord.FingerprintLength).IsFixedLength();
         ledger.Property(x => x.Status).IsRequired().IsCode(OperationLedgerRecord.StatusMaxLength);
         ledger.Property(x => x.Code).IsCode(OperationLedgerRecord.CodeMaxLength);
+        ledger.Property(x => x.KeyId).IsCode(OperationLedgerRecord.KeyIdMaxLength);
+        ledger.Property(x => x.Mac).IsCode(OperationLedgerRecord.MacLength).IsFixedLength();
 
         var grantLock = modelBuilder.Entity<GrantLock>();
         grantLock.ToTable("GrantLock");

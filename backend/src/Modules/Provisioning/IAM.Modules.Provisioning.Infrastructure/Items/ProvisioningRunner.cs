@@ -374,10 +374,9 @@ public sealed partial class ProvisioningRunner(
         var creates = operation.Action == ProvisioningPlanner.AccountCreate;
         var interrupted = operation.State == ProvisioningState.Running;
 
-        // The step that put the item back last time is the first one a later run reaches: steps run in order, and a run ends at
-        // the first that waits (DL-109).
-        var retried = run.Item.Attempts > 0 && !run.PlanStepRan;
-        run.PlanStepRan = true;
+        // Whether an earlier run handed this step to the target (DL-110): the mark is stored in the save right before the call,
+        // so a run that stopped or waited before it never sets it.
+        var sentBefore = operation.SentAtUtc is not null;
         operation.Start();
 
         // A step its runner was in the middle of may already be done: the target is read before it runs again. Not for a
@@ -388,14 +387,23 @@ public sealed partial class ProvisioningRunner(
         // An earlier attempt may have made the change without anyone learning it (DL-102): a stop in the middle of it, or a
         // call that broke off. Its "already there" may be its own work.
         var wasUnsettled = ledgered && (interrupted || operation.Unsettled);
-        var result = interrupted && !ledgered && await VerifyAsync(run, step, cancellationToken).ConfigureAwait(false) == true
-            ? new StepResult(StepStatus.Done, "AlreadyInState")
-            : await RunStepAsync(run, step, cancellationToken).ConfigureAwait(false);
+        StepResult result;
+        if (interrupted && !ledgered && await VerifyAsync(run, step, cancellationToken).ConfigureAwait(false) == true)
+        {
+            result = new StepResult(StepStatus.Done, "AlreadyInState");
+        }
+        else
+        {
+            // Saved with the lease right before the call (DL-110).
+            operation.MarkSent(Now());
+            result = await RunStepAsync(run, step, cancellationToken).ConfigureAwait(false);
+        }
 
-        // A ledger row answers only for a step that may have run before (DL-109): one a runner stopped in the middle of, one
-        // whose outcome was unknown, or the one that waited last time. For any other step nothing was ever sent, so a recorded
-        // outcome is a row nobody's call wrote: damage, never a change this item made (a create would take over what is there).
-        if (result.Replayed && !interrupted && !operation.Unsettled && !retried)
+        // A ledger row answers only for a step an earlier run sent (DL-109, DL-110). For any other step nothing was ever sent, so a
+        // recorded outcome is a row nobody's call for this item wrote (a shared or misconfigured ledger): damage, never a change this
+        // item made (a create would take over what is there). Since DL-110 the ledger is signed, so a row a login wrote never
+        // gets this far.
+        if (result.Replayed && !sentBefore)
         {
             LogReplayNotSent(logger, run.Item.Id, operation.Step);
             result = new StepResult(StepStatus.Unknown, LedgerDamaged);
@@ -457,9 +465,6 @@ public sealed partial class ProvisioningRunner(
     private sealed record Run(ProvisioningItem Item, IProvisioningTarget Target, List<ProvisioningOperation> Plan, List<ProvisioningOperation> Operations)
     {
         public Guid Token { get; } = Guid.CreateVersion7();
-
-        /// <summary>Whether this run has reached a plan step yet (DL-109).</summary>
-        public bool PlanStepRan { get; set; }
 
         public GrantLock? Lock { get; set; }
     }
@@ -1096,6 +1101,13 @@ public sealed partial class ProvisioningRunner(
 
             // Whether an earlier attempt's outcome is unknown (DL-103).
             payload.Add(Field("unsettled", operation.Unsettled ? "true" : "false"));
+
+            // Whether a plan step was ever handed to the target (DL-110). An undo step carries no mark (its read-back stands in),
+            // so it says nothing rather than a "false" an auditor would read as never sent.
+            if (operation.Step <= ProvisioningPlanner.MaxPlanSteps)
+            {
+                payload.Add(Field("sent", operation.SentAtUtc is null ? "false" : "true"));
+            }
         }
 
         payload.Add(Field("code", ProvisioningItem.ProblemCode(code ?? operation?.ResultCode, "none")));

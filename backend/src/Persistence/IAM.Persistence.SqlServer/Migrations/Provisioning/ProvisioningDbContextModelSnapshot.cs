@@ -146,6 +146,19 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
                         .UseCollation("Latin1_General_100_BIN2")
                         .HasAnnotation("Iam:Code", true);
 
+                    b.Property<string>("KeyId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Mac")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
                     b.Property<DateTimeOffset>("RecordedAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("datetimeoffset(6)");
@@ -166,6 +179,10 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
                             t.HasCheckConstraint("CK_OperationLedger_Code_Code", "DATALENGTH([Code]) > 0 AND DATALENGTH([Code]) = DATALENGTH(LTRIM(RTRIM([Code])))");
 
                             t.HasCheckConstraint("CK_OperationLedger_Fingerprint_Code", "DATALENGTH([Fingerprint]) > 0 AND DATALENGTH([Fingerprint]) = DATALENGTH(LTRIM(RTRIM([Fingerprint])))");
+
+                            t.HasCheckConstraint("CK_OperationLedger_KeyId_Code", "DATALENGTH([KeyId]) > 0 AND DATALENGTH([KeyId]) = DATALENGTH(LTRIM(RTRIM([KeyId])))");
+
+                            t.HasCheckConstraint("CK_OperationLedger_Mac_Code", "DATALENGTH([Mac]) > 0 AND DATALENGTH([Mac]) = DATALENGTH(LTRIM(RTRIM([Mac])))");
 
                             t.HasCheckConstraint("CK_OperationLedger_Status_Code", "DATALENGTH([Status]) > 0 AND DATALENGTH([Status]) = DATALENGTH(LTRIM(RTRIM([Status])))");
                         });
@@ -391,6 +408,10 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
                         .UseCollation("Latin1_General_100_BIN2")
                         .HasAnnotation("Iam:Code", true);
 
+                    b.Property<DateTimeOffset?>("SentAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -428,6 +449,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
                     b.ToTable("ProvisioningOperation", "provisioning", t =>
                         {
                             t.HasTrigger("TR_ProvisioningOperation_Guarded");
+
+                            t.HasTrigger("TR_ProvisioningOperation_Sent");
 
                             t.HasCheckConstraint("CK_ProvisioningOperation_Action_Code", "DATALENGTH([Action]) > 0 AND DATALENGTH([Action]) = DATALENGTH(LTRIM(RTRIM([Action])))");
 

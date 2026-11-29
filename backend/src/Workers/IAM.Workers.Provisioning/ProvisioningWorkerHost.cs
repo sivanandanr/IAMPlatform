@@ -75,6 +75,8 @@ public static class ProvisioningWorkerHost
         services.AddCatalogInfrastructure();
         services.AddAccountInfrastructure();
         services.AddProvisioningInfrastructure(Bindings(configuration));
+        // The ledger's signing keys (DL-110): from the worker's secret configuration; it doesn't start without them.
+        services.AddSingleton(LedgerKeyring.From(configuration));
         services.AddSingleton<IOperationLedger, DurableOperationLedger>();
 
         // The runner (DL-094) and its one target: the mock AD connector, with the durable ledger.

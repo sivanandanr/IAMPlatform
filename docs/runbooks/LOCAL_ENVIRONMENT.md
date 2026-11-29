@@ -175,6 +175,16 @@ Since DL-105: a connector not built on the SDK's `ConnectorBase` never gets a pl
 
 Since DL-106: a connector built on `ConnectorBase` that implements `IConnector.ExecuteAsync` itself is treated like one not on the SDK (every failed write unknown); new connectors must leave `ExecuteAsync` to the SDK. Upgrade note: migration `LedgerNoFailed` stops the upgrade if the operation ledger holds a `Failed` row (error 51002 on SQL Server; on PostgreSQL error `P0001` with a message naming DL-106); nothing is deleted. Resolve it with the procedure in [PROVISIONING_LEDGER_OPERATIONS.md](PROVISIONING_LEDGER_OPERATIONS.md) (DL-108).
 
+Since DL-110 the worker doesn't start without a ledger signing key (`PROVISIONING_LEDGER_OPERATIONS.md`, "Ledger signing keys"). Generate a local key once and keep it in user secrets, never in `appsettings*.json` or `.env`:
+
+```powershell
+$key = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+dotnet user-secrets set "Provisioning:Ledger:Keys:local-1" $key --project backend/src/Workers/IAM.Workers.Provisioning
+dotnet user-secrets set "Provisioning:Ledger:ActiveKeyId" "local-1" --project backend/src/Workers/IAM.Workers.Provisioning
+```
+
+Key ids are lower-case letters, digits and `-`. Losing the key only turns the replays of items still in flight into `LedgerDamaged`; a new key and a fresh database are enough locally.
+
 Since DL-107 (amended by DL-108): an item that fails with problem `LedgerDamaged` means a connector's ledger handed back a record the SDK never writes. What it means, how to reconcile it, and the second-person procedure for an upgrade blocked by `LedgerNoFailed` are in [PROVISIONING_LEDGER_OPERATIONS.md](PROVISIONING_LEDGER_OPERATIONS.md). That runbook also states the production prerequisite: a database audit of trigger changes and deletes on the ledger.
 
 Change topology only by changing `definitions.json` through review and importing it again; a queue's arguments can't change in place (the worker logs `BrokerPreconditionFailed` until the queue is recreated). Unprocessable messages are in `iam.notification.approval_tasks.dlq` (logged with id and type once validated); there is no replay tool yet. `iam.unrouted` keeps events no consumer takes for at most 7 days (100,000 messages, 100 MB, oldest dropped): it is not a source to replay from.

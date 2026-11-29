@@ -25,6 +25,8 @@ Option 1, with option 2 acceptable for targets already reachable privately. Conn
 ## Security and privacy impact
 Allowlisted destinations, SSRF controls on configurable endpoints, timeouts, bounded payloads, secret references only, least-privilege service accounts, mTLS/workload identity.
 
+**Amendment, Proposed (DL-110, 2026-11-29; pending Security Architect and a person's approval):** the provisioning worker signs every row of the durable operation ledger with HMAC-SHA256 and trusts a row only with a valid signature. The signing keys are worker secrets (`Provisioning:Ledger`), to be kept in Key Vault and readable only by the provisioning worker's identity (a deployment control, not built yet: the worker reads them from its configuration); they are never stored in the database, in git or in a log. The database logins (application, migrator) can therefore no longer write a ledger row the worker takes as a change; whoever can read the keys can. Rotation is two-phase (every worker holds the new key for checking before it signs with it) and keeps older keys for checking only, and a retired key's rows are treated as damage (runbook `PROVISIONING_LEDGER_OPERATIONS.md`). A connector agent with a ledger of its own (outside the worker) is not covered and needs its own decision.
+
 ## SQL Server vs PostgreSQL impact
 None.
 

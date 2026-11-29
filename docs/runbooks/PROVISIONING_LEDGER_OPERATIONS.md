@@ -1,6 +1,6 @@
 # Provisioning ledger operations runbook
 
-Owner: Platform Operations with the Security Architect. Status: **Proposed** (DL-108, amended by DL-109). Pending independent review and a person's approval.
+Owner: Platform Operations with the Security Architect. Status: **Proposed** (DL-108, amended by DL-109 and DL-110). Pending independent review and a person's approval.
 
 This runbook covers the connector operation ledger (`[provisioning].[OperationLedger]` on SQL Server, `provisioning.operation_ledger` on PostgreSQL). Each connector records there the outcome of every operation it finished, so that a repeat of the same operation id changes nothing twice. The table is append-only: a trigger refuses every update and delete (`TR_OperationLedger_AppendOnly`; on PostgreSQL `tr_operation_ledger_append_only` and `tr_operation_ledger_no_truncate`, both `ENABLE ALWAYS`).
 
@@ -8,7 +8,7 @@ This runbook covers the connector operation ledger (`[provisioning].[OperationLe
 
 ## Production prerequisite: database audit of the ledger (DL-108)
 
-The append-only trigger does not stop the schema owner. The migrator login can disable the trigger and delete rows whenever it likes, and on SQL Server it can empty the table with `TRUNCATE TABLE`, which fires no trigger at all (PostgreSQL refuses it with `tr_operation_ledger_no_truncate`). If a ledger row is gone, the same operation id can be sent to the target again. The application login can also insert a row (DL-109): since DL-109 the runner takes a recorded outcome only for a step that may have run before (interrupted, unsettled, or the first one a later run reaches after any wait), but the same login can make any step look like that, so the rule is no defence against it (R-040). The IAM audit trail does not see any of this. So before a production go-live, the database itself must record and alert on it:
+The append-only trigger does not stop the schema owner. The migrator login can disable the trigger and delete rows whenever it likes, and on SQL Server it can empty the table with `TRUNCATE TABLE`, which fires no trigger at all (PostgreSQL refuses it with `tr_operation_ledger_no_truncate`). If a ledger row is gone, the same operation id can be sent to the target again. The application login can also insert a row. Since DL-110 a row the worker did not sign is damage, and a replay is taken only for a step an earlier run marked sent, so an inserted row can no longer be taken as a change; it still stops its item for a person. The IAM audit trail does not see any of this. So before a production go-live, the database itself must record and alert on it:
 
 - **SQL Server:** a server audit with a database audit specification covering `SCHEMA_OBJECT_CHANGE_GROUP` (this records `DISABLE TRIGGER` and `ENABLE TRIGGER`) and `DELETE`, `UPDATE`, `INSERT` on `[provisioning].[OperationLedger]` by `public`. Which audit action group records `TRUNCATE TABLE` on the ledger is **not confirmed**: the rehearsal must show that the chosen specification records it. The audit writes to a target the database administrators can't clear.
 - **PostgreSQL:** `pgaudit` with `pgaudit.log = 'ddl, write'` for the migrator role (the `write` class includes `TRUNCATE`), or object auditing on `provisioning.operation_ledger`. The log is shipped to a store the database administrators can't clear.
@@ -28,6 +28,7 @@ An item that fails with the problem `LedgerDamaged` has a step with the same cod
 - a fingerprint that isn't 64 lower-case hex digits;
 - since DL-109, the runner (not the SDK) also refuses a well-formed outcome for a step that can't have run before: not interrupted, not unsettled, and not the first step a later run reaches after the item waited. Its error log says the step was never sent; the audit shows `LedgerDamaged` either way.
 - since the DL-109 re-review, an operation id the SDK recorded for another change (`OperationIdReused`: the runner's ids are fixed for their step), and a recorded answer that carries the damage code.
+- since DL-110, a row without the worker's signature over exactly what it says: unsigned (inserted by a login, or from before DL-110), changed after signing, or signed with a key the worker no longer holds (see "Ledger signing keys"). Since DL-110 the runner's own check asks whether an earlier run marked the step sent, instead of guessing from attempts.
 
 The step is never retried.
 
@@ -38,6 +39,30 @@ The step is never retried.
 Only the SDK's own refusal is reported this way. A connector that reports the code itself, that is not on the SDK and throws the SDK's exception, or whose own code or ledger throws it (DL-109), has an ordinary connector fault.
 
 Find out how the record got there (treat it as possible tampering, and check the database audit above), read the target, and reconcile the access by hand. The person's work queue must cover `LedgerDamaged` items as well as `OutcomeUnknown`.
+
+## Ledger signing keys (DL-110)
+
+The worker signs every ledger row it records (HMAC-SHA256) and trusts a row only with a valid signature from a key it holds. The keys are never in the database.
+
+- **Where they live:** `Provisioning:Ledger:ActiveKeyId` and `Provisioning:Ledger:Keys:<id>` (base64, 32 to 64 random bytes; ids of lower-case letters, digits and `-`, up to 32, so a Key Vault secret can carry the same name and no source can change its case). In production they belong in Key Vault, readable only by the provisioning worker's identity; that loading is a deployment control not built yet, and today the worker reads them from any configuration source it has (environment variables and command-line arguments included, which other processes may see), so give it the keys through user-secrets or a secret store only. Use a different key in every environment. Locally, `dotnet user-secrets` (see `LOCAL_ENVIRONMENT.md`). Never in `appsettings*.json`, git, a ticket or a log. The worker does not start without a valid active key.
+- **Who can forge a row:** anyone who can read these keys. Treat them like the worker's other credentials.
+- **Rotation (two people):**
+  1. Generate a new key (for example `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`) straight into Key Vault under a new id.
+  2. **Phase 1, check only:** add the new key beside the old one and leave `ActiveKeyId` on the old id. Restart every provisioning worker and confirm each one is running the new configuration. Nothing changes yet: rows are still signed with the old key.
+  3. **Phase 2, sign:** only then set `ActiveKeyId` to the new id and restart the workers again. During this restart some workers sign with the new key and some with the old; every worker can check both, so a takeover between them is never damage. (Switching the active key in the same change as adding it would let a worker still on the old configuration take over an item whose row the new key signed, fail to check it and stop the item `LedgerDamaged`.)
+  4. Retire the old key only when no item that may still replay one of its rows is planned or running (every item that used it has succeeded or failed and been reconciled). Count them first; the result must be 0:
+     ```sql
+     -- SQL Server (PostgreSQL: provisioning.operation_ledger / provisioning_operation / provisioning_item, snake_case columns)
+     SELECT COUNT(*) FROM provisioning.OperationLedger l
+       JOIN provisioning.ProvisioningOperation o ON o.Id = l.OperationId
+       JOIN provisioning.ProvisioningItem i ON i.Id = o.ItemId
+      WHERE l.KeyId = '<old id>' AND i.State IN ('Planned', 'Running');
+     ```
+     Retiring is again two restarts in the other order: nothing signs with the old key once phase 2 is done, so remove it from every worker and restart. A row whose key is gone is damage: its item stops `LedgerDamaged`.
+- **A key that leaked:** treat every row signed with it as untrusted. Stop every worker (so the two phases can be one change), add the new key as the active key, remove the leaked key at once, start the workers, and reconcile every item that then stops `LedgerDamaged`. Check the database audit for rows inserted outside the worker.
+- **Rows from before DL-110** carry no signature and are damage. Nothing is in production; in a development or test database, finish or fail the items that would replay them before upgrading, or reconcile the items that stop.
+
+Not tested: these steps are reviewed, not rehearsed.
 
 ## Blocked upgrade: removing a stored `Failed` row (`LedgerNoFailed`)
 
