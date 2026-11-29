@@ -68,10 +68,10 @@ public sealed partial class ProvisioningRunner(
     ILogger<ProvisioningRunner> logger)
 {
     /// <summary>The code of a removal skipped because another item still holds the access (DL-100).</summary>
-    public const string KeptForOtherItem = "KeptForOtherItem";
+    public const string KeptForOtherItem = StepCodes.KeptForOtherItem;
 
     /// <summary>The problem of an item whose create or entitlement add has an unknown outcome on an account it didn't create (DL-101).</summary>
-    public const string OutcomeUnknown = "OutcomeUnknown";
+    public const string OutcomeUnknown = StepCodes.OutcomeUnknown;
 
     /// <summary>
     /// The code of a step whose target's stored record of it can't be trusted (DL-106), and the problem of its item: logged,
@@ -397,6 +397,7 @@ public sealed partial class ProvisioningRunner(
         // outcome is a row nobody's call wrote: damage, never a change this item made (a create would take over what is there).
         if (result.Replayed && !interrupted && !operation.Unsettled && !retried)
         {
+            LogReplayNotSent(logger, run.Item.Id, operation.Step);
             result = new StepResult(StepStatus.Unknown, LedgerDamaged);
         }
 
@@ -1025,12 +1026,21 @@ public sealed partial class ProvisioningRunner(
                 // Only the target says so (DL-107): any exception here is a call that broke off, never taken for damage.
                 LogLedgerDamaged(logger, run.Item.Id);
             }
+            else if (result.Code is { } code && StepCodes.RunnerOnly.Contains(code))
+            {
+                // A target can't speak in the runner's own codes (DL-109): an undo that came back "kept for another item" would
+                // skip its read-back and leave the access. A success that says so is unknown; anything else keeps its status.
+                result = new StepResult(result.Status == StepStatus.Done ? StepStatus.Unknown : result.Status, StepCodes.InvalidResponse)
+                {
+                    Replayed = result.Replayed,
+                };
+            }
 
             return result;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return new StepResult(StepStatus.Unknown, "CallFailed");
+            return new StepResult(StepStatus.Unknown, StepCodes.CallFailed);
         }
     }
 
@@ -1126,6 +1136,9 @@ public sealed partial class ProvisioningRunner(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Provisioning item {ItemId}: the target's stored record of this step is damaged; the step's outcome is unknown and the item stops for a person.")]
     private static partial void LogLedgerDamaged(ILogger logger, Guid itemId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Provisioning item {ItemId}: the target answered step {Step} from a stored record, but the step was never sent; the record is damaged and the item stops for a person.")]
+    private static partial void LogReplayNotSent(ILogger logger, Guid itemId, int step);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Provisioning item {ItemId}: this run stopped because another took over its lease or grant lock.")]
     private static partial void LogRunStopped(ILogger logger, Guid itemId);

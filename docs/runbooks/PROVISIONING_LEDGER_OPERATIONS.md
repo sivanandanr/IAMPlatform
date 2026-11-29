@@ -8,7 +8,7 @@ This runbook covers the connector operation ledger (`[provisioning].[OperationLe
 
 ## Production prerequisite: database audit of the ledger (DL-108)
 
-The append-only trigger does not stop the schema owner. The migrator login can disable the trigger and delete rows whenever it likes, and on SQL Server it can empty the table with `TRUNCATE TABLE`, which fires no trigger at all (PostgreSQL refuses it with `tr_operation_ledger_no_truncate`). If a ledger row is gone, the same operation id can be sent to the target again. The application login can also insert a row (DL-109): since DL-109 the runner takes a recorded outcome only for a step it sent before, but a row for such a step can still be forged. The IAM audit trail does not see any of this. So before a production go-live, the database itself must record and alert on it:
+The append-only trigger does not stop the schema owner. The migrator login can disable the trigger and delete rows whenever it likes, and on SQL Server it can empty the table with `TRUNCATE TABLE`, which fires no trigger at all (PostgreSQL refuses it with `tr_operation_ledger_no_truncate`). If a ledger row is gone, the same operation id can be sent to the target again. The application login can also insert a row (DL-109): since DL-109 the runner takes a recorded outcome only for a step that may have run before (interrupted, unsettled, or the first one a later run reaches after any wait), but the same login can make any step look like that, so the rule is no defence against it (R-040). The IAM audit trail does not see any of this. So before a production go-live, the database itself must record and alert on it:
 
 - **SQL Server:** a server audit with a database audit specification covering `SCHEMA_OBJECT_CHANGE_GROUP` (this records `DISABLE TRIGGER` and `ENABLE TRIGGER`) and `DELETE`, `UPDATE`, `INSERT` on `[provisioning].[OperationLedger]` by `public`. Which audit action group records `TRUNCATE TABLE` on the ledger is **not confirmed**: the rehearsal must show that the chosen specification records it. The audit writes to a target the database administrators can't clear.
 - **PostgreSQL:** `pgaudit` with `pgaudit.log = 'ddl, write'` for the migrator role (the `write` class includes `TRUNCATE`), or object auditing on `provisioning.operation_ledger`. The log is shipped to a store the database administrators can't clear.
@@ -26,7 +26,8 @@ An item that fails with the problem `LedgerDamaged` has a step with the same cod
 - a record for another operation;
 - a `TargetNotFound` or `RelatedNotFound` code;
 - a fingerprint that isn't 64 lower-case hex digits;
-- since DL-109, a well-formed outcome for a step that was never sent before (not interrupted, not unsettled, and not the step that waited in the item's last run): nobody's call to this target wrote it.
+- since DL-109, the runner (not the SDK) also refuses a well-formed outcome for a step that can't have run before: not interrupted, not unsettled, and not the first step a later run reaches after the item waited. Its error log says the step was never sent; the audit shows `LedgerDamaged` either way.
+- since the DL-109 re-review, an operation id the SDK recorded for another change (`OperationIdReused`: the runner's ids are fixed for their step), and a recorded answer that carries the damage code.
 
 The step is never retried.
 
@@ -143,7 +144,7 @@ GRANT INSERT ON ledger_evidence.operation_ledger_removed TO <migrator role>;
    - the evidence table holds exactly the exported rows;
    - the database audit recorded the trigger change and the delete, matched to this change record by login and time.
 6. **Reconcile before restarting.** Each affected item from step 3 has an unknown outcome. An item that is not `Failed` or `Succeeded` runs its step again under the same operation id when the workers restart, and with the ledger row gone the connector is called again. There is no per-item hold yet (R-040), so the workers stay stopped until a person has read the target for every affected item, reconciled it by hand, and recorded it in the change record. Expected outcome on restart, for each planned action:
-   - **Account create:** the SDK reads first and finds the account, so the create is rejected (`AlreadyExists`) and, because the step was unsettled, the item fails `OutcomeUnknown` for a person. No account is taken over.
+   - **Account create:** the SDK reads first and finds the account, so the create is rejected (`AlreadyExists`): if the step is unsettled the item fails `OutcomeUnknown`, otherwise it fails with the rejection, for a person either way. No account is taken over.
    - **Entitlement add:** the membership is found (`AlreadyInState`); because the step was unsettled, it is never taken as this item's to remove (`OutcomeUnknown`).
    - **Account enable, disable or update, and entitlement remove:** the target is read first; a target already as asked changes nothing.
    - **An action whose state can't be read** (a password set or reset): it would be sent again. The change record must confirm that no affected step is such an action before the workers restart; if one is, its item is resolved by hand first.

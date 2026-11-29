@@ -177,7 +177,7 @@ public sealed class UndoTrustRulesTests
     [InlineData("Failed")]
     [InlineData("applied")]
     [InlineData("Bogus")]
-    public async Task TheDurableLedgerRefusesARecordTheSdkNeverWritesAndTheTargetNamesIt(string stored)
+    public async Task TheSdkRefusesARecordTheDurableLedgerHandsOverAndTheTargetNamesIt(string stored)
     {
         // DL-106, DL-107: a stored failure (or a status the SDK doesn't know) is damage, and the connector target turns that,
         // and only that, into LedgerDamaged. DL-109: the ledger hands the record over (a status it doesn't know as one no member
@@ -188,6 +188,7 @@ public sealed class UndoTrustRulesTests
         var ledger = new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
         (await ledger.FindAsync(Guid.CreateVersion7(), CancellationToken.None))!.Result.Status
             .ShouldBe(stored == "Failed" ? OperationStatus.Failed : DurableOperationLedger.UnknownStatus);
+        Enum.IsDefined(DurableOperationLedger.UnknownStatus).ShouldBeFalse("a status no member has, which the SDK refuses");
 
         var mock = new MockActiveDirectoryConnector(ConnectorSettings.Default, ledger, "DC=corp,DC=test");
         var users = mock.AddContainer("Users");
@@ -232,14 +233,68 @@ public sealed class UndoTrustRulesTests
         await Should.ThrowAsync<LedgerRecordDamagedException>(() => target.RunAsync(step, CancellationToken.None));
     }
 
-    [Fact]
-    public async Task AnAlreadyInStateAnswerAlwaysSaysSoWhateverTheConnectorsCode()
+    [Theory]
+    [InlineData(OperationStatus.AlreadyInState, "Applied")]
+    [InlineData(OperationStatus.AlreadyInState, "Matched")]
+    [InlineData(OperationStatus.Applied, "AlreadyInState")]
+    [InlineData(OperationStatus.Applied, "Matched")]
+    public async Task ASuccessAlwaysSaysWhichWhateverTheConnectorsCode(OperationStatus status, string code)
     {
-        // DL-109: the runner's guard that a create never takes over an object that was there matches the code, so a connector not
-        // on the SDK can't hide "already there" behind a code of its own.
+        // DL-109: the runner's guard that a create never takes over an object that was there matches "AlreadyInState", and only an
+        // "Applied" add is undone later, so a connector can't hide either behind a code of its own.
         var step = new TargetStep(Guid.CreateVersion7(), ActionCatalog.AccountCreate, ObjectTypes.Account, "CN=ben,OU=Users,DC=corp,DC=test", null, null, new Dictionary<string, string?>());
-        (await new ConnectorTarget(new ReportingConnector(OperationStatus.AlreadyInState, "Matched")).RunAsync(step, CancellationToken.None))
-            .ShouldBe(new StepResult(StepStatus.Done, "AlreadyInState"));
+        (await new ConnectorTarget(new ReportingConnector(status, code)).RunAsync(step, CancellationToken.None))
+            .ShouldBe(new StepResult(StepStatus.Done, status.ToString()));
+    }
+
+    [Fact]
+    public async Task AnOperationIdTheSdkRecordedForAnotherChangeIsDamage()
+    {
+        // DL-109: the runner's operation ids are fixed for their step, so the SDK's "reused for something else" is a damaged or
+        // forged record, never an ordinary refusal. From a connector not on the SDK the code is its own, and stays a refusal.
+        var mock = new MockActiveDirectoryConnector(ConnectorSettings.Default, new InMemoryOperationLedger(), "DC=corp,DC=test");
+        var users = mock.AddContainer("Users");
+        var create = new TargetStep(Guid.CreateVersion7(), ActionCatalog.AccountCreate, ObjectTypes.Account, $"CN=ben,{users.Id}", ObjectTypes.Container, users.Id,
+            new Dictionary<string, string?> { ["sAMAccountName"] = "ben" });
+        var target = new ConnectorTarget(mock);
+        (await target.RunAsync(create, CancellationToken.None)).Status.ShouldBe(StepStatus.Done);
+        (await target.RunAsync(create with { Attributes = new Dictionary<string, string?> { ["sAMAccountName"] = "other" } }, CancellationToken.None))
+            .ShouldBe(new StepResult(StepStatus.Unknown, StepCodes.LedgerDamaged));
+
+        (await new ConnectorTarget(new ReportingConnector(OperationStatus.Rejected, ResultCodes.OperationIdReused)).RunAsync(create, CancellationToken.None))
+            .ShouldBe(new StepResult(StepStatus.Rejected, ResultCodes.OperationIdReused));
+    }
+
+    [Fact]
+    public async Task ARecordedAnswerWithTheDamageCodeIsDamageWhenReplayed()
+    {
+        // DL-109: a connector on the SDK that answers a success with the damage code: the first time it is a contradiction (an
+        // unknown outcome); the SDK has recorded it, so its replay is damage at once, not an unknown outcome on every attempt.
+        var step = new TargetStep(Guid.CreateVersion7(), ActionCatalog.AccountDisable, ObjectTypes.Account, "CN=ben,OU=Users,DC=corp,DC=test", null, null, new Dictionary<string, string?>());
+        var target = new ConnectorTarget(new DamageCodeConnector());
+        (await target.RunAsync(step, CancellationToken.None)).ShouldBe(new StepResult(StepStatus.Unknown, ResultCodes.InvalidResponse));
+        (await target.RunAsync(step, CancellationToken.None)).ShouldBe(new StepResult(StepStatus.Unknown, StepCodes.LedgerDamaged));
+    }
+
+    /// <summary>A connector on the SDK whose every write is "applied" with the damage code.</summary>
+    private sealed class DamageCodeConnector() : ConnectorBase(ConnectorSettings.Default, new InMemoryOperationLedger())
+    {
+        public override ConnectorCapabilities Capabilities { get; } = new(
+            "test.damage-code", false, [ActionCatalog.AccountDisable], [new ObjectTypeCapability(ObjectTypes.Account, false, ["displayName"])], 10, 1);
+
+        public override Task<ConnectorHealth> CheckHealthAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new ConnectorHealth(HealthStatus.Healthy, null, false));
+
+        protected override Task<ObjectSnapshot?> ReadCoreAsync(ObjectRef target, CancellationToken cancellationToken) =>
+            Task.FromResult<ObjectSnapshot?>(new ObjectSnapshot(target, true, false, new Dictionary<string, string?>(), [], null));
+
+        protected override Task<OperationResult> ApplyAsync(ConnectorOperation operation, ObjectSnapshot? current, CancellationToken cancellationToken) =>
+            Task.FromResult(OperationResult.Of(operation, OperationStatus.Applied, StepCodes.LedgerDamaged));
+
+        protected override Task<ObjectPage> ListCoreAsync(string objectType, string? continuation, int pageSize, CancellationToken cancellationToken) =>
+            Task.FromResult(new ObjectPage([], null));
+
+        protected override bool IsValidId(ObjectRef reference) => true;
     }
 
     [Fact]

@@ -44,7 +44,8 @@ public interface IOperationLedger
 /// records, or a result for another operation. Whether the operation's change was made is unknown, so a person must look; it
 /// is thrown, never reported as a result, so no caller can take it for an ordinary failure. Only the SDK creates it (DL-109), and
 /// only its replay check lets it out of <see cref="ConnectorBase.ExecuteAsync"/>: from a connector's own code or a ledger it is a
-/// connector fault.
+/// connector fault. (The test assembly may also create it, through the SDK's internals: what holds is that only the instance the
+/// replay check threw gets out.)
 /// </summary>
 public sealed class LedgerRecordDamagedException : Exception
 {
@@ -88,7 +89,8 @@ public sealed class InMemoryOperationLedger : IOperationLedger
 /// remembered, and not those that depend on timing, so a retry runs again under the same id. One operation id, and one
 /// operation per target name (compared the connector's way), runs at a time. What a connector returns is checked and
 /// filtered to the attributes it declares and may show. Executing never throws for a problem in the target or the request;
-/// a ledger record it can't trust is thrown as <see cref="LedgerRecordDamagedException"/> (DL-107).
+/// a ledger record it can't trust is thrown as <see cref="LedgerRecordDamagedException"/> (DL-107). A fault in the connector's
+/// own checks or in recording the outcome is thrown as it is, and its caller takes it as a call that broke off.
 /// </summary>
 public abstract class ConnectorBase(ConnectorSettings settings, IOperationLedger ledger, TimeProvider? clock = null) : IConnector
 {

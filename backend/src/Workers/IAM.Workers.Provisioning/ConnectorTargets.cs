@@ -49,6 +49,15 @@ public sealed class ConnectorTarget(IConnector connector) : IProvisioningTarget
             return new StepResult(StepStatus.Unknown, StepCodes.LedgerDamaged);
         }
 
+        // From the SDK (DL-109): the runner's operation ids are fixed for their step, so a record of the id with another change is
+        // damage, never an ordinary refusal; and a recorded answer with the damage code, kept by the SDK, would otherwise come
+        // back as an unknown outcome on every attempt.
+        if (_sdk && (result is { Status: OperationStatus.Rejected, Code: ResultCodes.OperationIdReused }
+            || (result.Replayed && result.Code == StepCodes.LedgerDamaged)))
+        {
+            return new StepResult(StepStatus.Unknown, StepCodes.LedgerDamaged);
+        }
+
         // The damage code is this target's alone (DL-108): a connector that reports it itself is a connector fault, never damage.
         // With a success it contradicts itself, so whether the target changed is unknown (DL-109), as the SDK takes a success
         // that claims its speed limit.
@@ -59,11 +68,11 @@ public sealed class ConnectorTarget(IConnector connector) : IProvisioningTarget
                 : result with { Code = ResultCodes.ConnectorError };
         }
 
-        // "Already as asked" always says so in its code (DL-109): the runner's guard that a create never takes over an object
-        // that was there matches the code, so no connector code may hide it.
-        if (result.Status == OperationStatus.AlreadyInState)
+        // A success always says which in its code (DL-109): the runner's guard that a create never takes over an object that was
+        // there matches "AlreadyInState", and only an "Applied" add is undone later, so no connector code may hide either.
+        if (result.Status is OperationStatus.Applied or OperationStatus.AlreadyInState)
         {
-            result = result with { Code = nameof(OperationStatus.AlreadyInState) };
+            result = result with { Code = result.Status.ToString() };
         }
 
         return new StepResult(
