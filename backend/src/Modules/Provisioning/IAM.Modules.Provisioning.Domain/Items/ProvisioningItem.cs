@@ -374,6 +374,20 @@ public sealed class ProvisioningOperation
     /// </summary>
     public bool Unsettled { get; private set; }
 
+    /// <summary>
+    /// When the step was first handed to the target (DL-110): stored in the save right before the call, so a later run knows
+    /// whether anything was ever sent. Once set it never changes (both engines refuse it). A ledger answer for a step never sent
+    /// is a row nobody's call wrote.
+    /// </summary>
+    public DateTimeOffset? SentAtUtc { get; private set; }
+
+    /// <summary>Marks the running step as handed to the target (DL-110); the first time is kept.</summary>
+    public void MarkSent(DateTimeOffset now)
+    {
+        RequireRunning();
+        SentAtUtc ??= now;
+    }
+
     /// <summary>A temporary failure whose outcome is unknown: the step waits to run again, marked unsettled (DL-102).</summary>
     public void ReleaseUnsettled()
     {

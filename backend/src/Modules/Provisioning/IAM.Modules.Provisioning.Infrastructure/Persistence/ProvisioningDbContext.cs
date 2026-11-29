@@ -67,6 +67,8 @@ public sealed class ProvisioningDbContext(DbContextOptions<ProvisioningDbContext
         ledger.Property(x => x.Fingerprint).IsRequired().IsCode(OperationLedgerRecord.FingerprintLength).IsFixedLength();
         ledger.Property(x => x.Status).IsRequired().IsCode(OperationLedgerRecord.StatusMaxLength);
         ledger.Property(x => x.Code).IsCode(OperationLedgerRecord.CodeMaxLength);
+        ledger.Property(x => x.KeyId).IsCode(OperationLedgerRecord.KeyIdMaxLength);
+        ledger.Property(x => x.Mac).IsCode(OperationLedgerRecord.MacLength).IsFixedLength();
 
         var grantLock = modelBuilder.Entity<GrantLock>();
         grantLock.ToTable("GrantLock");

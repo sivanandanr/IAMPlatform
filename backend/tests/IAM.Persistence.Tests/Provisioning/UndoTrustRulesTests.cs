@@ -124,7 +124,7 @@ public sealed class UndoTrustRulesTests
     private sealed class StoredLedger(string status) : IProvisioningLedger
     {
         public Task<OperationLedgerRecord?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
-            Task.FromResult<OperationLedgerRecord?>(OperationLedgerRecord.Create(operationId, new string('c', 64), status, ResultCodes.RateLimited, DateTimeOffset.UtcNow));
+            Task.FromResult<OperationLedgerRecord?>(OperationLedgerRecord.Create(operationId, new string('c', 64), status, ResultCodes.RateLimited, TestLedgerKeys.ActiveId, TestLedgerKeys.Sign(operationId, new string('c', 64), status, ResultCodes.RateLimited), DateTimeOffset.UtcNow));
 
         public Task RecordAsync(OperationLedgerRecord record, CancellationToken cancellationToken) => Task.CompletedTask;
     }
@@ -185,7 +185,7 @@ public sealed class UndoTrustRulesTests
         // a stub here; the whole chain against a real database is in the parity tests.
         var services = new ServiceCollection().AddSingleton<IProvisioningLedger>(new StoredLedger(stored)).BuildServiceProvider();
         await using var _ = services;
-        var ledger = new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+        var ledger = new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, TestLedgerKeys.Keyring);
         (await ledger.FindAsync(Guid.CreateVersion7(), CancellationToken.None))!.Result.Status
             .ShouldBe(stored == "Failed" ? OperationStatus.Failed : DurableOperationLedger.UnknownStatus);
         Enum.IsDefined(DurableOperationLedger.UnknownStatus).ShouldBeFalse("a status no member has, which the SDK refuses");

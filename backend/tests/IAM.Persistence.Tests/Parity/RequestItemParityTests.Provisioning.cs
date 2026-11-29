@@ -208,7 +208,7 @@ public sealed partial class RequestItemParityTests
 
         await using (var scope = new ServiceScopeLedger(db))
         {
-            await scope.Ledger.RecordAsync(OperationLedgerRecord.Create(operation, new string('a', 64), "Applied", null, DateTimeOffset.UtcNow), Ct);
+            await scope.Ledger.RecordAsync(OperationLedgerRecord.Create(operation, new string('a', 64), "Applied", null, TestLedgerKeys.ActiveId, TestLedgerKeys.Sign(operation, new string('a', 64), "Applied", null), DateTimeOffset.UtcNow), Ct);
         }
 
         string Item(string set, Guid id) => $"UPDATE {P("ProvisioningItem")} SET {set} WHERE {C("Id")} = '{id}'";
@@ -280,7 +280,7 @@ public sealed partial class RequestItemParityTests
             .AddScoped<IProvisioningLedger>(sp => new ProvisioningLedgerStore(sp.GetRequiredService<ProvisioningDbContext>(), sp.GetRequiredService<IIamDatabaseProvider>()))
             .BuildServiceProvider();
         await using var _ = services;
-        var ledger = new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+        var ledger = new DurableOperationLedger(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, TestLedgerKeys.Keyring);
 
         var first = new MockActiveDirectoryConnector(ConnectorSettings.Default, ledger);
         first.AddContainer("Users");
@@ -311,7 +311,7 @@ public sealed partial class RequestItemParityTests
         using (var scope = services.CreateScope())
         {
             var store = scope.ServiceProvider.GetRequiredService<IProvisioningLedger>();
-            ShouldBeLedgerValuesCheck(await Should.ThrowAsync<DbUpdateException>(() => store.RecordAsync(OperationLedgerRecord.Create(failed, new string('c', 64), "Failed", ResultCodes.RateLimited, DateTimeOffset.UtcNow), Ct)));
+            ShouldBeLedgerValuesCheck(await Should.ThrowAsync<DbUpdateException>(() => store.RecordAsync(OperationLedgerRecord.Create(failed, new string('c', 64), "Failed", ResultCodes.RateLimited, TestLedgerKeys.ActiveId, TestLedgerKeys.Sign(failed, new string('c', 64), "Failed", ResultCodes.RateLimited), DateTimeOffset.UtcNow), Ct)));
         }
 
         (await ledger.FindAsync(failed, Ct)).ShouldBeNull();

@@ -166,6 +166,21 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                         .UseCollation("C")
                         .HasAnnotation("Iam:Code", true);
 
+                    b.Property<string>("KeyId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("key_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Mac")
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("mac")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
                     b.Property<DateTimeOffset>("RecordedAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("timestamp(6) with time zone")
@@ -189,6 +204,10 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                             t.HasCheckConstraint("ck_operation_ledger_code_code", "\"code\" <> '' AND \"code\" = btrim(\"code\")");
 
                             t.HasCheckConstraint("ck_operation_ledger_fingerprint_code", "\"fingerprint\" <> '' AND \"fingerprint\" = btrim(\"fingerprint\")");
+
+                            t.HasCheckConstraint("ck_operation_ledger_key_id_code", "\"key_id\" <> '' AND \"key_id\" = btrim(\"key_id\")");
+
+                            t.HasCheckConstraint("ck_operation_ledger_mac_code", "\"mac\" <> '' AND \"mac\" = btrim(\"mac\")");
 
                             t.HasCheckConstraint("ck_operation_ledger_status_code", "\"status\" <> '' AND \"status\" = btrim(\"status\")");
                         });
@@ -452,6 +471,11 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                         .HasColumnName("result_code")
                         .UseCollation("C")
                         .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset?>("SentAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("sent_at_utc");
 
                     b.Property<string>("State")
                         .IsRequired()
