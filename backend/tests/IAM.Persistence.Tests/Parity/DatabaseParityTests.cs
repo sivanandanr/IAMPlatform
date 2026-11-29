@@ -31,7 +31,7 @@ public sealed class DatabaseParityTests(ParityDatabase db)
     }
 
     [Fact]
-    public async Task IdentitySchemaHoldsExactlyTheCatalogTables()
+    public async Task IdentitySchemaHoldsExactlyTheCatalogAndPeopleTables()
     {
         var tables = (await StringListAsync(
             db.AdminConnectionString,
@@ -39,8 +39,8 @@ public sealed class DatabaseParityTests(ParityDatabase db)
             .Order(StringComparer.Ordinal)
             .ToList();
         string[] expected = db.Provider == DatabaseProvider.SqlServer
-            ? ["AttributeDefinition", "AttributeDefinitionVersion", "AttributeDefinitionVersionOperator", "AttributePublishRequest", "__EFMigrationsHistory"]
-            : ["__ef_migrations_history", "attribute_definition", "attribute_definition_version", "attribute_definition_version_operator", "attribute_publish_request"];
+            ? ["AttributeDefinition", "AttributeDefinitionVersion", "AttributeDefinitionVersionOperator", "AttributePublishRequest", "Person", "PersonAttributeHistory", "PersonAttributeValue", "__EFMigrationsHistory"]
+            : ["__ef_migrations_history", "attribute_definition", "attribute_definition_version", "attribute_definition_version_operator", "attribute_publish_request", "person", "person_attribute_history", "person_attribute_value"];
         tables.ShouldBe(expected.Order(StringComparer.Ordinal).ToList());
     }
 

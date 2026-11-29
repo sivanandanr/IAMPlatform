@@ -4,6 +4,7 @@ using IAM.Modules.Administration.Infrastructure.Persistence;
 using IAM.Modules.Audit.Infrastructure.Persistence;
 using IAM.Modules.Catalog.Infrastructure.Persistence;
 using IAM.Modules.Identity.Infrastructure.Persistence;
+using IAM.Modules.Lifecycle.Infrastructure.Persistence;
 using IAM.Modules.Notification.Infrastructure.Persistence;
 using IAM.Modules.Organization.Infrastructure.Persistence;
 using IAM.Modules.Policy.Infrastructure.Persistence;
@@ -148,6 +149,18 @@ internal static class TestSupport
         }
 
         return new RequestDbContext(options.Options);
+    }
+
+    public static LifecycleDbContext CreateLifecycle(DatabaseProvider provider, string connectionString, AuditingSaveChangesInterceptor? interceptor = null)
+    {
+        var options = new DbContextOptionsBuilder<LifecycleDbContext>();
+        ProviderFor(provider).Configure(options, connectionString, LifecycleDbContext.SchemaName);
+        if (interceptor is not null)
+        {
+            options.AddInterceptors(interceptor);
+        }
+
+        return new LifecycleDbContext(options.Options);
     }
 
     public static OrganizationDbContext CreateOrganization(DatabaseProvider provider, string connectionString, AuditingSaveChangesInterceptor? interceptor = null)

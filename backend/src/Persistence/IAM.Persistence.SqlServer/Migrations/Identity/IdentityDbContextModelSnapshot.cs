@@ -243,6 +243,194 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.Person", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("EmployeeId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("LastEffectiveAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("LastSourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Source", "EmployeeId")
+                        .IsUnique();
+
+                    b.ToTable("Person", "identity", t =>
+                        {
+                            t.HasTrigger("TR_Person_KeyImmutable");
+
+                            t.HasCheckConstraint("CK_Person_EmployeeId_Code", "DATALENGTH([EmployeeId]) > 0 AND DATALENGTH([EmployeeId]) = DATALENGTH(LTRIM(RTRIM([EmployeeId])))");
+
+                            t.HasCheckConstraint("CK_Person_LastSourceEventId_Code", "DATALENGTH([LastSourceEventId]) > 0 AND DATALENGTH([LastSourceEventId]) = DATALENGTH(LTRIM(RTRIM([LastSourceEventId])))");
+
+                            t.HasCheckConstraint("CK_Person_Source_Code", "DATALENGTH([Source]) > 0 AND DATALENGTH([Source]) = DATALENGTH(LTRIM(RTRIM([Source])))");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AttributeDefinitionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AttributeVersionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("SourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttributeDefinitionId");
+
+                    b.HasIndex("AttributeVersionId");
+
+                    b.HasIndex("PersonId", "AttributeDefinitionId", "RecordedAtUtc");
+
+                    b.ToTable("PersonAttributeHistory", "identity", t =>
+                        {
+                            t.HasTrigger("TR_PersonAttributeHistory_AppendOnly");
+
+                            t.HasCheckConstraint("CK_PersonAttributeHistory_SourceEventId_Code", "DATALENGTH([SourceEventId]) > 0 AND DATALENGTH([SourceEventId]) = DATALENGTH(LTRIM(RTRIM([SourceEventId])))");
+                        });
+
+                    b
+                        .HasAnnotation("Iam:AppendOnly", true)
+                        .HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeValue", b =>
+                {
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AttributeDefinitionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AttributeVersionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("SourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("SynchronizedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("PersonId", "AttributeDefinitionId");
+
+                    b.HasIndex("AttributeDefinitionId");
+
+                    b.HasIndex("AttributeVersionId");
+
+                    b.ToTable("PersonAttributeValue", "identity", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonAttributeValue_SourceEventId_Code", "DATALENGTH([SourceEventId]) > 0 AND DATALENGTH([SourceEventId]) = DATALENGTH(LTRIM(RTRIM([SourceEventId])))");
+                        });
+                });
+
             modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.AttributePublishRequestRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -368,6 +556,47 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                         .WithMany("Operators")
                         .HasForeignKey("AttributeDefinitionVersionId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeHistory", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinitionVersion", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeVersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("IAM.Modules.Identity.Domain.People.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeValue", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinitionVersion", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("IAM.Modules.Identity.Domain.People.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

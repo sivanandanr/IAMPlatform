@@ -276,6 +276,229 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.Person", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("EmployeeId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("employee_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("LastEffectiveAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("last_effective_at_utc");
+
+                    b.Property<string>("LastSourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("last_source_event_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_person");
+
+                    b.HasIndex("Source", "EmployeeId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_person_source_employee_id");
+
+                    b.ToTable("person", "identity", t =>
+                        {
+                            t.HasTrigger("tr_person_key_immutable");
+
+                            t.HasCheckConstraint("ck_person_employee_id_code", "\"employee_id\" <> '' AND \"employee_id\" = btrim(\"employee_id\")");
+
+                            t.HasCheckConstraint("ck_person_last_source_event_id_code", "\"last_source_event_id\" <> '' AND \"last_source_event_id\" = btrim(\"last_source_event_id\")");
+
+                            t.HasCheckConstraint("ck_person_source_code", "\"source\" <> '' AND \"source\" = btrim(\"source\")");
+                        });
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AttributeDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attribute_definition_id");
+
+                    b.Property<Guid?>("AttributeVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attribute_version_id");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("effective_at_utc");
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("person_id");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("recorded_at_utc");
+
+                    b.Property<string>("SourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source_event_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_person_attribute_history");
+
+                    b.HasIndex("AttributeDefinitionId")
+                        .HasDatabaseName("ix_person_attribute_history_attribute_definition_id");
+
+                    b.HasIndex("AttributeVersionId")
+                        .HasDatabaseName("ix_person_attribute_history_attribute_version_id");
+
+                    b.HasIndex("PersonId", "AttributeDefinitionId", "RecordedAtUtc")
+                        .HasDatabaseName("ix_person_attribute_history_person_id_attribute_definition_id_~");
+
+                    b.ToTable("person_attribute_history", "identity", t =>
+                        {
+                            t.HasTrigger("tr_person_attribute_history_append_only");
+
+                            t.HasCheckConstraint("ck_person_attribute_history_source_event_id_code", "\"source_event_id\" <> '' AND \"source_event_id\" = btrim(\"source_event_id\")");
+                        });
+
+                    b.HasAnnotation("Iam:AppendOnly", true);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeValue", b =>
+                {
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("person_id");
+
+                    b.Property<Guid>("AttributeDefinitionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attribute_definition_id");
+
+                    b.Property<Guid>("AttributeVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attribute_version_id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<string>("SourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source_event_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("SynchronizedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("synchronized_at_utc");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasColumnName("value");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("PersonId", "AttributeDefinitionId")
+                        .HasName("pk_person_attribute_value");
+
+                    b.HasIndex("AttributeDefinitionId")
+                        .HasDatabaseName("ix_person_attribute_value_attribute_definition_id");
+
+                    b.HasIndex("AttributeVersionId")
+                        .HasDatabaseName("ix_person_attribute_value_attribute_version_id");
+
+                    b.ToTable("person_attribute_value", "identity", t =>
+                        {
+                            t.HasCheckConstraint("ck_person_attribute_value_source_event_id_code", "\"source_event_id\" <> '' AND \"source_event_id\" = btrim(\"source_event_id\")");
+                        });
+                });
+
             modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.AttributePublishRequestRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -424,6 +647,53 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_attribute_definition_version_operator_attribute_definition_~");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeHistory", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_person_attribute_history_attribute_definition_attribute_def~");
+
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinitionVersion", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_person_attribute_history_attribute_definition_version_attri~");
+
+                    b.HasOne("IAM.Modules.Identity.Domain.People.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_person_attribute_history_person_person_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeValue", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_person_attribute_value_attribute_definition_attribute_defin~");
+
+                    b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinitionVersion", null)
+                        .WithMany()
+                        .HasForeignKey("AttributeVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_person_attribute_value_attribute_definition_version_attribu~");
+
+                    b.HasOne("IAM.Modules.Identity.Domain.People.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_person_attribute_value_person_person_id");
                 });
 
             modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.AttributePublishRequestRow", b =>

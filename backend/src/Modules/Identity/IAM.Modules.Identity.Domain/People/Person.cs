@@ -1,0 +1,177 @@
+using System.Text.RegularExpressions;
+using IAM.Modules.Identity.Domain.Attributes;
+
+namespace IAM.Modules.Identity.Domain.People;
+
+/// <summary>
+/// A person as the HR source knows them (DL-111, IAM-FR-007): keyed by the source and the person's id in it, both exact strings (so
+/// leading zeros stay), never matched by name or email. The source's latest event wins: an event that is not later than the one the
+/// person holds changes nothing. People aren't linked to sign-in ids yet (DL-059d).
+/// </summary>
+public sealed class Person
+{
+    private Person()
+    {
+        Source = EmployeeId = LastSourceEventId = string.Empty;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Source { get; private set; }
+
+    public string EmployeeId { get; private set; }
+
+    public DateOnly StartDate { get; private set; }
+
+    /// <summary>When the source says the latest event it holds took effect.</summary>
+    public DateTimeOffset LastEffectiveAtUtc { get; private set; }
+
+    public string LastSourceEventId { get; private set; }
+
+    public static Person Join(Guid id, string source, string employeeId, DateOnly startDate, DateTimeOffset effectiveAtUtc, string sourceEventId)
+    {
+        PersonRules.Require(source, sourceEventId, employeeId);
+        return new Person { Id = id, Source = source, EmployeeId = employeeId, StartDate = startDate, LastEffectiveAtUtc = effectiveAtUtc, LastSourceEventId = sourceEventId };
+    }
+
+    /// <summary>
+    /// Whether an event is later than the one the person holds: by when it took effect, then by event id (ordinal), so two events
+    /// at the same moment are ordered the same way every time.
+    /// </summary>
+    public bool IsLater(DateTimeOffset effectiveAtUtc, string sourceEventId) =>
+        effectiveAtUtc > LastEffectiveAtUtc
+        || (effectiveAtUtc == LastEffectiveAtUtc && string.CompareOrdinal(sourceEventId, LastSourceEventId) > 0);
+
+    public void Apply(DateOnly startDate, DateTimeOffset effectiveAtUtc, string sourceEventId)
+    {
+        if (!IsLater(effectiveAtUtc, sourceEventId))
+        {
+            throw new InvalidOperationException("Only a later event changes a person.");
+        }
+
+        PersonRules.Require(Source, sourceEventId, EmployeeId);
+        StartDate = startDate;
+        LastEffectiveAtUtc = effectiveAtUtc;
+        LastSourceEventId = sourceEventId;
+    }
+}
+
+/// <summary>A person's current value of one attribute (DL-111), checked against the published version it names.</summary>
+public sealed class PersonAttributeValue
+{
+    private PersonAttributeValue()
+    {
+        Value = SourceEventId = string.Empty;
+    }
+
+    public Guid PersonId { get; private set; }
+
+    public Guid AttributeDefinitionId { get; private set; }
+
+    public Guid AttributeVersionId { get; private set; }
+
+    /// <summary>The canonical text of the value; may be personal data, never logged.</summary>
+    public string Value { get; private set; }
+
+    public string SourceEventId { get; private set; }
+
+    /// <summary>When the source last confirmed the value: the freshness the catalog judges.</summary>
+    public DateTimeOffset SynchronizedAtUtc { get; private set; }
+
+    public static PersonAttributeValue Create(Guid personId, Guid attributeDefinitionId, Guid attributeVersionId, string value, string sourceEventId, DateTimeOffset synchronizedAtUtc) =>
+        new() { PersonId = personId, AttributeDefinitionId = attributeDefinitionId, AttributeVersionId = attributeVersionId, Value = value, SourceEventId = sourceEventId, SynchronizedAtUtc = synchronizedAtUtc };
+
+    public void Confirm(Guid attributeVersionId, string value, string sourceEventId, DateTimeOffset synchronizedAtUtc)
+    {
+        AttributeVersionId = attributeVersionId;
+        Value = value;
+        SourceEventId = sourceEventId;
+        SynchronizedAtUtc = synchronizedAtUtc;
+    }
+
+    public override string ToString() => $"{nameof(PersonAttributeValue)} {PersonId} {AttributeDefinitionId}";
+}
+
+/// <summary>
+/// One change to a person's attribute (DL-111; spec 1.2: job, manager and org unit history is kept): the value it took, or none when
+/// the source stopped sending it. Append-only: the database refuses changing or deleting a row.
+/// </summary>
+public sealed class PersonAttributeHistory
+{
+    private PersonAttributeHistory()
+    {
+        SourceEventId = string.Empty;
+    }
+
+    public Guid Id { get; private set; }
+
+    public Guid PersonId { get; private set; }
+
+    public Guid AttributeDefinitionId { get; private set; }
+
+    public Guid? AttributeVersionId { get; private set; }
+
+    /// <summary>The value from this event on, or null when the source stopped sending it; may be personal data, never logged.</summary>
+    public string? Value { get; private set; }
+
+    public string SourceEventId { get; private set; }
+
+    public DateTimeOffset EffectiveAtUtc { get; private set; }
+
+    public DateTimeOffset RecordedAtUtc { get; private set; }
+
+    public static PersonAttributeHistory Create(Guid id, Guid personId, Guid attributeDefinitionId, Guid? attributeVersionId, string? value, string sourceEventId, DateTimeOffset effectiveAtUtc, DateTimeOffset recordedAtUtc) =>
+        new()
+        {
+            Id = id,
+            PersonId = personId,
+            AttributeDefinitionId = attributeDefinitionId,
+            AttributeVersionId = attributeVersionId,
+            Value = value,
+            SourceEventId = sourceEventId,
+            EffectiveAtUtc = effectiveAtUtc,
+            RecordedAtUtc = recordedAtUtc,
+        };
+
+    public override string ToString() => $"{nameof(PersonAttributeHistory)} {PersonId} {AttributeDefinitionId}";
+}
+
+/// <summary>The shape rules of what the HR source sends (DL-111). Checked before anything is read or stored.</summary>
+public static partial class PersonRules
+{
+    public const int SourceMaxLength = AttributeRules.SourceSystemMaxLength;
+    public const int EventIdMaxLength = 64;
+    public const int EmployeeIdMaxLength = 64;
+    /// <summary>The most attributes one event may carry: their keys and versions must fit one audit field each (2,000 characters).</summary>
+    public const int MaxAttributes = 25;
+    public const int ValueMaxLength = AttributeRules.MaxValueLength;
+
+    /// <summary>The earliest and latest start dates taken: anything else is a source error, never guessed.</summary>
+    public static readonly DateOnly EarliestStart = new(1950, 1, 1);
+    public static readonly DateOnly LatestStart = new(2100, 12, 31);
+
+    /// <summary>The same lower-case code the catalog uses for an attribute's source system.</summary>
+    public static bool IsSource(string? source) => source is not null && source.Length <= SourceMaxLength && SourcePattern().IsMatch(source);
+
+    public static bool IsEventId(string? id) => id is not null && id.Length <= EventIdMaxLength && EventIdPattern().IsMatch(id);
+
+    /// <summary>Letters, digits, '-' and '_' exactly as sent: no trimming, case folding or number parsing, so "00123" stays.</summary>
+    public static bool IsEmployeeId(string? id) => id is not null && id.Length <= EmployeeIdMaxLength && EmployeeIdPattern().IsMatch(id);
+
+    public static void Require(string source, string sourceEventId, string employeeId)
+    {
+        if (!IsSource(source) || !IsEventId(sourceEventId) || !IsEmployeeId(employeeId))
+        {
+            throw new ArgumentException("A person needs a source code, an event id and an employee id of letters, digits, '-' or '_'.");
+        }
+    }
+
+    [GeneratedRegex(@"^[a-z][a-z0-9_]{0,63}\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex SourcePattern();
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex EventIdPattern();
+
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex EmployeeIdPattern();
+}

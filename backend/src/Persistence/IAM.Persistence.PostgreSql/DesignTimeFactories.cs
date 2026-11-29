@@ -3,6 +3,7 @@ using IAM.Modules.Administration.Infrastructure.Persistence;
 using IAM.Modules.Audit.Infrastructure.Persistence;
 using IAM.Modules.Catalog.Infrastructure.Persistence;
 using IAM.Modules.Identity.Infrastructure.Persistence;
+using IAM.Modules.Lifecycle.Infrastructure.Persistence;
 using IAM.Modules.Notification.Infrastructure.Persistence;
 using IAM.Modules.Organization.Infrastructure.Persistence;
 using IAM.Modules.Policy.Infrastructure.Persistence;
@@ -117,6 +118,16 @@ internal sealed class RequestDesignTimeFactory : IDesignTimeDbContextFactory<Req
         var options = new DbContextOptionsBuilder<RequestDbContext>();
         new PostgreSqlDatabaseProvider().Configure(options, IdentityDesignTimeFactory.PlaceholderConnectionString, RequestDbContext.SchemaName);
         return new RequestDbContext(options.Options);
+    }
+}
+
+internal sealed class LifecycleDesignTimeFactory : IDesignTimeDbContextFactory<LifecycleDbContext>
+{
+    public LifecycleDbContext CreateDbContext(string[] args)
+    {
+        var options = new DbContextOptionsBuilder<LifecycleDbContext>();
+        new PostgreSqlDatabaseProvider().Configure(options, IdentityDesignTimeFactory.PlaceholderConnectionString, LifecycleDbContext.SchemaName);
+        return new LifecycleDbContext(options.Options);
     }
 }
 

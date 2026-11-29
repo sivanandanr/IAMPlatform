@@ -391,6 +391,39 @@
           "IAM.Modules.Identity.Domain": "[1.0.0, )"
         }
       },
+      "iam.modules.lifecycle.application": {
+        "type": "Project",
+        "dependencies": {
+          "IAM.BuildingBlocks.Abstractions": "[1.0.0, )",
+          "IAM.Modules.Lifecycle.Contracts": "[1.0.0, )",
+          "IAM.Modules.Lifecycle.Domain": "[1.0.0, )"
+        }
+      },
+      "iam.modules.lifecycle.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "IAM.BuildingBlocks.Abstractions": "[1.0.0, )"
+        }
+      },
+      "iam.modules.lifecycle.domain": {
+        "type": "Project",
+        "dependencies": {
+          "IAM.BuildingBlocks.Abstractions": "[1.0.0, )"
+        }
+      },
+      "iam.modules.lifecycle.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "IAM.BuildingBlocks.Abstractions": "[1.0.0, )",
+          "IAM.BuildingBlocks.Messaging": "[1.0.0, )",
+          "IAM.BuildingBlocks.Persistence": "[1.0.0, )",
+          "IAM.Modules.Audit.Contracts": "[1.0.0, )",
+          "IAM.Modules.Identity.Contracts": "[1.0.0, )",
+          "IAM.Modules.Lifecycle.Application": "[1.0.0, )",
+          "IAM.Modules.Lifecycle.Contracts": "[1.0.0, )",
+          "IAM.Modules.Lifecycle.Domain": "[1.0.0, )"
+        }
+      },
       "iam.modules.notification.application": {
         "type": "Project",
         "dependencies": {
@@ -614,6 +647,7 @@
           "IAM.Modules.Audit.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Catalog.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Identity.Infrastructure": "[1.0.0, )",
+          "IAM.Modules.Lifecycle.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Notification.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Organization.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Policy.Infrastructure": "[1.0.0, )",
@@ -632,6 +666,7 @@
           "IAM.Modules.Audit.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Catalog.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Identity.Infrastructure": "[1.0.0, )",
+          "IAM.Modules.Lifecycle.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Notification.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Organization.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Policy.Infrastructure": "[1.0.0, )",

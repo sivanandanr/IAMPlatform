@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- HR sync worker (DL-111, ADR-0001, the blueprint's HR Sync worker): a separate executable with no HTTP surface. It reads the
+       mock HR source, records each event in the lifecycle schema and has Identity record the person through its contract, and sends
+       the lifecycle outbox. Composes module Infrastructure, never Endpoints. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Local connection strings live in user secrets, never in appsettings (ADR-0017, runbook §3b). -->
+    <UserSecretsId>iam-platform-lifecycle-worker-local</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\BuildingBlocks\IAM.BuildingBlocks.Messaging.RabbitMq\IAM.BuildingBlocks.Messaging.RabbitMq.csproj" />
+    <ProjectReference Include="..\..\BuildingBlocks\IAM.BuildingBlocks.Persistence\IAM.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="..\..\BuildingBlocks\IAM.BuildingBlocks.Security\IAM.BuildingBlocks.Security.csproj" />
+    <ProjectReference Include="..\..\Persistence\IAM.Persistence.PostgreSql\IAM.Persistence.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\Persistence\IAM.Persistence.SqlServer\IAM.Persistence.SqlServer.csproj" />
+    <ProjectReference Include="..\..\Modules\Audit\IAM.Modules.Audit.Infrastructure\IAM.Modules.Audit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Identity\IAM.Modules.Identity.Infrastructure\IAM.Modules.Identity.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Lifecycle\IAM.Modules.Lifecycle.Application\IAM.Modules.Lifecycle.Application.csproj" />
+    <ProjectReference Include="..\..\Modules\Lifecycle\IAM.Modules.Lifecycle.Contracts\IAM.Modules.Lifecycle.Contracts.csproj" />
+    <ProjectReference Include="..\..\Modules\Lifecycle\IAM.Modules.Lifecycle.Infrastructure\IAM.Modules.Lifecycle.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

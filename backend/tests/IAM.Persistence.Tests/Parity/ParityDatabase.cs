@@ -8,6 +8,7 @@ using IAM.Modules.Administration.Infrastructure.Persistence;
 using IAM.Modules.Audit.Infrastructure.Persistence;
 using IAM.Modules.Catalog.Infrastructure.Persistence;
 using IAM.Modules.Identity.Infrastructure.Persistence;
+using IAM.Modules.Lifecycle.Infrastructure.Persistence;
 using IAM.Modules.Notification.Infrastructure.Persistence;
 using IAM.Modules.Organization.Infrastructure.Persistence;
 using IAM.Modules.Policy.Infrastructure.Persistence;
@@ -52,6 +53,7 @@ public sealed class ParityDatabase : IAsyncLifetime
     public const string PolicyAppLogin = "iam_app_policy";
     public const string RequestAppLogin = "iam_app_request";
     public const string ProvisioningAppLogin = "iam_app_provisioning";
+    public const string LifecycleAppLogin = "iam_app_lifecycle";
 
     private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04@sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718";
     private const string PostgreSqlImage = "postgres:17.11-alpine3.24@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac";
@@ -70,6 +72,7 @@ public sealed class ParityDatabase : IAsyncLifetime
     private readonly string _policyAppPassword = NewPassword();
     private readonly string _requestAppPassword = NewPassword();
     private readonly string _provisioningAppPassword = NewPassword();
+    private readonly string _lifecycleAppPassword = NewPassword();
     private IDatabaseContainer? _container;
     private string _adminConnectionString = string.Empty;
 
@@ -127,11 +130,17 @@ public sealed class ParityDatabase : IAsyncLifetime
 
     public string ProvisioningAppConnectionString => WithLogin(ProvisioningAppLogin, _provisioningAppPassword);
 
+    public string LifecycleAppConnectionString => WithLogin(LifecycleAppLogin, _lifecycleAppPassword);
+
     public IReadOnlyList<string> RequestFirstRunApplied { get; private set; } = [];
 
     public IReadOnlyList<string> RequestSecondRunPending { get; private set; } = [];
 
     public IReadOnlyList<string> ProvisioningFirstRunApplied { get; private set; } = [];
+
+    public IReadOnlyList<string> LifecycleFirstRunApplied { get; private set; } = [];
+
+    public IReadOnlyList<string> LifecycleSecondRunPending { get; private set; } = [];
 
     public IReadOnlyList<string> ProvisioningSecondRunPending { get; private set; } = [];
 
@@ -194,10 +203,11 @@ public sealed class ParityDatabase : IAsyncLifetime
         await BootstrapAsync(PolicyDbContext.SchemaName, PolicyAppLogin, _policyAppPassword, ct);
         await BootstrapAsync(RequestDbContext.SchemaName, RequestAppLogin, _requestAppPassword, ct);
         await BootstrapAsync(ProvisioningDbContext.SchemaName, ProvisioningAppLogin, _provisioningAppPassword, ct);
+        await BootstrapAsync(LifecycleDbContext.SchemaName, LifecycleAppLogin, _lifecycleAppPassword, ct);
 
         // Every module runtime login may append audit events in its own transaction; only the audit login may read
         // them (ADR-0018). Roles must exist before the audit migration grants to them.
-        foreach (var login in new[] { IdentityAppLogin, ProbeAppLogin, AuditAppLogin, AdministrationAppLogin, CatalogAppLogin, OrganizationAppLogin, WorkflowAppLogin, AccountAppLogin, PolicyAppLogin, RequestAppLogin, ProvisioningAppLogin })
+        foreach (var login in new[] { IdentityAppLogin, ProbeAppLogin, AuditAppLogin, AdministrationAppLogin, CatalogAppLogin, OrganizationAppLogin, WorkflowAppLogin, AccountAppLogin, PolicyAppLogin, RequestAppLogin, ProvisioningAppLogin, LifecycleAppLogin })
         {
             await GrantAuditRoleAsync(login, AuditDbContext.WriterRole, ct);
         }
@@ -333,6 +343,19 @@ public sealed class ParityDatabase : IAsyncLifetime
         {
             ProvisioningSecondRunPending = (await provisioning.Database.GetPendingMigrationsAsync(ct)).ToList();
             await provisioning.Database.MigrateAsync(ct);
+        }
+
+        await using (var lifecycle = TestSupport.CreateLifecycle(Provider, MigratorConnectionString))
+        {
+            var pending = (await lifecycle.Database.GetPendingMigrationsAsync(ct)).ToList();
+            await lifecycle.Database.MigrateAsync(ct);
+            LifecycleFirstRunApplied = pending;
+        }
+
+        await using (var lifecycle = TestSupport.CreateLifecycle(Provider, MigratorConnectionString))
+        {
+            LifecycleSecondRunPending = (await lifecycle.Database.GetPendingMigrationsAsync(ct)).ToList();
+            await lifecycle.Database.MigrateAsync(ct);
         }
 
         await using (var notification = TestSupport.CreateNotification(Provider, MigratorConnectionString))

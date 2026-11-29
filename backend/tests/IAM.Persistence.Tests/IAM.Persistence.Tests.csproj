@@ -26,6 +26,7 @@
     <ProjectReference Include="..\..\src\Host\IAM.Api\IAM.Api.csproj" />
     <ProjectReference Include="..\..\src\Workers\IAM.Workers.Workflow\IAM.Workers.Workflow.csproj" />
     <ProjectReference Include="..\..\src\Workers\IAM.Workers.Notification\IAM.Workers.Notification.csproj" />
+    <ProjectReference Include="..\..\src\Workers\IAM.Workers.Lifecycle\IAM.Workers.Lifecycle.csproj" />
     <ProjectReference Include="..\..\src\Workers\IAM.Workers.Request\IAM.Workers.Request.csproj" />
     <ProjectReference Include="..\..\src\Workers\IAM.Workers.Provisioning\IAM.Workers.Provisioning.csproj" />
     <ProjectReference Include="..\..\src\Connectors\IAM.Connectors.ActiveDirectory.Mock\IAM.Connectors.ActiveDirectory.Mock.csproj" />
