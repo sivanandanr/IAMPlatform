@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using IAM.BuildingBlocks.Messaging;
 using IAM.BuildingBlocks.Persistence;
@@ -22,9 +20,11 @@ public static class HrEventAuditActions
     public const string Recorded = "lifecycle.hr_event.recorded";
     public const string Rejected = "lifecycle.hr_event.rejected";
     public const string Superseded = "lifecycle.hr_event.superseded";
+    public const string Erased = "lifecycle.hr_event.erased";
     public const string Target = "lifecycle.hr_event";
+    public const string ErasedTarget = "lifecycle.anonymised_employee";
 
-    public static IReadOnlyList<string> All { get; } = [Recorded, Rejected, Superseded];
+    public static IReadOnlyList<string> All { get; } = [Recorded, Rejected, Superseded, Erased];
 }
 
 /// <summary>
@@ -34,9 +34,12 @@ public static class HrEventAuditActions
 /// between the decision follows what Identity actually did: the same event is answered the same way, the same id with other content
 /// is refused unless Identity already applied the first content (then that is what is recorded), and an event the source no longer
 /// sends is decided by the sweep from Identity's answer, or withdrawn. Only the two races this flow expects (another pass received or
-/// decided the event first) defer it; any other failure surfaces to the pass, counted by type.
+/// decided the event first) defer it; any other failure surfaces to the pass, counted by type. The content hash is keyed (DL-113, M1):
+/// a stored event is always checked with the key it was stored under, and one whose key is gone is never matched. An event for a person
+/// Identity anonymised is refused and its employee id isn't kept (DL-113, M5).
 /// </summary>
-public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry people, IAuditWriter audit, TimeProvider clock, IIamDatabaseProvider provider) : IHrEventProcessor
+public sealed class HrEventProcessor(
+    LifecycleDbContext db, IPersonRegistry people, IPersonDirectory directory, IAuditWriter audit, TimeProvider clock, IIamDatabaseProvider provider, HrHashKeyring keyring) : IHrEventProcessor
 {
     public async Task<HrEventResult> ProcessAsync(string source, HrSourceEvent hrEvent, CancellationToken cancellationToken)
     {
@@ -47,18 +50,21 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
         }
 
         db.ChangeTracker.Clear();
-        var hash = ContentHash(source, hrEvent);
         var stored = await db.HrEvents.SingleOrDefaultAsync(e => e.Source == source && e.SourceEventId == hrEvent.SourceEventId, cancellationToken).ConfigureAwait(false);
         if (stored is { State: not HrEventState.Received })
         {
             return HrEventResult.AlreadyDecided;
         }
 
+        var validEmployee = HrEventRules.IsEmployeeId(hrEvent.EmployeeId) ? hrEvent.EmployeeId : null;
+        var anonymised = validEmployee is not null && await IsAnonymisedAsync(source, validEmployee, cancellationToken).ConfigureAwait(false);
+        string hash;
         if (stored is null)
         {
+            hash = ContentHash(keyring.ActiveKeyId, source, hrEvent);
             stored = HrEvent.Receive(
                 Guid.CreateVersion7(), source, hrEvent.SourceEventId, HrEventRules.StoredKind(hrEvent.Kind),
-                HrEventRules.IsEmployeeId(hrEvent.EmployeeId) ? hrEvent.EmployeeId : null, hrEvent.EffectiveAtUtc, hash, ActivityTraceId.CreateRandom().ToHexString(), Now());
+                anonymised ? null : validEmployee, hrEvent.EffectiveAtUtc, hash, keyring.ActiveKeyId, ActivityTraceId.CreateRandom().ToHexString(), Now());
             db.HrEvents.Add(stored);
             try
             {
@@ -70,6 +76,12 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
                 return HrEventResult.Deferred;
             }
         }
+        else
+        {
+            // Checked with the key it was stored under (a rotation never makes an unchanged event look changed); a row whose key is
+            // gone, or from before keyed hashes, is never matched: the pass counts it as a failure and holds the person's later events.
+            hash = keyring.Has(stored.ContentKeyId) ? ContentHash(stored.ContentKeyId!, source, hrEvent) : throw new HrHashKeyUnavailableException();
+        }
 
         using var trace = MessageCorrelation.StartFor(stored.CorrelationId, "iam.lifecycle.hr_event");
         Decision decision;
@@ -78,6 +90,10 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
             // Other content under an id already received: never taken. If Identity applied the first content before a crash, that
             // is what happened, and the decision says so.
             decision = await FromIdentityAsync(stored, cancellationToken).ConfigureAwait(false) ?? Decision.Refused(HrEventRules.ContentChanged);
+        }
+        else if (anonymised)
+        {
+            decision = Decision.Refused(HrEventRules.PersonAnonymised);
         }
         else if (hrEvent.ShapeError is { } shape)
         {
@@ -132,11 +148,14 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
         return results;
     }
 
-    /// <summary>SHA-256 of exactly what the source sent, in a fixed order and form (attributes by key, ordinal).</summary>
-    public static string ContentHash(string source, HrSourceEvent hrEvent)
+    /// <summary>The keyed hash (DL-113) of exactly what the source sent, under <paramref name="keyId"/>.</summary>
+    public string ContentHash(string keyId, string source, HrSourceEvent hrEvent) => keyring.ContentHash(keyId, Canonical(source, hrEvent));
+
+    /// <summary>Exactly what the source sent, in a fixed order and form (attributes by key, ordinal): what the keyed hash covers.</summary>
+    public static string Canonical(string source, HrSourceEvent hrEvent)
     {
         ArgumentNullException.ThrowIfNull(hrEvent);
-        var canonical = JsonSerializer.Serialize(new object?[]
+        return JsonSerializer.Serialize(new object?[]
         {
             "iam.lifecycle.hr_event.v1", source, hrEvent.SourceEventId, hrEvent.Kind, hrEvent.EmployeeId,
             hrEvent.StartDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -144,7 +163,78 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
             (hrEvent.Attributes ?? new Dictionary<string, string?>()).OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => new[] { a.Key, a.Value }).ToArray(),
             hrEvent.ShapeError,
         });
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    public async Task<int> EraseAnonymisedAsync(string source, CancellationToken cancellationToken)
+    {
+        if (!HrEventRules.IsSource(source))
+        {
+            throw new ArgumentException("An HR source code is needed.", nameof(source));
+        }
+
+        db.ChangeTracker.Clear();
+        var anonymised = await directory.ListAnonymisedAsync(source, cancellationToken).ConfigureAwait(false);
+        if (anonymised.Count == 0)
+        {
+            return 0;
+        }
+
+        var done = (await db.AnonymisedEmployees.AsNoTracking().Where(a => a.Source == source).Select(a => a.PersonId).ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet();
+        var erased = 0;
+        foreach (var personId in anonymised.Where(p => !done.Contains(p)))
+        {
+            db.ChangeTracker.Clear();
+            var employee = await db.HrEvents.AsNoTracking()
+                .Where(e => e.Source == source && e.PersonId == personId && e.EmployeeId != null)
+                .Select(e => e.EmployeeId)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (employee is null)
+            {
+                // Nothing here names them (every event Identity applied carries the employee id, so this is damage): never guessed.
+                throw new InvalidOperationException("An anonymised person has no event with an employee id to erase (DL-113).");
+            }
+
+            var now = Now();
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var events = await db.HrEvents.Where(e => e.Source == source && e.EmployeeId == employee).ToListAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var hrEvent in events)
+            {
+                hrEvent.Erase(now);
+            }
+
+            var record = AnonymisedEmployee.Record(Guid.CreateVersion7(), source, keyring.EmployeeMarker(keyring.ActiveKeyId, source, employee), keyring.ActiveKeyId, personId, events.Count, now);
+            db.AnonymisedEmployees.Add(record);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await audit.AppendAsync(tx.GetDbTransaction(), new AuditEventRecord
+            {
+                Action = HrEventAuditActions.Erased,
+                TargetType = HrEventAuditActions.ErasedTarget,
+                TargetId = record.Id.ToString(),
+                Outcome = AuditOutcome.Succeeded,
+                OccurredAtUtc = now,
+                CorrelationId = ActivityTraceId.CreateRandom().ToHexString(),
+                Payload =
+                [
+                    // Ids and counts only: never the employee id or the marker.
+                    Field("source", source),
+                    Field("personId", personId.ToString()),
+                    Field("keyId", record.KeyId),
+                    Field("erasedEvents", events.Count.ToString(CultureInfo.InvariantCulture)),
+                ],
+            }, cancellationToken).ConfigureAwait(false);
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+            erased++;
+        }
+
+        return erased;
+    }
+
+    /// <summary>Whether Identity anonymised this employee: their keyed marker, under any key held, is on record (DL-113).</summary>
+    private async Task<bool> IsAnonymisedAsync(string source, string employeeId, CancellationToken cancellationToken)
+    {
+        var markers = keyring.KeyIds.Select(k => keyring.EmployeeMarker(k, source, employeeId)).ToList();
+        return await db.AnonymisedEmployees.AsNoTracking().AnyAsync(a => a.Source == source && markers.Contains(a.Marker), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>What Identity did with the event as first received, or null when it never applied it.</summary>
@@ -214,6 +304,7 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
             Field("sourceEventId", stored.SourceEventId),
             Field("kind", stored.Kind),
             Field("contentHash", stored.ContentHash),
+            Field("contentKeyId", stored.ContentKeyId ?? "none"),
             Field("personId", stored.PersonId?.ToString() ?? "none"),
             Field("code", stored.Code ?? "none"),
         ],

@@ -159,6 +159,75 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.HrEvents.AnonymisedEmployee", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ErasedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("erased_at_utc");
+
+                    b.Property<int>("ErasedEvents")
+                        .HasColumnType("integer")
+                        .HasColumnName("erased_events");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("key_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Marker")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("marker")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("person_id");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.HasKey("Id")
+                        .HasName("pk_anonymised_employee");
+
+                    b.HasIndex("PersonId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_anonymised_employee_person_id");
+
+                    b.HasIndex("Source", "Marker")
+                        .IsUnique()
+                        .HasDatabaseName("ix_anonymised_employee_source_marker");
+
+                    b.ToTable("anonymised_employee", "lifecycle", t =>
+                        {
+                            t.HasTrigger("tr_anonymised_employee_append_only");
+
+                            t.HasCheckConstraint("ck_anonymised_employee_key_id_code", "\"key_id\" <> '' AND \"key_id\" = btrim(\"key_id\")");
+
+                            t.HasCheckConstraint("ck_anonymised_employee_marker_code", "\"marker\" <> '' AND \"marker\" = btrim(\"marker\")");
+
+                            t.HasCheckConstraint("ck_anonymised_employee_source_code", "\"source\" <> '' AND \"source\" = btrim(\"source\")");
+                        });
+
+                    b.HasAnnotation("Iam:AppendOnly", true);
+                });
+
             modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.HrEvents.HrEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -178,6 +247,13 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
                         .HasColumnType("character(64)")
                         .HasColumnName("content_hash")
                         .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("ContentKeyId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("content_key_id")
                         .UseCollation("C")
                         .HasAnnotation("Iam:Code", true);
 
@@ -217,6 +293,11 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
                         .HasColumnName("employee_id")
                         .UseCollation("C")
                         .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset?>("ErasedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("erased_at_utc");
 
                     b.Property<string>("Kind")
                         .IsRequired()
@@ -278,6 +359,12 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
                     b.HasKey("Id")
                         .HasName("pk_hr_event");
 
+                    b.HasIndex("PersonId")
+                        .HasDatabaseName("ix_hr_event_person_id");
+
+                    b.HasIndex("Source", "EmployeeId")
+                        .HasDatabaseName("ix_hr_event_source_employee_id");
+
                     b.HasIndex("Source", "SourceEventId")
                         .IsUnique()
                         .HasDatabaseName("ix_hr_event_source_source_event_id");
@@ -292,6 +379,8 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
                             t.HasCheckConstraint("ck_hr_event_code_code", "\"code\" <> '' AND \"code\" = btrim(\"code\")");
 
                             t.HasCheckConstraint("ck_hr_event_content_hash_code", "\"content_hash\" <> '' AND \"content_hash\" = btrim(\"content_hash\")");
+
+                            t.HasCheckConstraint("ck_hr_event_content_key_id_code", "\"content_key_id\" <> '' AND \"content_key_id\" = btrim(\"content_key_id\")");
 
                             t.HasCheckConstraint("ck_hr_event_correlation_id_code", "\"correlation_id\" <> '' AND \"correlation_id\" = btrim(\"correlation_id\")");
 

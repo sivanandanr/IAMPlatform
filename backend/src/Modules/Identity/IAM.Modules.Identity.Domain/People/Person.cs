@@ -28,6 +28,11 @@ public sealed class Person
 
     public string LastSourceEventId { get; private set; }
 
+    /// <summary>The approved request that anonymised the person (DL-113), or null. An anonymised person never changes again.</summary>
+    public Guid? AnonymisedByRequestId { get; private set; }
+
+    public bool IsAnonymised => AnonymisedByRequestId is not null;
+
     public static Person Join(Guid id, string source, string employeeId, DateOnly startDate, DateTimeOffset effectiveAtUtc, string sourceEventId)
     {
         PersonRules.Require(source, sourceEventId, employeeId);
@@ -44,7 +49,7 @@ public sealed class Person
 
     public void Apply(DateOnly startDate, DateTimeOffset effectiveAtUtc, string sourceEventId)
     {
-        if (!IsLater(effectiveAtUtc, sourceEventId))
+        if (IsAnonymised || !IsLater(effectiveAtUtc, sourceEventId))
         {
             throw new InvalidOperationException("Only a later event changes a person.");
         }
@@ -53,6 +58,21 @@ public sealed class Person
         StartDate = startDate;
         LastEffectiveAtUtc = effectiveAtUtc;
         LastSourceEventId = sourceEventId;
+    }
+
+    /// <summary>
+    /// Anonymises the person under an approved request (DL-113): the employee id becomes a random token that links to nobody, so the
+    /// HR source's id is no longer kept here. The database allows exactly this change, once, and only for an approved request.
+    /// </summary>
+    internal void Anonymise(Guid requestId)
+    {
+        if (IsAnonymised || requestId == Guid.Empty)
+        {
+            throw new InvalidOperationException("A person is anonymised once, by an approved request.");
+        }
+
+        EmployeeId = PersonRules.AnonymisedPrefix + Guid.NewGuid().ToString("N");
+        AnonymisedByRequestId = requestId;
     }
 }
 
@@ -119,6 +139,9 @@ public sealed class PersonAttributeHistory
     public DateTimeOffset EffectiveAtUtc { get; private set; }
 
     public DateTimeOffset RecordedAtUtc { get; private set; }
+
+    /// <summary>The approved request that blanked this row's value (DL-113), or null. Ids, versions and dates stay.</summary>
+    public Guid? AnonymisedByRequestId { get; private set; }
 
     public static PersonAttributeHistory Create(Guid id, Guid personId, Guid attributeDefinitionId, Guid? attributeVersionId, string? value, string sourceEventId, DateTimeOffset effectiveAtUtc, DateTimeOffset recordedAtUtc) =>
         new()
@@ -187,6 +210,9 @@ public static partial class PersonRules
     /// <summary>The most attributes one event may carry: their keys and versions must fit one audit field each (2,000 characters).</summary>
     public const int MaxAttributes = 25;
     public const int ValueMaxLength = AttributeRules.MaxValueLength;
+
+    /// <summary>The start of an anonymised person's employee id (DL-113): a random token; HR ids never contain ":", so it is never mistaken for one.</summary>
+    public const string AnonymisedPrefix = "anon:";
 
     /// <summary>The earliest and latest start dates taken: anything else is a source error, never guessed.</summary>
     public static readonly DateOnly EarliestStart = new(1950, 1, 1);

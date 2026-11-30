@@ -23,6 +23,8 @@ public static class ActionCatalog
     public const string AttributesRead = "identity.attributes.read";
     public const string AttributesManage = "identity.attributes.manage";
     public const string AttributesApprove = "identity.attributes.approve";
+    public const string PeopleAnonymise = "identity.people.anonymise";
+    public const string PeopleApproveAnonymisation = "identity.people.approve-anonymisation";
     public const string ApplicationsRead = "catalog.applications.read";
     public const string ApplicationsManage = "catalog.applications.manage";
     public const string ApplicationsApprove = "catalog.applications.approve";
@@ -67,6 +69,8 @@ public static class ActionCatalog
         new ActionDefinition(AttributesRead, "See the attribute catalog, drafts and publish requests", Everyone: false),
         new ActionDefinition(AttributesManage, "Register attributes, edit drafts and propose publishing", Everyone: false),
         new ActionDefinition(AttributesApprove, "Approve or reject someone else's attribute publish request", Everyone: false),
+        new ActionDefinition(PeopleAnonymise, "Propose anonymising a person recorded from HR, and withdraw your own proposal (DL-113)", Everyone: false),
+        new ActionDefinition(PeopleApproveAnonymisation, "See and approve or reject someone else's proposal to anonymise a person (DL-113)", Everyone: false),
         new ActionDefinition(ApplicationsRead, "See applications, their owners and roles, change requests and role types", Everyone: false),
         new ActionDefinition(ApplicationsManage, "Register and rename applications, edit draft settings, propose activation and role types", Everyone: false),
         new ActionDefinition(ApplicationsApprove, "Approve or reject someone else's application change or role type", Everyone: false),
@@ -122,6 +126,7 @@ public static class ActionCatalog
         (MatrixManage, MatrixApprove),
         (BirthrightManage, BirthrightApprove),
         (SodManage, SodApprove),
+        (PeopleAnonymise, PeopleApproveAnonymisation),
     ];
 }
 

@@ -122,13 +122,42 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
             return null;
         }
 
-        var values = await (from v in db.PersonAttributeValues.AsNoTracking()
+        var stored = await (from v in db.PersonAttributeValues.AsNoTracking()
                             join d in db.AttributeDefinitions.AsNoTracking() on v.AttributeDefinitionId equals d.Id
                             where v.PersonId == personId
                             orderby d.Key
-                            select new Contracts.PersonAttributeValue(v.AttributeDefinitionId, d.Key, v.Value, v.SynchronizedAtUtc))
+                            select new { v.AttributeDefinitionId, v.AttributeVersionId, d.Key, v.Value, v.SynchronizedAtUtc })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
-        return new PersonRecord(person.Id, person.Source, person.EmployeeId, person.StartDate, person.LastSourceEventId, values);
+
+        // Each value is current only under the attribute's current published version, and only if it still passes that version's
+        // rules (DL-113, M5): a stale one counts as missing, so a rule that needs it holds. The next HR event stores fresh values.
+        var values = new List<Contracts.PersonAttributeValue>(stored.Count);
+        foreach (var v in stored)
+        {
+            var published = await catalog.FindPublishedByIdAsync(v.AttributeDefinitionId, cancellationToken).ConfigureAwait(false);
+            var current = published is not null && published.VersionId == v.AttributeVersionId
+                && Check(published, person.Source, v.Value) is null
+                && string.Equals(Canonical(published, v.Value), v.Value, StringComparison.Ordinal);
+            values.Add(new Contracts.PersonAttributeValue(v.AttributeDefinitionId, v.Key, v.Value, v.SynchronizedAtUtc) { Current = current });
+        }
+
+        return new PersonRecord(person.Id, person.Source, person.EmployeeId, person.StartDate, person.LastSourceEventId, values) { Anonymised = person.IsAnonymised };
+    }
+
+    public async Task<IReadOnlyList<Guid>> ListAnonymisedAsync(string source, CancellationToken cancellationToken)
+    {
+        if (!PersonRules.IsSource(source))
+        {
+            return [];
+        }
+
+        return await db.People.AsNoTracking()
+            .Where(p => p.Source == source && p.AnonymisedByRequestId != null)
+            .OrderBy(p => p.AnonymisedByRequestId)
+            .Select(p => p.Id)
+            .Take(IPersonDirectory.MaxAnonymisedListed)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>The shape of the event, before anything is read: a code, or null when it is well formed.</summary>

@@ -3,6 +3,12 @@ namespace IAM.Modules.Identity.Contracts;
 /// <summary>One person attribute value, with when the source last confirmed it. Values may be sensitive: never logged.</summary>
 public sealed record PersonAttributeValue(Guid AttributeId, string Key, string? Value, DateTimeOffset SynchronizedAtUtc)
 {
+    /// <summary>
+    /// True only when the value was stored under the attribute's current published version and still passes its rules (DL-113, M5).
+    /// Anything else, including the default, counts as missing: a rule that needs the value holds rather than grants.
+    /// </summary>
+    public bool Current { get; init; }
+
     public override string ToString() => $"{nameof(PersonAttributeValue)} {Key}";
 }
 

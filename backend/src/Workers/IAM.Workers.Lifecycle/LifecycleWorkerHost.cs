@@ -55,6 +55,9 @@ public static class LifecycleWorkerHost
         services.AddAuditInfrastructure();
         services.AddIdentityInfrastructure();
         services.AddLifecycleInfrastructure();
+
+        // DL-113 (M1): the HR hash keys from the worker's secret configuration; the worker doesn't start without a valid active key.
+        services.AddSingleton(HrHashKeyring.From(configuration));
         var mock = configuration.GetSection(MockHrSettings.Section);
         var sync = configuration.GetSection(HrSyncSettings.Section);
         services.AddMockHrSync(

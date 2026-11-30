@@ -75,4 +75,10 @@ public interface IHrEventProcessor
     /// <paramref name="limit"/>: from Identity's answer when it applied one, otherwise as withdrawn.
     /// </summary>
     Task<IReadOnlyList<HrEventResult>> SweepAsync(string source, IReadOnlySet<string> stillSent, DateTimeOffset receivedBefore, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Erases the employee ids of people Identity anonymised from this source's event log and keeps a keyed marker of each (DL-113, M5),
+    /// so their later events are refused. Runs before every pass; a failure stops the pass. Returns how many people were erased now.
+    /// </summary>
+    Task<int> EraseAnonymisedAsync(string source, CancellationToken cancellationToken);
 }

@@ -6,6 +6,7 @@ using IAM.Modules.Lifecycle.Application.HrEvents;
 using IAM.Modules.Lifecycle.Domain.HrEvents;
 using IAM.Modules.Lifecycle.Infrastructure.HrEvents;
 using IAM.Workers.Lifecycle;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
@@ -80,7 +81,7 @@ public sealed class LifecycleRulesTests
             var batch = Parse(json);
             var repeated = batch.Events.Single(e => e.SourceEventId == "e-1");
             repeated.ShouldSatisfyAllConditions(e => e.ShapeError.ShouldBe(HrEventRules.DuplicateEventId), e => e.EmployeeId.ShouldBeNull(), e => e.Attributes.ShouldBeEmpty());
-            HrEventProcessor.ContentHash(Source, repeated).ShouldBe(HrEventProcessor.ContentHash(Source, Parse("""{ "events": [ { "eventId": "e-1" }, { "eventId": "e-1" } ] }""").Events.Single()), "the same refusal whatever the copies said");
+            Hash(Source, repeated).ShouldBe(Hash(Source, Parse("""{ "events": [ { "eventId": "e-1" }, { "eventId": "e-1" } ] }""").Events.Single()), "the same refusal whatever the copies said");
             batch.Events.Single(e => e.SourceEventId == "e-2").ShapeError.ShouldBeNull();
         }
     }
@@ -159,9 +160,10 @@ public sealed class LifecycleRulesTests
         hrEvent.ShouldSatisfyAllConditions(e => e.State.ShouldBe(HrEventState.Rejected), e => e.Code.ShouldBe(JoinerCodes.InvalidValue), e => e.DecidedAtUtc.ShouldBe(Now));
         Should.Throw<InvalidOperationException>(() => hrEvent.Decide(HrEventState.Recorded, Guid.CreateVersion7(), null, Now), "decided once");
 
-        Should.Throw<ArgumentException>(() => HrEvent.Receive(Guid.CreateVersion7(), "Bad Source", "e-1", "Joiner", null, null, new string('a', 64), new string('b', 32), Now));
-        Should.Throw<ArgumentException>(() => HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", "00 1", null, new string('a', 64), new string('b', 32), Now));
-        Should.Throw<ArgumentException>(() => HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", null, null, new string('A', 64), new string('b', 32), Now));
+        Should.Throw<ArgumentException>(() => HrEvent.Receive(Guid.CreateVersion7(), "Bad Source", "e-1", "Joiner", null, null, new string('a', 64), "k1", new string('b', 32), Now));
+        Should.Throw<ArgumentException>(() => HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", "00 1", null, new string('a', 64), "k1", new string('b', 32), Now));
+        Should.Throw<ArgumentException>(() => HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", null, null, new string('A', 64), "k1", new string('b', 32), Now));
+        Should.Throw<ArgumentException>(() => HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", null, null, new string('a', 64), "Key_1", new string('b', 32), Now), "a key id is lower-case");
         HrEventRules.StoredKind("Leaver").ShouldBe("Leaver");
         HrEventRules.StoredKind("not a kind").ShouldBe(HrEventRules.UnknownKind);
         JoinerCodes.All.ShouldAllBe(c => HrEventRules.IsCode(c), "every Identity code fits the event log");
@@ -230,9 +232,9 @@ public sealed class LifecycleRulesTests
     public void TheContentHashCoversEverythingTheSourceSent()
     {
         var hrEvent = new HrSourceEvent("e-1", "Joiner", "00123", new DateOnly(2026, 12, 1), Now, new Dictionary<string, string?> { ["b"] = "2", ["a"] = "1" }, null);
-        var hash = HrEventProcessor.ContentHash(Source, hrEvent);
+        var hash = Hash(Source, hrEvent);
         hash.ShouldMatch("^[0-9a-f]{64}$");
-        HrEventProcessor.ContentHash(Source, hrEvent with { Attributes = new Dictionary<string, string?> { ["a"] = "1", ["b"] = "2" } }).ShouldBe(hash, "attribute order doesn't matter");
+        Hash(Source, hrEvent with { Attributes = new Dictionary<string, string?> { ["a"] = "1", ["b"] = "2" } }).ShouldBe(hash, "attribute order doesn't matter");
         foreach (var changed in new[]
         {
             hrEvent with { SourceEventId = "e-2" }, hrEvent with { Kind = "Leaver" }, hrEvent with { EmployeeId = "123" },
@@ -240,17 +242,49 @@ public sealed class LifecycleRulesTests
             hrEvent with { Attributes = new Dictionary<string, string?> { ["a"] = "1", ["b"] = null } }, hrEvent with { ShapeError = "MalformedEvent" },
         })
         {
-            HrEventProcessor.ContentHash(Source, changed).ShouldNotBe(hash, changed.ToString());
+            Hash(Source, changed).ShouldNotBe(hash, changed.ToString());
         }
 
-        HrEventProcessor.ContentHash("other_hr", hrEvent).ShouldNotBe(hash);
+        Hash("other_hr", hrEvent).ShouldNotBe(hash);
+        Hash(Source, hrEvent, "k2").ShouldNotBe(hash, "each key makes its own hash");
     }
+
+    [Fact]
+    public void TheHashIsKeyedAndTheKeysComeOnlyFromConfiguration()
+    {
+        // DL-113 (M1): without the key, a reader can't recompute the hash from a guess at the values.
+        var hrEvent = new HrSourceEvent("e-1", "Joiner", "00123", new DateOnly(2026, 12, 1), Now, new Dictionary<string, string?> { ["a"] = "1" }, null);
+        var plain = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(HrEventProcessor.Canonical(Source, hrEvent))));
+        Hash(Source, hrEvent).ShouldNotBe(plain);
+        new HrHashKeyring("k1", new Dictionary<string, byte[]> { ["k1"] = Key(9) }).ContentHash("k1", "x").ShouldNotBe(Keys.ContentHash("k1", "x"), "another key value, another hash");
+        Keys.EmployeeMarker("k1", Source, "00123").ShouldNotBe(Keys.ContentHash("k1", System.Text.Json.JsonSerializer.Serialize(new[] { Source, "00123" })), "a marker never fits a content hash");
+        Should.Throw<HrHashKeyUnavailableException>(() => Keys.ContentHash("gone", "x"));
+        Keys.ToString().ShouldNotContain(Convert.ToBase64String(Key(1)));
+
+        Should.Throw<ArgumentException>(() => new HrHashKeyring("k1", new Dictionary<string, byte[]> { ["k1"] = new byte[16] }), "too short");
+        Should.Throw<ArgumentException>(() => new HrHashKeyring("K1", new Dictionary<string, byte[]> { ["K1"] = Key(1) }), "upper-case id");
+        Should.Throw<ArgumentException>(() => new HrHashKeyring("k3", new Dictionary<string, byte[]> { ["k1"] = Key(1) }), "the active key must be held");
+        HrHashKeyring.From(Config(("Lifecycle:HrHash:ActiveKeyId", "k1"), ("Lifecycle:HrHash:Keys:k1", Convert.ToBase64String(Key(1))))).ActiveKeyId.ShouldBe("k1");
+        Should.Throw<InvalidOperationException>(() => HrHashKeyring.From(Config(("Lifecycle:HrHash:ActiveKeyId", "k1"))));
+        Should.Throw<InvalidOperationException>(() => HrHashKeyring.From(Config(("Lifecycle:HrHash:ActiveKeyId", "k1"), ("Lifecycle:HrHash:Keys:k1", "not base64!"))))
+            .Message.ShouldNotContain("not base64!");
+        Should.Throw<InvalidOperationException>(() => HrHashKeyring.From(Config(("Lifecycle:HrHash:ActiveKeyId", "k2"), ("Lifecycle:HrHash:Keys:k1", Convert.ToBase64String(Key(1))))));
+    }
+
+    private static readonly HrHashKeyring Keys = new("k1", new Dictionary<string, byte[]> { ["k1"] = Key(1), ["k2"] = Key(2) });
+
+    private static byte[] Key(byte fill) => Enumerable.Repeat(fill, 32).ToArray();
+
+    private static string Hash(string source, HrSourceEvent hrEvent, string keyId = "k1") => Keys.ContentHash(keyId, HrEventProcessor.Canonical(source, hrEvent));
+
+    private static IConfiguration Config(params (string Key, string Value)[] values) =>
+        new ConfigurationBuilder().AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>(v.Key, v.Value))).Build();
 
     [Fact]
     public void NothingPrintsAnEmployeeIdOrAValue()
     {
         Joiner().ToString().ShouldSatisfyAllConditions(s => s.ShouldNotContain("00123"), s => s.ShouldNotContain("0100"));
-        new PersonRecord(Guid.CreateVersion7(), Source, "00123", new DateOnly(2026, 12, 1), "e-1", [new(Guid.CreateVersion7(), "company_code", "0100", Now)])
+        new PersonRecord(Guid.CreateVersion7(), Source, "00123", new DateOnly(2026, 12, 1), "e-1", [new(Guid.CreateVersion7(), "company_code", "0100", Now) { Current = true }])
             .ToString().ShouldSatisfyAllConditions(s => s.ShouldNotContain("00123"), s => s.ShouldNotContain("0100"));
         new HrSourceEvent("e-1", "Joiner", "00123", null, null, new Dictionary<string, string?> { ["company_code"] = "0100" }, null)
             .ToString().ShouldSatisfyAllConditions(s => s.ShouldNotContain("00123"), s => s.ShouldNotContain("0100"));
@@ -300,6 +334,14 @@ public sealed class LifecycleRulesTests
             return Task.FromResult(script.GetValueOrDefault(hrEvent.SourceEventId, HrEventResult.Recorded));
         }
 
+        public int Erasures { get; private set; }
+
+        public Task<int> EraseAnonymisedAsync(string source, CancellationToken cancellationToken)
+        {
+            Erasures++;
+            return Task.FromResult(0);
+        }
+
         public Task<IReadOnlyList<HrEventResult>> SweepAsync(string source, IReadOnlySet<string> stillSent, DateTimeOffset receivedBefore, int limit, CancellationToken cancellationToken)
         {
             Swept++;
@@ -327,6 +369,7 @@ public sealed class LifecycleRulesTests
 
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Lifecycle:MockHr:Path")));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Lifecycle:MockHr:Source")));
+        Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith("Lifecycle:HrHash", StringComparison.Ordinal))), "no HR hash key, no worker (DL-113)");
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], [.. Complete, new("Lifecycle:HrSync:IntervalSeconds", "1")]));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Messaging:RabbitMq:UserName")));
     }
@@ -337,6 +380,8 @@ public sealed class LifecycleRulesTests
         new("ConnectionStrings:lifecycle", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("ConnectionStrings:identity", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("Lifecycle:MockHr:Source", Source),
+        new("Lifecycle:HrHash:ActiveKeyId", "k1"),
+        new("Lifecycle:HrHash:Keys:k1", Convert.ToBase64String(Enumerable.Repeat((byte)1, 32).ToArray())),
         new("Lifecycle:MockHr:Path", Path.Combine(Path.GetTempPath(), "iam-mock-hr.json")),
         new("Messaging:RabbitMq:Host", "localhost"),
         new("Messaging:RabbitMq:VirtualHost", "iam"),
@@ -348,7 +393,7 @@ public sealed class LifecycleRulesTests
     private static HrSourceBatch Parse(string json) => MockHrSource.Parse(Source, Encoding.UTF8.GetBytes(json));
 
     private static HrEvent Received() =>
-        HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", "00123", Now, new string('a', 64), new string('b', 32), Now);
+        HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", "00123", Now, new string('a', 64), "k1", new string('b', 32), Now);
 
     private static HrJoiner Joiner() =>
         new(Source, "e-1", "00123", new DateOnly(2026, 12, 1), Now, new Dictionary<string, string?> { ["company_code"] = "0100" }, new string('a', 64), new string('b', 32));

@@ -28,6 +28,8 @@ public static class IdentityModule
         services.AddSingleton<FluentValidation.IValidator<NewDraftBody>, NewDraftBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<PublishReasonBody>, PublishReasonBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<ApprovePublishBody>, ApprovePublishBodyValidator>();
+        services.AddExceptionHandler<PersonAnonymisationExceptionHandler>();
+        services.AddSingleton<FluentValidation.IValidator<ApproveAnonymisationBody>, ApproveAnonymisationBodyValidator>();
         return services;
     }
 
@@ -44,6 +46,9 @@ public static class IdentityModule
 
         // DL-064: the attribute catalog, with publishing decided by a second person.
         AttributeCatalogApi.Map(endpoints, group.MapGroup("/attributes"));
+
+        // DL-113: anonymising a person, decided by a second person.
+        PersonAnonymisationEndpoints.Map(endpoints, group);
 
         return endpoints;
     }

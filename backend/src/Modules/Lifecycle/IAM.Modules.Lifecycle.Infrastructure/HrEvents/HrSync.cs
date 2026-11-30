@@ -25,7 +25,11 @@ public sealed record HrSyncSettings(TimeSpan Interval, int BatchSize)
 }
 
 /// <summary>What one pass did: counts only, never a value or an employee id.</summary>
-public sealed record HrSyncPass(int Read, int Skipped, int Recorded, int Rejected, int Superseded, int Deferred, IReadOnlyDictionary<string, int> Failures);
+public sealed record HrSyncPass(int Read, int Skipped, int Recorded, int Rejected, int Superseded, int Deferred, IReadOnlyDictionary<string, int> Failures)
+{
+    /// <summary>People Identity anonymised whose employee ids this pass erased from the event log (DL-113).</summary>
+    public int Erased { get; init; }
+}
 
 /// <summary>
 /// One pass of the HR sync (DL-111): reads the source and processes its events oldest first (by when they took effect, then event id),
@@ -33,12 +37,19 @@ public sealed record HrSyncPass(int Read, int Skipped, int Recorded, int Rejecte
 /// nothing else. A failure or a deferral on one event is counted and the pass goes on, but skips that person's later events in this
 /// pass, so a later event never overtakes one that is still undecided (DL-111 re-review). With what is left of the batch, it then
 /// sweeps received events older than two intervals that the source no longer sends. A source that can't be read throws
-/// <see cref="HrSourceUnavailableException"/>: nothing is recorded and nothing is swept.
+/// <see cref="HrSourceUnavailableException"/>: nothing is recorded and nothing is swept. Before anything else, the employee ids of
+/// people Identity anonymised are erased (DL-113); if that fails the pass stops, so no event for them is taken in the meantime.
 /// </summary>
 public sealed class HrSync(IHrSource source, IServiceScopeFactory scopes, HrSyncSettings settings, TimeProvider clock)
 {
     public async Task<HrSyncPass> RunOnceAsync(CancellationToken cancellationToken)
     {
+        int erased;
+        using (var eraseScope = scopes.CreateScope())
+        {
+            erased = await eraseScope.ServiceProvider.GetRequiredService<IHrEventProcessor>().EraseAnonymisedAsync(source.Source, cancellationToken).ConfigureAwait(false);
+        }
+
         var batch = await source.ReadAsync(cancellationToken).ConfigureAwait(false);
         int recorded = 0, rejected = 0, superseded = 0, deferred = 0;
         var failures = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -96,6 +107,6 @@ public sealed class HrSync(IHrSource source, IServiceScopeFactory scopes, HrSync
             deferred += swept.Count(r => r == HrEventResult.Deferred);
         }
 
-        return new HrSyncPass(batch.Events.Count, batch.Skipped, recorded, rejected, superseded, deferred, failures);
+        return new HrSyncPass(batch.Events.Count, batch.Skipped, recorded, rejected, superseded, deferred, failures) { Erased = erased };
     }
 }
