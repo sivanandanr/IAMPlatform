@@ -29,7 +29,8 @@ public static class IdentityInfrastructure
         services.TryAddScoped<PersonRegistry>();
         services.TryAddScoped<IPersonRegistry>(sp => sp.GetRequiredService<PersonRegistry>());
         services.TryAddScoped<IPersonDirectory>(sp => sp.GetRequiredService<PersonRegistry>());
-        foreach (var action in PersonAuditActions.All)
+        services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonAnonymisationAdministration, PersonAnonymisationService>();
+        foreach (var action in PersonAuditActions.All.Concat(PersonAnonymisationAuditActions.All))
         {
             services.AddSingleton(new AuditActionRegistration(action));
         }

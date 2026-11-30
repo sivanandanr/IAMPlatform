@@ -31,6 +31,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
 
     public DbSet<PersonEvent> PersonEvents => Set<PersonEvent>();
 
+    public DbSet<PersonAnonymisationRequestRow> PersonAnonymisationRequests => Set<PersonAnonymisationRequestRow>();
+
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
         ConfigurePeople(modelBuilder);
@@ -105,6 +107,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         person.Property(x => x.EmployeeId).IsRequired().IsCode(PersonRules.EmployeeIdMaxLength);
         person.Property(x => x.LastSourceEventId).IsRequired().IsCode(PersonRules.EventIdMaxLength);
         person.HasIndex(x => new { x.Source, x.EmployeeId }).IsUnique();
+        person.Ignore(x => x.IsAnonymised);
+        person.HasOne<PersonAnonymisationRequestRow>().WithMany().HasForeignKey(x => x.AnonymisedByRequestId).OnDelete(DeleteBehavior.Restrict);
 
         var value = modelBuilder.Entity<PersonAttributeValue>();
         value.ToTable("PersonAttributeValue");
@@ -125,6 +129,19 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         history.HasOne<AttributeDefinition>().WithMany().HasForeignKey(x => x.AttributeDefinitionId).OnDelete(DeleteBehavior.Restrict);
         history.HasOne<AttributeDefinitionVersion>().WithMany().HasForeignKey(x => x.AttributeVersionId).OnDelete(DeleteBehavior.Restrict);
         history.HasIndex(x => new { x.PersonId, x.AttributeDefinitionId, x.RecordedAtUtc });
+        history.HasOne<PersonAnonymisationRequestRow>().WithMany().HasForeignKey(x => x.AnonymisedByRequestId).OnDelete(DeleteBehavior.Restrict);
+
+        // DL-113: a request to anonymise a person, decided by a second person; decided rows never change.
+        var anonymisation = modelBuilder.Entity<PersonAnonymisationRequestRow>();
+        anonymisation.ToTable("PersonAnonymisationRequest", t => t.HasTrigger("TR_PersonAnonymisationRequest_DecidedImmutable"));
+        anonymisation.HasKey(x => x.Id);
+        anonymisation.Property(x => x.Maker).IsRequired().IsCode(AuditColumns.ActorMaxLength);
+        anonymisation.Property(x => x.Reason).IsRequired().HasMaxLength(1000);
+        anonymisation.Property(x => x.State).IsRequired().IsCode(16);
+        anonymisation.Property(x => x.Checker).IsCode(AuditColumns.ActorMaxLength);
+        anonymisation.Property(x => x.DecisionReason).HasMaxLength(1000);
+        anonymisation.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        anonymisation.HasIndex(x => new { x.State, x.ProposedAtUtc });
 
         // Each HR event Identity answered (DL-111 re-review): one row per source and event id, never changed.
         var answered = modelBuilder.Entity<PersonEvent>();
@@ -160,6 +177,30 @@ public sealed class AttributePublishRequestRow
     public required DateTimeOffset ProposedAtUtc { get; init; }
 
     public required string State { get; set; }
+
+    public string? Checker { get; set; }
+
+    public string? DecisionReason { get; set; }
+
+    public DateTimeOffset? DecidedAtUtc { get; set; }
+}
+
+/// <summary>A stored anonymisation request (DL-113), rebuilt with <c>PersonAnonymisationRequest.Restore</c>.</summary>
+public sealed class PersonAnonymisationRequestRow
+{
+    public required Guid Id { get; init; }
+
+    public required Guid PersonId { get; init; }
+
+    public required string Maker { get; init; }
+
+    public required string Reason { get; init; }
+
+    public required DateTimeOffset ProposedAtUtc { get; init; }
+
+    public required string State { get; set; }
+
+    public bool LegalHoldCleared { get; set; }
 
     public string? Checker { get; set; }
 

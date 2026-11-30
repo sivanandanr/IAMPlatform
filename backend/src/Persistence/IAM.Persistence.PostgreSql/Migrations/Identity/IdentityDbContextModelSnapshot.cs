@@ -282,6 +282,10 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<Guid?>("AnonymisedByRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("anonymised_by_request_id");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("timestamp(6) with time zone")
@@ -345,6 +349,9 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                     b.HasKey("Id")
                         .HasName("pk_person");
 
+                    b.HasIndex("AnonymisedByRequestId")
+                        .HasDatabaseName("ix_person_anonymised_by_request_id");
+
                     b.HasIndex("Source", "EmployeeId")
                         .IsUnique()
                         .HasDatabaseName("ix_person_source_employee_id");
@@ -366,6 +373,10 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<Guid?>("AnonymisedByRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("anonymised_by_request_id");
 
                     b.Property<Guid>("AttributeDefinitionId")
                         .HasColumnType("uuid")
@@ -404,6 +415,9 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
 
                     b.HasKey("Id")
                         .HasName("pk_person_attribute_history");
+
+                    b.HasIndex("AnonymisedByRequestId")
+                        .HasDatabaseName("ix_person_attribute_history_anonymised_by_request_id");
 
                     b.HasIndex("AttributeDefinitionId")
                         .HasDatabaseName("ix_person_attribute_history_attribute_definition_id");
@@ -697,6 +711,112 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Checker")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("checker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DecidedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("decided_at_utc");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("decision_reason");
+
+                    b.Property<bool>("LegalHoldCleared")
+                        .HasColumnType("boolean")
+                        .HasColumnName("legal_hold_cleared");
+
+                    b.Property<string>("Maker")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("maker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("person_id");
+
+                    b.Property<DateTimeOffset>("ProposedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("proposed_at_utc");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_person_anonymisation_request");
+
+                    b.HasIndex("PersonId")
+                        .HasDatabaseName("ix_person_anonymisation_request_person_id");
+
+                    b.HasIndex("State", "ProposedAtUtc")
+                        .HasDatabaseName("ix_person_anonymisation_request_state_proposed_at_utc");
+
+                    b.ToTable("person_anonymisation_request", "identity", t =>
+                        {
+                            t.HasTrigger("tr_person_anonymisation_request_decided_immutable");
+
+                            t.HasCheckConstraint("ck_person_anonymisation_request_checker_code", "\"checker\" <> '' AND \"checker\" = btrim(\"checker\")");
+
+                            t.HasCheckConstraint("ck_person_anonymisation_request_maker_code", "\"maker\" <> '' AND \"maker\" = btrim(\"maker\")");
+
+                            t.HasCheckConstraint("ck_person_anonymisation_request_state_code", "\"state\" <> '' AND \"state\" = btrim(\"state\")");
+                        });
+                });
+
             modelBuilder.Entity("IAM.Modules.Identity.Domain.Attributes.AttributeDefinitionVersion", b =>
                 {
                     b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
@@ -723,8 +843,23 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         .HasConstraintName("fk_attribute_definition_version_operator_attribute_definition_~");
                 });
 
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.Person", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("AnonymisedByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_person_person_anonymisation_request_anonymised_by_request_id");
+                });
+
             modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeHistory", b =>
                 {
+                    b.HasOne("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("AnonymisedByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_person_attribute_history_person_anonymisation_request_anonymi~");
+
                     b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
                         .WithMany()
                         .HasForeignKey("AttributeDefinitionId")
@@ -795,6 +930,16 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_attribute_publish_request_attribute_definition_version_attr~");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Domain.People.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_person_anonymisation_request_person_person_id");
                 });
 
             modelBuilder.Entity("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", b =>

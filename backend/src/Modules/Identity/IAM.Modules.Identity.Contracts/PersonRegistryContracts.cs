@@ -87,6 +87,9 @@ public sealed record AppliedHrEvent(string Status, Guid PersonId, string Content
 /// </summary>
 public sealed record PersonRecord(Guid PersonId, string Source, string EmployeeId, DateOnly StartDate, string LastSourceEventId, IReadOnlyList<PersonAttributeValue> Values)
 {
+    /// <summary>The person was anonymised (DL-113): no values, and the employee id is a random token that links to nobody.</summary>
+    public bool Anonymised { get; init; }
+
     /// <summary>The internal id only: never the employee id or a value.</summary>
     public override string ToString() => $"{nameof(PersonRecord)} {PersonId}";
 }
@@ -94,5 +97,15 @@ public sealed record PersonRecord(Guid PersonId, string Source, string EmployeeI
 /// <summary>Reads people recorded from the HR source (DL-111).</summary>
 public interface IPersonDirectory
 {
+    /// <summary>The most anonymised people one list returns.</summary>
+    const int MaxAnonymisedListed = 10_000;
+
+    /// <summary>The person with each value marked current or not against today's catalog (DL-113), or null.</summary>
     Task<PersonRecord?> FindAsync(Guid personId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The people from <paramref name="source"/> that were anonymised (DL-113), oldest first, at most <see cref="MaxAnonymisedListed"/>:
+    /// Lifecycle erases their employee ids from its event log.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListAnonymisedAsync(string source, CancellationToken cancellationToken);
 }

@@ -189,17 +189,23 @@ Since DL-107 (amended by DL-108): an item that fails with problem `LedgerDamaged
 
 Change topology only by changing `definitions.json` through review and importing it again; a queue's arguments can't change in place (the worker logs `BrokerPreconditionFailed` until the queue is recreated). Unprocessable messages are in `iam.notification.approval_tasks.dlq` (logged with id and type once validated); there is no replay tool yet. `iam.unrouted` keeps events no consumer takes for at most 7 days (100,000 messages, 100 MB, oldest dropped): it is not a source to replay from.
 
-## 3e. HR sync worker (DL-111)
-`IAM.Workers.Lifecycle` reads joiners from the **mock** HR source (a file of synthetic people; not production-ready) and records people in Identity. It needs `IAM_DB_PROVIDER`, `ConnectionStrings:lifecycle` (the `iam_app_lifecycle` login, bootstrapped like the other modules and granted `iam_audit_writer`) and `ConnectionStrings:identity`, the mock source and the broker user `iam-lifecycle`:
+## 3e. HR sync worker (DL-111, DL-113)
+`IAM.Workers.Lifecycle` reads joiners from the **mock** HR source (a file of synthetic people; not production-ready) and records people in Identity. It needs `IAM_DB_PROVIDER`, `ConnectionStrings:lifecycle` (the `iam_app_lifecycle` login, bootstrapped like the other modules and granted `iam_audit_writer`), `ConnectionStrings:identity` for its **own narrow login** `iam_app_identity_hr` (created by `infra/db/{sqlserver,postgresql}/grant-identity-hr.sql` after the Identity migrations and `grant-audit-role.sql`; not the Identity module's login), the HR hash keys, the mock source and the broker user `iam-lifecycle`:
 
 ```powershell
 dotnet user-secrets set "ConnectionStrings:lifecycle" "<connection string for the iam_app_lifecycle login>" --project backend/src/Workers/IAM.Workers.Lifecycle
 ```
 ```powershell
-dotnet user-secrets set "ConnectionStrings:identity" "<connection string for the iam_app_identity login>" --project backend/src/Workers/IAM.Workers.Lifecycle
+dotnet user-secrets set "ConnectionStrings:identity" "<connection string for the iam_app_identity_hr login>" --project backend/src/Workers/IAM.Workers.Lifecycle
 ```
 ```powershell
 dotnet user-secrets set "Lifecycle:MockHr:Source" "mock_hr" --project backend/src/Workers/IAM.Workers.Lifecycle
+```
+```powershell
+dotnet user-secrets set "Lifecycle:HrHash:ActiveKeyId" "k1" --project backend/src/Workers/IAM.Workers.Lifecycle
+```
+```powershell
+dotnet user-secrets set "Lifecycle:HrHash:Keys:k1" ([Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))) --project backend/src/Workers/IAM.Workers.Lifecycle
 ```
 ```powershell
 dotnet user-secrets set "Lifecycle:MockHr:Path" "C:\iam-local\mock-hr.json" --project backend/src/Workers/IAM.Workers.Lifecycle

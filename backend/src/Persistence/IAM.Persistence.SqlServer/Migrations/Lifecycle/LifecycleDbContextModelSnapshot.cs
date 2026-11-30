@@ -140,6 +140,67 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.HrEvents.AnonymisedEmployee", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ErasedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<int>("ErasedEvents")
+                        .HasColumnType("int");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Marker")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PersonId")
+                        .IsUnique();
+
+                    b.HasIndex("Source", "Marker")
+                        .IsUnique();
+
+                    b.ToTable("AnonymisedEmployee", "lifecycle", t =>
+                        {
+                            t.HasTrigger("TR_AnonymisedEmployee_AppendOnly");
+
+                            t.HasCheckConstraint("CK_AnonymisedEmployee_KeyId_Code", "DATALENGTH([KeyId]) > 0 AND DATALENGTH([KeyId]) = DATALENGTH(LTRIM(RTRIM([KeyId])))");
+
+                            t.HasCheckConstraint("CK_AnonymisedEmployee_Marker_Code", "DATALENGTH([Marker]) > 0 AND DATALENGTH([Marker]) = DATALENGTH(LTRIM(RTRIM([Marker])))");
+
+                            t.HasCheckConstraint("CK_AnonymisedEmployee_Source_Code", "DATALENGTH([Source]) > 0 AND DATALENGTH([Source]) = DATALENGTH(LTRIM(RTRIM([Source])))");
+                        });
+
+                    b
+                        .HasAnnotation("Iam:AppendOnly", true)
+                        .HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.HrEvents.HrEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -156,6 +217,12 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
                         .HasMaxLength(64)
                         .HasColumnType("nchar(64)")
                         .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("ContentKeyId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
                         .UseCollation("Latin1_General_100_BIN2")
                         .HasAnnotation("Iam:Code", true);
 
@@ -189,6 +256,10 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
                         .HasColumnType("nvarchar(64)")
                         .UseCollation("Latin1_General_100_BIN2")
                         .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset?>("ErasedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
 
                     b.Property<string>("Kind")
                         .IsRequired()
@@ -240,6 +311,10 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
 
                     b.HasKey("Id");
 
+                    b.HasIndex("PersonId");
+
+                    b.HasIndex("Source", "EmployeeId");
+
                     b.HasIndex("Source", "SourceEventId")
                         .IsUnique();
 
@@ -252,6 +327,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
                             t.HasCheckConstraint("CK_HrEvent_Code_Code", "DATALENGTH([Code]) > 0 AND DATALENGTH([Code]) = DATALENGTH(LTRIM(RTRIM([Code])))");
 
                             t.HasCheckConstraint("CK_HrEvent_ContentHash_Code", "DATALENGTH([ContentHash]) > 0 AND DATALENGTH([ContentHash]) = DATALENGTH(LTRIM(RTRIM([ContentHash])))");
+
+                            t.HasCheckConstraint("CK_HrEvent_ContentKeyId_Code", "DATALENGTH([ContentKeyId]) > 0 AND DATALENGTH([ContentKeyId]) = DATALENGTH(LTRIM(RTRIM([ContentKeyId])))");
 
                             t.HasCheckConstraint("CK_HrEvent_CorrelationId_Code", "DATALENGTH([CorrelationId]) > 0 AND DATALENGTH([CorrelationId]) = DATALENGTH(LTRIM(RTRIM([CorrelationId])))");
 

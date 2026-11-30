@@ -33,7 +33,7 @@ namespace IAM.Persistence.Tests.Parity;
 /// </summary>
 [Collection(ParityDatabaseGroup.Name)]
 [Trait("Category", "DatabaseParity")]
-public sealed class LifecycleParityTests(ParityDatabase db) : IDisposable
+public sealed partial class LifecycleParityTests(ParityDatabase db) : IDisposable
 {
     private const string Author = "catalog-admin";
     private const string Checker = "catalog-checker";
@@ -378,7 +378,7 @@ public sealed class LifecycleParityTests(ParityDatabase db) : IDisposable
 
     /// <summary>
     /// The refusal is the guard meant for it, never some other error (a missing grant, a typo): a CHECK by name, or one of this slice's
-    /// triggers (SQL Server error 51600 to 51617; PostgreSQL's raised exception naming DL-111 or DL-076).
+    /// triggers (SQL Server error 51600 to 51617; PostgreSQL's raised exception naming DL-111, DL-113 or DL-076).
     /// </summary>
     private void ShouldBeGuard(Exception exception, string? check)
     {
@@ -394,7 +394,7 @@ public sealed class LifecycleParityTests(ParityDatabase db) : IDisposable
                 postgres.ShouldSatisfyAllConditions(e => e.SqlState.ShouldBe(PostgresErrorCodes.CheckViolation), e => e.ConstraintName.ShouldBe(PostgresNames[check]));
                 break;
             case PostgresException postgres when !IsSqlServer:
-                postgres.ShouldSatisfyAllConditions(e => e.SqlState.ShouldBe(PostgresErrorCodes.RaiseException), e => e.MessageText.ShouldMatch(@"\(DL-(111|076)\)"));
+                postgres.ShouldSatisfyAllConditions(e => e.SqlState.ShouldBe(PostgresErrorCodes.RaiseException), e => e.MessageText.ShouldMatch(@"\(DL-(111|113|076)\)"));
                 break;
             default:
                 throw new ShouldAssertException($"Expected a DL-111 guard, got {exception.GetBaseException().GetType().Name}: {exception.GetBaseException().Message}");
@@ -419,16 +419,17 @@ public sealed class LifecycleParityTests(ParityDatabase db) : IDisposable
 
     private string PathFor(string source) => Path.Combine(_directory, $"{source}.json");
 
-    private async Task<HrSyncPass> RunAsync(string source, bool crashAfterIdentity = false, IPersonRegistry? registry = null, TimeProvider? clock = null)
+    private async Task<HrSyncPass> RunAsync(string source, bool crashAfterIdentity = false, IPersonRegistry? registry = null, TimeProvider? clock = null, HrHashKeyring? keys = null)
     {
-        await using var provider = Services(source, registry, crashAfterIdentity, clock);
+        await using var provider = Services(source, registry, crashAfterIdentity, clock, keys);
         return await provider.GetRequiredService<HrSync>().RunOnceAsync(Ct);
     }
 
     /// <summary>The worker's composition with the parity logins: lifecycle and identity, each its own.</summary>
-    private ServiceProvider Services(string source, IPersonRegistry? registry = null, bool crashAfterIdentity = false, TimeProvider? clock = null)
+    private ServiceProvider Services(string source, IPersonRegistry? registry = null, bool crashAfterIdentity = false, TimeProvider? clock = null, HrHashKeyring? keys = null)
     {
         var services = new ServiceCollection();
+        services.AddSingleton(keys ?? Keys);
         if (clock is not null)
         {
             services.AddSingleton(clock);
@@ -534,12 +535,15 @@ public sealed class LifecycleParityTests(ParityDatabase db) : IDisposable
 
     private async Task<long> CountAsync(string sql) => Convert.ToInt64(await db.ScalarAsync(db.MigratorConnectionString, sql, Ct), CultureInfo.InvariantCulture);
 
+    /// <summary>The HR hash keys (DL-113): k1 makes new hashes; k2 is held for rotation tests.</summary>
+    private static readonly HrHashKeyring Keys = new("k1", new Dictionary<string, byte[]> { ["k1"] = Enumerable.Repeat((byte)1, 32).ToArray(), ["k2"] = Enumerable.Repeat((byte)2, 32).ToArray() });
+
     private sealed class Logins(ParityDatabase db) : IIamConnectionStrings
     {
         public string ForSchema(string schema) => schema switch
         {
             LifecycleDbContext.SchemaName => db.LifecycleAppConnectionString,
-            IdentityDbContext.SchemaName => db.IdentityAppConnectionString,
+            IdentityDbContext.SchemaName => db.IdentityHrConnectionString,
             _ => throw new InvalidOperationException($"The HR sync uses no {schema} login."),
         };
     }

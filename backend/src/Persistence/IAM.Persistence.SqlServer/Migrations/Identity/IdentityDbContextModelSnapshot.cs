@@ -248,6 +248,9 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("AnonymisedByRequestId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("datetimeoffset(6)");
@@ -300,6 +303,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AnonymisedByRequestId");
+
                     b.HasIndex("Source", "EmployeeId")
                         .IsUnique();
 
@@ -320,6 +325,9 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
             modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeHistory", b =>
                 {
                     b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AnonymisedByRequestId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("AttributeDefinitionId")
@@ -351,6 +359,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                         .HasColumnType("nvarchar(400)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AnonymisedByRequestId");
 
                     b.HasIndex("AttributeDefinitionId");
 
@@ -602,6 +612,96 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Checker")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset?>("DecidedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool>("LegalHoldCleared")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Maker")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ProposedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PersonId");
+
+                    b.HasIndex("State", "ProposedAtUtc");
+
+                    b.ToTable("PersonAnonymisationRequest", "identity", t =>
+                        {
+                            t.HasTrigger("TR_PersonAnonymisationRequest_DecidedImmutable");
+
+                            t.HasCheckConstraint("CK_PersonAnonymisationRequest_Checker_Code", "DATALENGTH([Checker]) > 0 AND DATALENGTH([Checker]) = DATALENGTH(LTRIM(RTRIM([Checker])))");
+
+                            t.HasCheckConstraint("CK_PersonAnonymisationRequest_Maker_Code", "DATALENGTH([Maker]) > 0 AND DATALENGTH([Maker]) = DATALENGTH(LTRIM(RTRIM([Maker])))");
+
+                            t.HasCheckConstraint("CK_PersonAnonymisationRequest_State_Code", "DATALENGTH([State]) > 0 AND DATALENGTH([State]) = DATALENGTH(LTRIM(RTRIM([State])))");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("IAM.Modules.Identity.Domain.Attributes.AttributeDefinitionVersion", b =>
                 {
                     b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
@@ -625,8 +725,21 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.Person", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("AnonymisedByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonAttributeHistory", b =>
                 {
+                    b.HasOne("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("AnonymisedByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinition", null)
                         .WithMany()
                         .HasForeignKey("AttributeDefinitionId")
@@ -686,6 +799,15 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                     b.HasOne("IAM.Modules.Identity.Domain.Attributes.AttributeDefinitionVersion", null)
                         .WithMany()
                         .HasForeignKey("AttributeDefinitionVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.PersonAnonymisationRequestRow", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Domain.People.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

@@ -31,13 +31,25 @@ public sealed class HrEvent
 
     public string Kind { get; private set; }
 
-    /// <summary>The person's id in the source, or null when what the source sent isn't a valid one (the event is then refused).</summary>
+    /// <summary>
+    /// The person's id in the source, or null when what the source sent isn't a valid one (the event is then refused), when the
+    /// person was anonymised (DL-113: erased, <see cref="ErasedAtUtc"/> set) or when the event is for an anonymised person.
+    /// </summary>
     public string? EmployeeId { get; private set; }
 
     public DateTimeOffset? EffectiveAtUtc { get; private set; }
 
-    /// <summary>SHA-256 of what the source sent, in a fixed form: the same event id with other content is never taken.</summary>
+    /// <summary>
+    /// HMAC-SHA256 of what the source sent, in a fixed form, under the key <see cref="ContentKeyId"/> (DL-113, M1): the same event id
+    /// with other content is never taken, and a reader without the key can't test a guess at the values.
+    /// </summary>
     public string ContentHash { get; private set; }
+
+    /// <summary>The HR hash key the content hash was made with; null only on rows from before DL-113, which are never matched.</summary>
+    public string? ContentKeyId { get; private set; }
+
+    /// <summary>When the employee id was erased because Identity anonymised the person (DL-113, M5); null otherwise.</summary>
+    public DateTimeOffset? ErasedAtUtc { get; private set; }
 
     public HrEventState State { get; private set; }
 
@@ -52,11 +64,11 @@ public sealed class HrEvent
 
     public DateTimeOffset? DecidedAtUtc { get; private set; }
 
-    public static HrEvent Receive(Guid id, string source, string sourceEventId, string kind, string? employeeId, DateTimeOffset? effectiveAtUtc, string contentHash, string correlationId, DateTimeOffset now)
+    public static HrEvent Receive(Guid id, string source, string sourceEventId, string kind, string? employeeId, DateTimeOffset? effectiveAtUtc, string contentHash, string contentKeyId, string correlationId, DateTimeOffset now)
     {
         if (!HrEventRules.IsSource(source) || !HrEventRules.IsEventId(sourceEventId) || !HrEventRules.IsKindCode(kind)
             || (employeeId is not null && !HrEventRules.IsEmployeeId(employeeId))
-            || contentHash is not { Length: 64 } || !contentHash.All(char.IsAsciiHexDigitLower)
+            || contentHash is not { Length: 64 } || !contentHash.All(char.IsAsciiHexDigitLower) || !HrEventRules.IsKeyId(contentKeyId)
             || correlationId is not { Length: 32 } || !correlationId.All(char.IsAsciiHexDigitLower))
         {
             throw new ArgumentException("An HR event needs a source, an event id, a kind, a valid or no employee id, a content hash and a correlation id.");
@@ -71,6 +83,7 @@ public sealed class HrEvent
             EmployeeId = employeeId,
             EffectiveAtUtc = effectiveAtUtc?.ToUniversalTime(),
             ContentHash = contentHash,
+            ContentKeyId = contentKeyId,
             State = HrEventState.Received,
             CorrelationId = correlationId,
             ReceivedAtUtc = now,
@@ -97,7 +110,65 @@ public sealed class HrEvent
         DecidedAtUtc = now;
     }
 
+    /// <summary>
+    /// Erases the employee id because Identity anonymised the person (DL-113, M5): the only change a decided event ever takes. The
+    /// database allows exactly this: the employee id to null and the erasure time set, nothing else.
+    /// </summary>
+    public void Erase(DateTimeOffset now)
+    {
+        if (ErasedAtUtc is not null)
+        {
+            return;
+        }
+
+        EmployeeId = null;
+        ErasedAtUtc = now;
+    }
+
     public override string ToString() => $"{nameof(HrEvent)} {Source} {SourceEventId} {State}";
+}
+
+/// <summary>
+/// An employee Identity anonymised (DL-113, M5), as Lifecycle remembers them: never the employee id, only a keyed marker of the source
+/// and employee id (HMAC with an HR hash key), so a later event for them is refused (<see cref="HrEventRules.PersonAnonymised"/>)
+/// without keeping who they were. One row per anonymised person; never changed or deleted.
+/// </summary>
+public sealed class AnonymisedEmployee
+{
+    private AnonymisedEmployee()
+    {
+        Source = Marker = KeyId = string.Empty;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Source { get; private set; }
+
+    /// <summary>HMAC-SHA256 of the source and employee id under <see cref="KeyId"/>.</summary>
+    public string Marker { get; private set; }
+
+    public string KeyId { get; private set; }
+
+    /// <summary>Identity's person, as anonymised there; one row each.</summary>
+    public Guid PersonId { get; private set; }
+
+    /// <summary>How many events' employee ids were erased.</summary>
+    public int ErasedEvents { get; private set; }
+
+    public DateTimeOffset ErasedAtUtc { get; private set; }
+
+    public static AnonymisedEmployee Record(Guid id, string source, string marker, string keyId, Guid personId, int erasedEvents, DateTimeOffset now)
+    {
+        if (!HrEventRules.IsSource(source) || marker is not { Length: 64 } || !marker.All(char.IsAsciiHexDigitLower) || !HrEventRules.IsKeyId(keyId)
+            || personId == Guid.Empty || erasedEvents < 0)
+        {
+            throw new ArgumentException("An anonymised employee needs a source, a keyed marker, its key id and the person.");
+        }
+
+        return new AnonymisedEmployee { Id = id, Source = source, Marker = marker, KeyId = keyId, PersonId = personId, ErasedEvents = erasedEvents, ErasedAtUtc = now };
+    }
+
+    public override string ToString() => $"{nameof(AnonymisedEmployee)} {PersonId}";
 }
 
 /// <summary>The kinds of HR event and the shape rules (DL-111). Slice 10.1 takes joiners only.</summary>
@@ -123,6 +194,12 @@ public static partial class HrEventRules
     /// <summary>A received event the source no longer sends, which Identity never applied: nothing is left to record.</summary>
     public const string Withdrawn = "Withdrawn";
 
+    /// <summary>The event is for a person Identity anonymised (DL-113): never taken, and its employee id isn't kept.</summary>
+    public const string PersonAnonymised = "PersonAnonymised";
+
+    /// <summary>The longest HR hash key id: lower-case letters, digits and '-', as the provisioning ledger keys (DL-110).</summary>
+    public const int KeyIdMaxLength = 32;
+
     /// <summary>Unknown: what is stored for a kind that isn't even a short word.</summary>
     public const string UnknownKind = "Unknown";
 
@@ -139,6 +216,9 @@ public static partial class HrEventRules
     public static bool IsEventId(string? id) => id is not null && id.Length <= EventIdMaxLength && EventIdPattern().IsMatch(id);
 
     public static bool IsEmployeeId(string? id) => id is not null && id.Length <= EmployeeIdMaxLength && EmployeeIdPattern().IsMatch(id);
+
+    public static bool IsKeyId(string? id) =>
+        id is { Length: > 0 and <= KeyIdMaxLength } && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
 
     public static bool IsCode(string? code) => code is { Length: > 0 and <= CodeMaxLength } && code.All(char.IsAsciiLetter);
 

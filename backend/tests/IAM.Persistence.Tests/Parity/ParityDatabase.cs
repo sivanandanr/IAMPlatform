@@ -55,6 +55,9 @@ public sealed class ParityDatabase : IAsyncLifetime
     public const string ProvisioningAppLogin = "iam_app_provisioning";
     public const string LifecycleAppLogin = "iam_app_lifecycle";
 
+    /// <summary>The HR sync worker's narrow Identity login (DL-113, M4), granted by infra/db/*/grant-identity-hr.sql.</summary>
+    public const string IdentityHrLogin = "iam_app_identity_hr";
+
     private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04@sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718";
     private const string PostgreSqlImage = "postgres:17.11-alpine3.24@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac";
     private const string DatabaseName = "iam";
@@ -73,6 +76,7 @@ public sealed class ParityDatabase : IAsyncLifetime
     private readonly string _requestAppPassword = NewPassword();
     private readonly string _provisioningAppPassword = NewPassword();
     private readonly string _lifecycleAppPassword = NewPassword();
+    private readonly string _identityHrPassword = NewPassword();
     private IDatabaseContainer? _container;
     private string _adminConnectionString = string.Empty;
 
@@ -131,6 +135,8 @@ public sealed class ParityDatabase : IAsyncLifetime
     public string ProvisioningAppConnectionString => WithLogin(ProvisioningAppLogin, _provisioningAppPassword);
 
     public string LifecycleAppConnectionString => WithLogin(LifecycleAppLogin, _lifecycleAppPassword);
+
+    public string IdentityHrConnectionString => WithLogin(IdentityHrLogin, _identityHrPassword);
 
     public IReadOnlyList<string> RequestFirstRunApplied { get; private set; } = [];
 
@@ -227,6 +233,10 @@ public sealed class ParityDatabase : IAsyncLifetime
             SecondRunPending = (await identity.Database.GetPendingMigrationsAsync(ct)).ToList();
             await identity.Database.MigrateAsync(ct);
         }
+
+        // The HR worker's narrow Identity login, after the Identity migrations and the audit role (DL-113, M4); twice, as it is idempotent.
+        await GrantIdentityHrLoginAsync(ct);
+        await GrantIdentityHrLoginAsync(ct);
 
         await using (var audit = TestSupport.CreateAudit(Provider, MigratorConnectionString))
         {
@@ -495,6 +505,10 @@ public sealed class ParityDatabase : IAsyncLifetime
     /// <summary>Runs the reviewed grant-access-bootstrap.sql as administrator (DL-063a).</summary>
     public Task GrantAccessBootstrapLoginAsync(string login, string password, CancellationToken ct) =>
         RunAdminScriptAsync("grant-access-bootstrap.sql", [("@BootstrapLogin", "iam_bootstrap.login", login), ("@BootstrapPassword", "iam_bootstrap.password", password)], ct);
+
+    /// <summary>Runs the reviewed grant-identity-hr.sql as administrator (DL-113, M4).</summary>
+    public Task GrantIdentityHrLoginAsync(CancellationToken ct) =>
+        RunAdminScriptAsync("grant-identity-hr.sql", [("@HrLogin", "iam_bootstrap.hr_login", IdentityHrLogin), ("@HrPassword", "iam_bootstrap.hr_password", _identityHrPassword)], ct);
 
     /// <summary>Runs the reviewed revoke-access-bootstrap.sql as administrator (DL-063a).</summary>
     public Task RevokeAccessBootstrapLoginAsync(string login, CancellationToken ct) =>
