@@ -26,6 +26,7 @@ Manage and approve are a conflicting pair: one person can't hold both. Nobody ap
 - `POST /api/policy/birthright-policies` with `{ "key": "standard_joiner", "document": { ... } }` creates the policy with draft version 1.
 - `PUT /api/policy/birthright-policies/{id}/draft` with `{ "expectedConcurrencyVersion": n, "document": { ... } }` replaces the draft, or starts the next version.
 - `POST .../{id}/change-requests` with a reason proposes publishing the draft; `POST .../{id}/retirement-requests` proposes retiring the active version.
+- Before approving, preview the draft: `GET /api/policy/birthright-policies/{id}/draft/preview` evaluates it against up to 5,000 recorded people and returns counts by classification and reason only (DL-114).
 - A second person reviews `GET /api/policy/birthright-change-requests/{id}` and sends `approve` with the content hash they reviewed, or `reject` with a reason.
 
 **What is refused** (on save, on proposal and again on approval):

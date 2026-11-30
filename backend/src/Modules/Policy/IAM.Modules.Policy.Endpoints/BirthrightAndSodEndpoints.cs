@@ -113,6 +113,10 @@ internal static class BirthrightAndSodEndpoints
         var policies = endpoints.MapGroup(PoliciesPrefix).RequireAuthorization();
         policies.MapGet(string.Empty, ListPoliciesAsync).RequirePermission(AccessActions.BirthrightRead).WithName("Policy.ListBirthrightPolicies");
         policies.MapGet("/{id:guid}", GetPolicyAsync).RequirePermission(AccessActions.BirthrightRead).WithName("Policy.GetBirthrightPolicy");
+
+        // DL-114: the draft's effect on recorded people, counts only, before anyone approves it. A read, rate-limited as a write.
+        policies.MapGroup(string.Empty).RequireRateLimiting(IamRateLimits.AdministrationWrites)
+            .MapGet("/{id:guid}/draft/preview", PreviewAsync).RequirePermission(AccessActions.BirthrightRead).WithName("Policy.PreviewBirthright");
         var drafts = policies.MapGroup(string.Empty)
             .RequireBodyLimit(PolicyChangeApiLimits.MaxDraftBodyBytes)
             .RequireRateLimiting(IamRateLimits.AdministrationWrites);
@@ -193,6 +197,9 @@ internal static class BirthrightAndSodEndpoints
 
     private static async Task<Results<Ok<BirthrightPolicyView>, NotFound>> GetPolicyAsync(Guid id, IBirthrightPolicyAdministration policies, CancellationToken cancellationToken) =>
         await policies.FindAsync(id, cancellationToken).ConfigureAwait(false) is { } view ? TypedResults.Ok(view) : TypedResults.NotFound();
+
+    private static async Task<Ok<BirthrightPreviewView>> PreviewAsync(Guid id, IBirthrightPreview preview, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await preview.PreviewAsync(id, cancellationToken).ConfigureAwait(false));
 
     private static async Task<Created<BirthrightPolicyView>> CreatePolicyAsync(CreateBirthrightBody body, IBirthrightPolicyAdministration policies, CancellationToken cancellationToken)
     {

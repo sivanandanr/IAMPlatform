@@ -357,11 +357,11 @@ public sealed class LifecycleRulesTests
     {
         using (var host = LifecycleWorkerHost.Build([], Complete))
         {
-            host.Services.GetServices<IHostedService>().Count().ShouldBe(2, "the HR sync and the outbox relay");
+            host.Services.GetServices<IHostedService>().Count().ShouldBe(3, "the HR sync, the outbox relay and the joiner plan consumer (DL-114)");
             host.Services.GetRequiredService<IHrSource>().ShouldBeOfType<MockHrSource>().Source.ShouldBe(Source);
         }
 
-        foreach (var schema in new[] { "lifecycle", "identity" })
+        foreach (var schema in new[] { "lifecycle", "identity", "policy", "catalog" })
         {
             Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != $"ConnectionStrings:{schema}")), schema)
                 .Message.ShouldContain(schema);
@@ -370,6 +370,7 @@ public sealed class LifecycleRulesTests
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Lifecycle:MockHr:Path")));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Lifecycle:MockHr:Source")));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith("Lifecycle:HrHash", StringComparison.Ordinal))), "no HR hash key, no worker (DL-113)");
+        Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], [.. Complete, new("Lifecycle:JoinerPlan:LeadTimeDays", "31")]), "lead time 0 to 30 (DL-114)");
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], [.. Complete, new("Lifecycle:HrSync:IntervalSeconds", "1")]));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Messaging:RabbitMq:UserName")));
     }
@@ -379,6 +380,8 @@ public sealed class LifecycleRulesTests
         new("IAM_DB_PROVIDER", "PostgreSql"),
         new("ConnectionStrings:lifecycle", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("ConnectionStrings:identity", "Host=localhost;Database=iam;Username=u;Password=p"),
+        new("ConnectionStrings:policy", "Host=localhost;Database=iam;Username=u;Password=p"),
+        new("ConnectionStrings:catalog", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("Lifecycle:MockHr:Source", Source),
         new("Lifecycle:HrHash:ActiveKeyId", "k1"),
         new("Lifecycle:HrHash:Keys:k1", Convert.ToBase64String(Enumerable.Repeat((byte)1, 32).ToArray())),

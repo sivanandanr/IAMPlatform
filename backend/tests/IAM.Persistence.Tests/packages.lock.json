@@ -1209,7 +1209,8 @@
           "IAM.Modules.Identity.Contracts": "[1.0.0, )",
           "IAM.Modules.Lifecycle.Application": "[1.0.0, )",
           "IAM.Modules.Lifecycle.Contracts": "[1.0.0, )",
-          "IAM.Modules.Lifecycle.Domain": "[1.0.0, )"
+          "IAM.Modules.Lifecycle.Domain": "[1.0.0, )",
+          "IAM.Modules.Policy.Contracts": "[1.0.0, )"
         }
       },
       "iam.modules.notification.application": {
@@ -1551,10 +1552,12 @@
           "IAM.BuildingBlocks.Persistence": "[1.0.0, )",
           "IAM.BuildingBlocks.Security": "[1.0.0, )",
           "IAM.Modules.Audit.Infrastructure": "[1.0.0, )",
+          "IAM.Modules.Catalog.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Identity.Infrastructure": "[1.0.0, )",
           "IAM.Modules.Lifecycle.Application": "[1.0.0, )",
           "IAM.Modules.Lifecycle.Contracts": "[1.0.0, )",
           "IAM.Modules.Lifecycle.Infrastructure": "[1.0.0, )",
+          "IAM.Modules.Policy.Infrastructure": "[1.0.0, )",
           "IAM.Persistence.PostgreSql": "[1.0.0, )",
           "IAM.Persistence.SqlServer": "[1.0.0, )"
         }

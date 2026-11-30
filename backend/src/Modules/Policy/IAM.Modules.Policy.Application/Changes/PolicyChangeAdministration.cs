@@ -57,6 +57,18 @@ public interface IBirthrightPolicyAdministration
     Task<BirthrightChangeRequestView> WithdrawAsync(Guid requestId, string? reason, CancellationToken cancellationToken);
 }
 
+/// <summary>How many proposed grants a draft would give each classification and reason (DL-114). Counts only.</summary>
+public sealed record BirthrightPreviewCount(string Classification, string? Reason, int Count);
+
+/// <summary>A draft's preview: the people it was run against (capped), whether the cap was reached, and the counts.</summary>
+public sealed record BirthrightPreviewView(Guid PolicyId, int VersionNumber, string ContentHash, int People, bool Capped, IReadOnlyList<BirthrightPreviewCount> Counts);
+
+/// <summary>Previews a birthright draft against recorded people before it is approved (DL-114, IAM-FR-001G).</summary>
+public interface IBirthrightPreview
+{
+    Task<BirthrightPreviewView> PreviewAsync(Guid policyId, CancellationToken cancellationToken);
+}
+
 public sealed record SodRuleView(Guid Id, string Key, string Name, Guid FirstEntitlementId, Guid SecondEntitlementId, string ContentHash, string State);
 
 public sealed record SodChangeRequestView(

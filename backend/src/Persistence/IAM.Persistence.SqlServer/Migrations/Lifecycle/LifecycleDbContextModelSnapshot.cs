@@ -23,6 +23,65 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("IAM.BuildingBlocks.Persistence.InboxMessageRow", b =>
+                {
+                    b.Property<string>("ConsumerName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ReceivedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.HasKey("ConsumerName", "MessageId");
+
+                    b.HasIndex("ConsumerName", "Source", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("InboxMessage", "lifecycle", t =>
+                        {
+                            t.HasTrigger("TR_InboxMessage_AppendOnly");
+
+                            t.HasCheckConstraint("CK_InboxMessage_ConsumerName_Code", "DATALENGTH([ConsumerName]) > 0 AND DATALENGTH([ConsumerName]) = DATALENGTH(LTRIM(RTRIM([ConsumerName])))");
+
+                            t.HasCheckConstraint("CK_InboxMessage_IdempotencyKey_Code", "DATALENGTH([IdempotencyKey]) > 0 AND DATALENGTH([IdempotencyKey]) = DATALENGTH(LTRIM(RTRIM([IdempotencyKey])))");
+
+                            t.HasCheckConstraint("CK_InboxMessage_Source_Code", "DATALENGTH([Source]) > 0 AND DATALENGTH([Source]) = DATALENGTH(LTRIM(RTRIM([Source])))");
+
+                            t.HasCheckConstraint("CK_InboxMessage_Type_Code", "DATALENGTH([Type]) > 0 AND DATALENGTH([Type]) = DATALENGTH(LTRIM(RTRIM([Type])))");
+                        });
+
+                    b
+                        .HasAnnotation("Iam:AppendOnly", true)
+                        .HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("IAM.BuildingBlocks.Persistence.OutboxMessageRow", b =>
                 {
                     b.Property<Guid>("MessageId")
@@ -344,6 +403,217 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
                         });
 
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CorrelationId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nchar(32)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("HrEventId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("LeadTimeDays")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("PlannedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("SourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HrEventId")
+                        .IsUnique();
+
+                    b.HasIndex("PersonId");
+
+                    b.ToTable("JoinerPlan", "lifecycle", t =>
+                        {
+                            t.HasTrigger("TR_JoinerPlan_AppendOnly");
+
+                            t.HasCheckConstraint("CK_JoinerPlan_CorrelationId_Code", "DATALENGTH([CorrelationId]) > 0 AND DATALENGTH([CorrelationId]) = DATALENGTH(LTRIM(RTRIM([CorrelationId])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlan_Outcome_Code", "DATALENGTH([Outcome]) > 0 AND DATALENGTH([Outcome]) = DATALENGTH(LTRIM(RTRIM([Outcome])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlan_SourceEventId_Code", "DATALENGTH([SourceEventId]) > 0 AND DATALENGTH([SourceEventId]) = DATALENGTH(LTRIM(RTRIM([SourceEventId])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlan_Source_Code", "DATALENGTH([Source]) > 0 AND DATALENGTH([Source]) = DATALENGTH(LTRIM(RTRIM([Source])))");
+                        });
+
+                    b
+                        .HasAnnotation("Iam:AppendOnly", true)
+                        .HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlanItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Classification")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("EntitlementContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid?>("EntitlementId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("EntitlementVersion")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Evidence")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PolicyCompiledHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("PolicyContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PolicyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PolicyKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PolicyVersionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("PolicyVersionNumber")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly?>("ProvisionFrom")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("SodRuleContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid?>("SodRuleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PlanId");
+
+                    b.HasIndex("Classification", "ProvisionFrom");
+
+                    b.ToTable("JoinerPlanItem", "lifecycle", t =>
+                        {
+                            t.HasTrigger("TR_JoinerPlanItem_AppendOnly");
+
+                            t.HasCheckConstraint("CK_JoinerPlanItem_Classification_Code", "DATALENGTH([Classification]) > 0 AND DATALENGTH([Classification]) = DATALENGTH(LTRIM(RTRIM([Classification])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlanItem_EntitlementContentHash_Code", "DATALENGTH([EntitlementContentHash]) > 0 AND DATALENGTH([EntitlementContentHash]) = DATALENGTH(LTRIM(RTRIM([EntitlementContentHash])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlanItem_PolicyCompiledHash_Code", "DATALENGTH([PolicyCompiledHash]) > 0 AND DATALENGTH([PolicyCompiledHash]) = DATALENGTH(LTRIM(RTRIM([PolicyCompiledHash])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlanItem_PolicyContentHash_Code", "DATALENGTH([PolicyContentHash]) > 0 AND DATALENGTH([PolicyContentHash]) = DATALENGTH(LTRIM(RTRIM([PolicyContentHash])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlanItem_PolicyKey_Code", "DATALENGTH([PolicyKey]) > 0 AND DATALENGTH([PolicyKey]) = DATALENGTH(LTRIM(RTRIM([PolicyKey])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlanItem_Reason_Code", "DATALENGTH([Reason]) > 0 AND DATALENGTH([Reason]) = DATALENGTH(LTRIM(RTRIM([Reason])))");
+
+                            t.HasCheckConstraint("CK_JoinerPlanItem_SodRuleContentHash_Code", "DATALENGTH([SodRuleContentHash]) > 0 AND DATALENGTH([SodRuleContentHash]) = DATALENGTH(LTRIM(RTRIM([SodRuleContentHash])))");
+                        });
+
+                    b
+                        .HasAnnotation("Iam:AppendOnly", true)
+                        .HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", b =>
+                {
+                    b.HasOne("IAM.Modules.Lifecycle.Domain.HrEvents.HrEvent", null)
+                        .WithMany()
+                        .HasForeignKey("HrEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlanItem", b =>
+                {
+                    b.HasOne("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", null)
+                        .WithMany("Items")
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", b =>
+                {
+                    b.Navigation("Items");
                 });
 #pragma warning restore 612, 618
         }

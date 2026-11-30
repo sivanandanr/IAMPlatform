@@ -5,6 +5,7 @@
     <ProjectReference Include="..\..\..\BuildingBlocks\IAM.BuildingBlocks.Persistence\IAM.BuildingBlocks.Persistence.csproj" />
     <ProjectReference Include="..\..\Audit\IAM.Modules.Audit.Contracts\IAM.Modules.Audit.Contracts.csproj" />
     <ProjectReference Include="..\..\Identity\IAM.Modules.Identity.Contracts\IAM.Modules.Identity.Contracts.csproj" />
+    <ProjectReference Include="..\..\Policy\IAM.Modules.Policy.Contracts\IAM.Modules.Policy.Contracts.csproj" />
     <ProjectReference Include="..\IAM.Modules.Lifecycle.Application\IAM.Modules.Lifecycle.Application.csproj" />
     <ProjectReference Include="..\IAM.Modules.Lifecycle.Domain\IAM.Modules.Lifecycle.Domain.csproj" />
     <ProjectReference Include="..\IAM.Modules.Lifecycle.Contracts\IAM.Modules.Lifecycle.Contracts.csproj" />

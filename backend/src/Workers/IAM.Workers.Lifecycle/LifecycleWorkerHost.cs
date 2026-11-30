@@ -2,11 +2,14 @@ using IAM.BuildingBlocks.Messaging.RabbitMq;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
 using IAM.Modules.Audit.Infrastructure;
+using IAM.Modules.Catalog.Infrastructure;
 using IAM.Modules.Identity.Infrastructure;
 using IAM.Modules.Lifecycle.Contracts;
 using IAM.Modules.Lifecycle.Infrastructure;
 using IAM.Modules.Lifecycle.Infrastructure.HrEvents;
 using IAM.Modules.Lifecycle.Infrastructure.Persistence;
+using IAM.Modules.Lifecycle.Infrastructure.Plans;
+using IAM.Modules.Policy.Infrastructure;
 using IAM.Persistence.PostgreSql;
 using IAM.Persistence.SqlServer;
 using Microsoft.Extensions.Configuration;
@@ -28,6 +31,8 @@ public static class LifecycleWorkerHost
     public const string Actor = "system:hr-sync";
 
     public const string OutboxSection = "Lifecycle:Outbox";
+
+    public const string ConsumerSection = "Lifecycle:Consumer";
 
     public static IHost Build(string[] args, IEnumerable<KeyValuePair<string, string?>>? settings = null)
     {
@@ -64,6 +69,14 @@ public static class LifecycleWorkerHost
             MockHrSettings.Create(mock["Source"], mock["Path"]),
             HrSyncSettings.Create(sync.GetValue<int?>("IntervalSeconds"), sync.GetValue<int?>("BatchSize")));
         services.AddHostedService<HrSyncWorker>();
+
+        // DL-114: the joiner plan, from lifecycle.joiner.recorded through the inbox. The Policy module classifies the grants, reading
+        // published policies (policy login) and entitlements (catalog login) through their contracts only.
+        services.AddCatalogInfrastructure();
+        services.AddPolicyInfrastructure();
+        services.AddSingleton(JoinerPlanSettings.Create(configuration.GetSection(JoinerPlanSettings.Section).GetValue<int?>("LeadTimeDays")));
+        services.AddSingleton(ConsumerSettings.From(configuration, ConsumerSection));
+        services.AddHostedService<RabbitMqConsumer<JoinerPlanner>>();
 
         services.AddSingleton(RabbitMqSettings.From(configuration));
         services.AddSingleton(OutboxRelaySettings.From(configuration, OutboxSection));

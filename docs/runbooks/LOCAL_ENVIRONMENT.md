@@ -202,6 +202,12 @@ dotnet user-secrets set "ConnectionStrings:identity" "<connection string for the
 dotnet user-secrets set "Lifecycle:MockHr:Source" "mock_hr" --project backend/src/Workers/IAM.Workers.Lifecycle
 ```
 ```powershell
+dotnet user-secrets set "ConnectionStrings:policy" "<connection string for the iam_app_policy login>" --project backend/src/Workers/IAM.Workers.Lifecycle
+```
+```powershell
+dotnet user-secrets set "ConnectionStrings:catalog" "<connection string for the iam_app_catalog login>" --project backend/src/Workers/IAM.Workers.Lifecycle
+```
+```powershell
 dotnet user-secrets set "Lifecycle:HrHash:ActiveKeyId" "k1" --project backend/src/Workers/IAM.Workers.Lifecycle
 ```
 ```powershell

@@ -33,8 +33,8 @@
     {
       "user": "iam-lifecycle",
       "configure": "^$",
-      "write": "^iam\\.(lifecycle|unrouted)$",
-      "read": "^$",
+      "write": "^iam\\.(lifecycle|unrouted|lifecycle\\.joiner_plans\\.retry)$",
+      "read": "^iam\\.lifecycle\\.joiner_plans$",
       "topics": [
         { "exchange": "iam.lifecycle", "write": "^lifecycle\\.joiner\\.[a-z_]+$", "read": "^$" }
       ]

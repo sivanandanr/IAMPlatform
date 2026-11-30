@@ -108,4 +108,13 @@ public interface IPersonDirectory
     /// Lifecycle erases their employee ids from its event log.
     /// </summary>
     Task<IReadOnlyList<Guid>> ListAnonymisedAsync(string source, CancellationToken cancellationToken);
+
+    /// <summary>The most people one list returns (a draft policy's preview, DL-114).</summary>
+    const int MaxListed = 5_000;
+
+    /// <summary>
+    /// People who aren't anonymised, oldest first, at most <paramref name="limit"/> (capped at <see cref="MaxListed"/>), each value marked
+    /// current or not as <see cref="FindAsync"/> does: what a draft policy's preview evaluates (DL-114).
+    /// </summary>
+    Task<IReadOnlyList<PersonRecord>> ListAsync(int limit, CancellationToken cancellationToken);
 }

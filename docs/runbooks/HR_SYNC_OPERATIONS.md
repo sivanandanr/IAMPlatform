@@ -15,7 +15,10 @@ The HR sync worker (`IAM.Workers.Lifecycle`) reads joiners from the HR source, r
 | `Lifecycle:MockHr:Path` | absolute path to the `.json` file; not a link; at most 1 MiB and 1,000 events |
 | `Lifecycle:HrSync:IntervalSeconds` | 5 to 3,600, default 60 |
 | `Lifecycle:HrSync:BatchSize` | 1 to 1,000, default 100: the most events one pass decides |
-| `Messaging:RabbitMq:*` | the broker, user `iam-lifecycle` (may only publish `lifecycle.joiner.*` to `iam.lifecycle`) |
+| `ConnectionStrings:policy`, `ConnectionStrings:catalog` | the Policy and Catalog module logins (DL-114), to classify joiner grants; read through their contracts only (R-045) |
+| `Lifecycle:JoinerPlan:LeadTimeDays` | 0 to 30, default 3: birthright grants may be provisioned from the start date less this many days |
+| `Lifecycle:Consumer:*` | the joiner plan consumer's prefetch, delivery limit and reconnect delay, as for other consumers |
+| `Messaging:RabbitMq:*` | the broker, user `iam-lifecycle` (may only publish `lifecycle.joiner.*` to `iam.lifecycle`, and read `iam.lifecycle.joiner_plans`) |
 | `Lifecycle:Outbox:*` | relay settings, as for the other outboxes |
 
 The worker doesn't start if any of these is missing or out of range.
@@ -55,6 +58,20 @@ The content hash is HMAC-SHA256 under an HR hash key, stored with the key id, so
 
 ## Anonymised people (DL-113)
 When Identity anonymises a person (runbook `PERSON_ANONYMISATION.md`), each pass first erases that person's employee id from the event log (every event with that source and employee id, refused ones included) and keeps only a keyed marker in `lifecycle.AnonymisedEmployee`; later events for them are refused (`PersonAnonymised`). If this step fails, the pass stops and nothing else is processed: fix the cause (the log says which exception type). The marker uses the active key; keep that key while anonymised employees may still be sent.
+
+## Joiner plans (DL-114)
+Each recorded joiner gets one plan (`lifecycle.JoinerPlan`, items in `JoinerPlanItem`), built from `lifecycle.joiner.recorded` through the inbox. Nothing is granted yet; provisioning (slice 10.4) acts only on `BIRTHRIGHT_AUTO` items from their provision date.
+
+| Classification | Reason | Meaning and action |
+|---|---|---|
+| `BIRTHRIGHT_AUTO` | none | Eligible and every check passed. |
+| `NOT_ELIGIBLE` | `ConditionNotMet` | The person doesn't meet the policy's condition. Nothing to do. |
+| `BLOCKED` | `MissingOrStaleData` | A value the condition needs is missing, stale or stored under an older attribute version. The next HR event for the person refreshes it. |
+| `BLOCKED` | `PolicyHeld` | The policy no longer compiles to what was approved (an attribute changed). Re-publish the policy. |
+| `BLOCKED` | `EntitlementUnavailable`, `EntitlementChanged`, `EntitlementPrivileged`, `EntitlementHighRisk` | The entitlement changed since the policy was approved. Update and re-publish the policy, or request the access through approval. |
+| `EXCEPTION_APPROVAL` | `SodConflict` | Two grants break an active SoD rule (named on the item). Exception approval isn't built yet: change a policy or the rule. |
+
+A message that can't be processed (an unknown person, or another source's) goes to `iam.lifecycle.joiner_plans.dlq`. A plan is never redone: a later HR event for the person gets its own.
 
 ## What is never logged or audited
 Employee ids, names and attribute values. The log carries counts and codes; audit records carry ids, keys, codes and hashes.

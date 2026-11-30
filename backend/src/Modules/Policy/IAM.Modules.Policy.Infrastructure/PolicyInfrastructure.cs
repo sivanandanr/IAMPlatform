@@ -30,9 +30,12 @@ public static class PolicyInfrastructure
         services.TryAddScoped<BirthrightChecks>();
         services.TryAddScoped<IBirthrightPolicyAdministration, BirthrightPolicyService>();
         services.TryAddScoped<IBirthrightPolicies, BirthrightPolicyDirectory>();
+        services.TryAddScoped<BirthrightEvaluator>();
+        services.TryAddScoped<IBirthrightEvaluator>(sp => sp.GetRequiredService<BirthrightEvaluator>());
+        services.TryAddScoped<IBirthrightPreview, BirthrightPreviewService>();
         services.TryAddScoped<ISodRuleAdministration, SodRuleService>();
         services.TryAddScoped<ISodRules, SodRuleDirectory>();
-        foreach (var action in MatrixAuditActions.All.Concat(PolicyChangeAuditActions.All))
+        foreach (var action in MatrixAuditActions.All.Concat(PolicyChangeAuditActions.All).Append(BirthrightPreviewService.PreviewedAction))
         {
             services.AddSingleton(new AuditActionRegistration(action));
         }
