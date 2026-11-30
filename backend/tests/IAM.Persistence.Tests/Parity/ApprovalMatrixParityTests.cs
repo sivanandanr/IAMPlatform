@@ -41,10 +41,11 @@ public sealed class ApprovalMatrixParityTests(ParityDatabase db)
     [Fact]
     public async Task TheMatrixIsDraftedCheckedActivatedByASecondPersonAndSelectsRoutes()
     {
-        db.PolicyFirstRunApplied.Count.ShouldBe(3);
+        db.PolicyFirstRunApplied.Count.ShouldBe(4);
         db.PolicyFirstRunApplied[0].ShouldEndWith("_ApprovalMatrix");
         db.PolicyFirstRunApplied[1].ShouldEndWith("_MatrixGuards");
         db.PolicyFirstRunApplied[2].ShouldEndWith("_MatrixEditorsRequired");
+        db.PolicyFirstRunApplied[3].ShouldEndWith("_BirthrightAndSod");
         db.PolicySecondRunPending.ShouldBeEmpty();
         var catalog = new FakeAttributes();
 

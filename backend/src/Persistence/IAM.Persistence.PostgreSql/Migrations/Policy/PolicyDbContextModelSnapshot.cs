@@ -23,6 +23,183 @@ namespace IAM.Persistence.PostgreSql.Migrations.Policy
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("IAM.Modules.Policy.Domain.Birthright.BirthrightPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_birthright_policy");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ix_birthright_policy_key");
+
+                    b.ToTable("birthright_policy", "policy", t =>
+                        {
+                            t.HasTrigger("tr_birthright_policy_immutable");
+
+                            t.HasCheckConstraint("ck_birthright_policy_key_code", "\"key\" <> '' AND \"key\" = btrim(\"key\")");
+                        });
+                });
+
+            modelBuilder.Entity("IAM.Modules.Policy.Domain.Birthright.BirthrightPolicyVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("ActivatedByRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("activated_by_request_id");
+
+                    b.Property<string>("CompiledHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("compiled_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("ContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Document")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("document");
+
+                    b.Property<string>("EditedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("edited_by")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Editors")
+                        .IsRequired()
+                        .HasMaxLength(4100)
+                        .HasColumnType("character varying(4100)")
+                        .HasColumnName("editors");
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<Guid>("PolicyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("policy_id");
+
+                    b.Property<Guid?>("RetiredByRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("retired_by_request_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_number");
+
+                    b.HasKey("Id")
+                        .HasName("pk_birthright_policy_version");
+
+                    b.HasIndex("ActivatedByRequestId")
+                        .HasDatabaseName("ix_birthright_policy_version_activated_by_request_id");
+
+                    b.HasIndex("RetiredByRequestId")
+                        .HasDatabaseName("ix_birthright_policy_version_retired_by_request_id");
+
+                    b.HasIndex("PolicyId", "VersionNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ix_birthright_policy_version_policy_id_version_number");
+
+                    b.ToTable("birthright_policy_version", "policy", t =>
+                        {
+                            t.HasTrigger("tr_birthright_policy_version_immutable");
+
+                            t.HasCheckConstraint("ck_birthright_policy_version_compiled_hash_code", "\"compiled_hash\" <> '' AND \"compiled_hash\" = btrim(\"compiled_hash\")");
+
+                            t.HasCheckConstraint("ck_birthright_policy_version_content_hash_code", "\"content_hash\" <> '' AND \"content_hash\" = btrim(\"content_hash\")");
+
+                            t.HasCheckConstraint("ck_birthright_policy_version_edited_by_code", "\"edited_by\" <> '' AND \"edited_by\" = btrim(\"edited_by\")");
+
+                            t.HasCheckConstraint("ck_birthright_policy_version_state_code", "\"state\" <> '' AND \"state\" = btrim(\"state\")");
+                        });
+                });
+
             modelBuilder.Entity("IAM.Modules.Policy.Domain.Matrix.ApprovalMatrix", b =>
                 {
                     b.Property<Guid>("Id")
@@ -193,6 +370,262 @@ namespace IAM.Persistence.PostgreSql.Migrations.Policy
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Policy.Domain.Sod.SodRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ActivatedByRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("activated_by_request_id");
+
+                    b.Property<string>("ContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("FirstEntitlementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("first_entitlement_id");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid?>("RetiredByRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("retired_by_request_id");
+
+                    b.Property<Guid>("SecondEntitlementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("second_entitlement_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_sod_rule");
+
+                    b.HasIndex("ActivatedByRequestId")
+                        .HasDatabaseName("ix_sod_rule_activated_by_request_id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ix_sod_rule_key");
+
+                    b.HasIndex("RetiredByRequestId")
+                        .HasDatabaseName("ix_sod_rule_retired_by_request_id");
+
+                    b.HasIndex("SecondEntitlementId")
+                        .HasDatabaseName("ix_sod_rule_second_entitlement_id");
+
+                    b.HasIndex("FirstEntitlementId", "SecondEntitlementId")
+                        .HasDatabaseName("ix_sod_rule_first_entitlement_id_second_entitlement_id");
+
+                    b.ToTable("sod_rule", "policy", t =>
+                        {
+                            t.HasTrigger("tr_sod_rule_immutable");
+
+                            t.HasCheckConstraint("ck_sod_rule_content_hash_code", "\"content_hash\" <> '' AND \"content_hash\" = btrim(\"content_hash\")");
+
+                            t.HasCheckConstraint("ck_sod_rule_key_code", "\"key\" <> '' AND \"key\" = btrim(\"key\")");
+
+                            t.HasCheckConstraint("ck_sod_rule_state_code", "\"state\" <> '' AND \"state\" = btrim(\"state\")");
+                        });
+                });
+
+            modelBuilder.Entity("IAM.Modules.Policy.Infrastructure.Persistence.BirthrightChangeRequestRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Checker")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("checker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("CompiledHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("compiled_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("ContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DecidedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("decided_at_utc");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("decision_reason");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("kind")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Maker")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("maker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<Guid>("PolicyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("policy_id");
+
+                    b.Property<DateTimeOffset>("ProposedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("proposed_at_utc");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_number");
+
+                    b.HasKey("Id")
+                        .HasName("pk_birthright_change_request");
+
+                    b.HasIndex("PolicyId")
+                        .HasDatabaseName("ix_birthright_change_request_policy_id");
+
+                    b.HasIndex("VersionId")
+                        .HasDatabaseName("ix_birthright_change_request_version_id");
+
+                    b.HasIndex("State", "ProposedAtUtc")
+                        .HasDatabaseName("ix_birthright_change_request_state_proposed_at_utc");
+
+                    b.ToTable("birthright_change_request", "policy", t =>
+                        {
+                            t.HasTrigger("tr_birthright_change_request_decided_immutable");
+
+                            t.HasCheckConstraint("ck_birthright_change_request_checker_code", "\"checker\" <> '' AND \"checker\" = btrim(\"checker\")");
+
+                            t.HasCheckConstraint("ck_birthright_change_request_compiled_hash_code", "\"compiled_hash\" <> '' AND \"compiled_hash\" = btrim(\"compiled_hash\")");
+
+                            t.HasCheckConstraint("ck_birthright_change_request_content_hash_code", "\"content_hash\" <> '' AND \"content_hash\" = btrim(\"content_hash\")");
+
+                            t.HasCheckConstraint("ck_birthright_change_request_kind_code", "\"kind\" <> '' AND \"kind\" = btrim(\"kind\")");
+
+                            t.HasCheckConstraint("ck_birthright_change_request_maker_code", "\"maker\" <> '' AND \"maker\" = btrim(\"maker\")");
+
+                            t.HasCheckConstraint("ck_birthright_change_request_state_code", "\"state\" <> '' AND \"state\" = btrim(\"state\")");
+                        });
+                });
+
             modelBuilder.Entity("IAM.Modules.Policy.Infrastructure.Persistence.MatrixChangeRequestRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -328,6 +761,175 @@ namespace IAM.Persistence.PostgreSql.Migrations.Policy
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Policy.Infrastructure.Persistence.SodChangeRequestRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Checker")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("checker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("ContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DecidedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("decided_at_utc");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("decision_reason");
+
+                    b.Property<Guid>("FirstEntitlementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("first_entitlement_id");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("kind")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Maker")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("maker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTimeOffset>("ProposedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("proposed_at_utc");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("RuleId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rule_id");
+
+                    b.Property<Guid>("SecondEntitlementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("second_entitlement_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_sod_change_request");
+
+                    b.HasIndex("RuleId")
+                        .HasDatabaseName("ix_sod_change_request_rule_id");
+
+                    b.HasIndex("State", "ProposedAtUtc")
+                        .HasDatabaseName("ix_sod_change_request_state_proposed_at_utc");
+
+                    b.ToTable("sod_change_request", "policy", t =>
+                        {
+                            t.HasTrigger("tr_sod_change_request_decided_immutable");
+
+                            t.HasCheckConstraint("ck_sod_change_request_checker_code", "\"checker\" <> '' AND \"checker\" = btrim(\"checker\")");
+
+                            t.HasCheckConstraint("ck_sod_change_request_content_hash_code", "\"content_hash\" <> '' AND \"content_hash\" = btrim(\"content_hash\")");
+
+                            t.HasCheckConstraint("ck_sod_change_request_key_code", "\"key\" <> '' AND \"key\" = btrim(\"key\")");
+
+                            t.HasCheckConstraint("ck_sod_change_request_kind_code", "\"kind\" <> '' AND \"kind\" = btrim(\"kind\")");
+
+                            t.HasCheckConstraint("ck_sod_change_request_maker_code", "\"maker\" <> '' AND \"maker\" = btrim(\"maker\")");
+
+                            t.HasCheckConstraint("ck_sod_change_request_state_code", "\"state\" <> '' AND \"state\" = btrim(\"state\")");
+                        });
+                });
+
+            modelBuilder.Entity("IAM.Modules.Policy.Domain.Birthright.BirthrightPolicyVersion", b =>
+                {
+                    b.HasOne("IAM.Modules.Policy.Infrastructure.Persistence.BirthrightChangeRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("ActivatedByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_birthright_policy_version_birthright_change_request_activated~");
+
+                    b.HasOne("IAM.Modules.Policy.Domain.Birthright.BirthrightPolicy", null)
+                        .WithMany("Versions")
+                        .HasForeignKey("PolicyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_birthright_policy_version_birthright_policy_policy_id");
+
+                    b.HasOne("IAM.Modules.Policy.Infrastructure.Persistence.BirthrightChangeRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("RetiredByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_birthright_policy_version_birthright_change_request_retired_b~");
+                });
+
             modelBuilder.Entity("IAM.Modules.Policy.Domain.Matrix.MatrixVersion", b =>
                 {
                     b.HasOne("IAM.Modules.Policy.Infrastructure.Persistence.MatrixChangeRequestRow", null)
@@ -342,6 +944,39 @@ namespace IAM.Persistence.PostgreSql.Migrations.Policy
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_matrix_version_approval_matrix_matrix_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Policy.Domain.Sod.SodRule", b =>
+                {
+                    b.HasOne("IAM.Modules.Policy.Infrastructure.Persistence.SodChangeRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("ActivatedByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_sod_rule_sod_change_request_activated_by_request_id");
+
+                    b.HasOne("IAM.Modules.Policy.Infrastructure.Persistence.SodChangeRequestRow", null)
+                        .WithMany()
+                        .HasForeignKey("RetiredByRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_sod_rule_sod_change_request_retired_by_request_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Policy.Infrastructure.Persistence.BirthrightChangeRequestRow", b =>
+                {
+                    b.HasOne("IAM.Modules.Policy.Domain.Birthright.BirthrightPolicy", null)
+                        .WithMany()
+                        .HasForeignKey("PolicyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_birthright_change_request_birthright_policy_policy_id");
+
+                    b.HasOne("IAM.Modules.Policy.Domain.Birthright.BirthrightPolicyVersion", null)
+                        .WithMany()
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_birthright_change_request_birthright_policy_version_version~");
                 });
 
             modelBuilder.Entity("IAM.Modules.Policy.Infrastructure.Persistence.MatrixChangeRequestRow", b =>
@@ -359,6 +994,11 @@ namespace IAM.Persistence.PostgreSql.Migrations.Policy
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_matrix_change_request_matrix_version_version_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Policy.Domain.Birthright.BirthrightPolicy", b =>
+                {
+                    b.Navigation("Versions");
                 });
 
             modelBuilder.Entity("IAM.Modules.Policy.Domain.Matrix.ApprovalMatrix", b =>

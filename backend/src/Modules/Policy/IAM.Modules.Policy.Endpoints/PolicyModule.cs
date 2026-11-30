@@ -22,6 +22,10 @@ public static class PolicyModule
         services.AddSingleton<FluentValidation.IValidator<MatrixDraftBody>, MatrixDraftBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<MatrixReasonBody>, MatrixReasonBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<ApproveMatrixBody>, ApproveMatrixBodyValidator>();
+        services.AddExceptionHandler<PolicyChangeExceptionHandler>();
+        services.AddSingleton<FluentValidation.IValidator<CreateBirthrightBody>, CreateBirthrightBodyValidator>();
+        services.AddSingleton<FluentValidation.IValidator<BirthrightDraftBody>, BirthrightDraftBodyValidator>();
+        services.AddSingleton<FluentValidation.IValidator<ProposeSodBody>, ProposeSodBodyValidator>();
         return services;
     }
 
@@ -31,6 +35,9 @@ public static class PolicyModule
 
         // DL-090: the enterprise approval matrix, activated by a second person.
         ApprovalMatrixEndpoints.Map(endpoints);
+
+        // DL-112: birthright policies and SoD rules, published and retired by a second person.
+        BirthrightAndSodEndpoints.Map(endpoints);
         return endpoints;
     }
 }
