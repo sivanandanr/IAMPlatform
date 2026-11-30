@@ -30,16 +30,19 @@ public sealed record HrSyncPass(int Read, int Skipped, int Recorded, int Rejecte
 /// <summary>
 /// One pass of the HR sync (DL-111): reads the source and processes its events oldest first (by when they took effect, then event id),
 /// each in its own scope, until <see cref="HrSyncSettings.BatchSize"/> events were decided. Events already decided cost a lookup and
-/// nothing else. A failure on one event is counted by exception type and the pass goes on: that event stays received and is tried
-/// again next pass. A source that can't be read throws <see cref="HrSourceUnavailableException"/>: nothing is recorded.
+/// nothing else. A failure or a deferral on one event is counted and the pass goes on, but skips that person's later events in this
+/// pass, so a later event never overtakes one that is still undecided (DL-111 re-review). With what is left of the batch, it then
+/// sweeps received events older than two intervals that the source no longer sends. A source that can't be read throws
+/// <see cref="HrSourceUnavailableException"/>: nothing is recorded and nothing is swept.
 /// </summary>
-public sealed class HrSync(IHrSource source, IServiceScopeFactory scopes, HrSyncSettings settings)
+public sealed class HrSync(IHrSource source, IServiceScopeFactory scopes, HrSyncSettings settings, TimeProvider clock)
 {
     public async Task<HrSyncPass> RunOnceAsync(CancellationToken cancellationToken)
     {
         var batch = await source.ReadAsync(cancellationToken).ConfigureAwait(false);
         int recorded = 0, rejected = 0, superseded = 0, deferred = 0;
         var failures = new Dictionary<string, int>(StringComparer.Ordinal);
+        var held = new HashSet<string>(StringComparer.Ordinal);
         foreach (var hrEvent in batch.Events.OrderBy(e => e.EffectiveAtUtc ?? DateTimeOffset.MinValue).ThenBy(e => e.SourceEventId, StringComparer.Ordinal))
         {
             if (recorded + rejected + superseded >= settings.BatchSize)
@@ -47,7 +50,13 @@ public sealed class HrSync(IHrSource source, IServiceScopeFactory scopes, HrSync
                 break;
             }
 
-            HrEventResult result;
+            if (hrEvent.EmployeeId is { } waiting && held.Contains(waiting))
+            {
+                deferred++;
+                continue;
+            }
+
+            HrEventResult? result;
             try
             {
                 using var scope = scopes.CreateScope();
@@ -56,7 +65,7 @@ public sealed class HrSync(IHrSource source, IServiceScopeFactory scopes, HrSync
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 failures[ex.GetType().Name] = failures.GetValueOrDefault(ex.GetType().Name) + 1;
-                continue;
+                result = null;
             }
 
             switch (result)
@@ -66,6 +75,25 @@ public sealed class HrSync(IHrSource source, IServiceScopeFactory scopes, HrSync
                 case HrEventResult.Superseded: superseded++; break;
                 case HrEventResult.Deferred: deferred++; break;
             }
+
+            // An event left undecided (deferred or failed) holds that person's later events until the next pass.
+            if (result is null or HrEventResult.Deferred && hrEvent.EmployeeId is { } employee)
+            {
+                held.Add(employee);
+            }
+        }
+
+        var left = settings.BatchSize - (recorded + rejected + superseded);
+        if (left > 0)
+        {
+            var stillSent = batch.Events.Select(e => e.SourceEventId).ToHashSet(StringComparer.Ordinal);
+            using var scope = scopes.CreateScope();
+            var swept = await scope.ServiceProvider.GetRequiredService<IHrEventProcessor>()
+                .SweepAsync(batch.Source, stillSent, clock.GetUtcNow() - (2 * settings.Interval), left, cancellationToken).ConfigureAwait(false);
+            recorded += swept.Count(r => r == HrEventResult.Recorded);
+            rejected += swept.Count(r => r == HrEventResult.Rejected);
+            superseded += swept.Count(r => r == HrEventResult.Superseded);
+            deferred += swept.Count(r => r == HrEventResult.Deferred);
         }
 
         return new HrSyncPass(batch.Events.Count, batch.Skipped, recorded, rejected, superseded, deferred, failures);

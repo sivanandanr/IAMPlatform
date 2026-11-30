@@ -136,6 +136,48 @@ public sealed class PersonAttributeHistory
     public override string ToString() => $"{nameof(PersonAttributeHistory)} {PersonId} {AttributeDefinitionId}";
 }
 
+/// <summary>
+/// Each HR event Identity answered (DL-111 re-review), keyed by source and event id: whether it was applied or superseded, for which
+/// person, and the hash of the content it was given. The same event asked again gets the same answer, so a crash between Identity's
+/// save and Lifecycle's decision never splits the two; the same id with other content is refused. Append-only.
+/// </summary>
+public sealed class PersonEvent
+{
+    public const string Recorded = "Recorded";
+    public const string Superseded = "Superseded";
+
+    private PersonEvent()
+    {
+        Source = SourceEventId = ContentHash = Outcome = string.Empty;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Source { get; private set; }
+
+    public string SourceEventId { get; private set; }
+
+    public Guid PersonId { get; private set; }
+
+    public string ContentHash { get; private set; }
+
+    public string Outcome { get; private set; }
+
+    public DateTimeOffset AnsweredAtUtc { get; private set; }
+
+    public static PersonEvent Answer(Guid id, string source, string sourceEventId, Guid personId, string contentHash, string outcome, DateTimeOffset now)
+    {
+        if (!PersonRules.IsSource(source) || !PersonRules.IsEventId(sourceEventId) || !PersonRules.IsContentHash(contentHash) || outcome is not (Recorded or Superseded))
+        {
+            throw new ArgumentException("An answered event needs a source, an event id, a content hash and Recorded or Superseded.");
+        }
+
+        return new PersonEvent { Id = id, Source = source, SourceEventId = sourceEventId, PersonId = personId, ContentHash = contentHash, Outcome = outcome, AnsweredAtUtc = now };
+    }
+
+    public override string ToString() => $"{nameof(PersonEvent)} {Source} {SourceEventId} {Outcome}";
+}
+
 /// <summary>The shape rules of what the HR source sends (DL-111). Checked before anything is read or stored.</summary>
 public static partial class PersonRules
 {
@@ -157,6 +199,9 @@ public static partial class PersonRules
 
     /// <summary>Letters, digits, '-' and '_' exactly as sent: no trimming, case folding or number parsing, so "00123" stays.</summary>
     public static bool IsEmployeeId(string? id) => id is not null && id.Length <= EmployeeIdMaxLength && EmployeeIdPattern().IsMatch(id);
+
+    /// <summary>A lower-case SHA-256, as Lifecycle hashes what the source sent.</summary>
+    public static bool IsContentHash(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower);
 
     public static void Require(string source, string sourceEventId, string employeeId)
     {

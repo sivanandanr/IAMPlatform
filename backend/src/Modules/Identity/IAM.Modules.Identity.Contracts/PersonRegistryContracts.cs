@@ -2,8 +2,10 @@ namespace IAM.Modules.Identity.Contracts;
 
 /// <summary>
 /// A joiner as the HR source reported it (DL-111, IAM-FR-006/007/008): the source and its event id, the person's id in that source,
-/// the start date, when the source says the event took effect, and the attribute values by catalog key. The values are untrusted
-/// until Identity checks them against the published catalog, and may be personal data: never logged.
+/// the start date, when the source says the event took effect, and the attribute values by catalog key (a null value: the source
+/// cleared the field). The values are untrusted until Identity checks them against the published catalog, and may be personal data:
+/// never logged. <see cref="ContentHash"/> is Lifecycle's hash of what the source sent: Identity keeps it with the event it applied,
+/// so the same event id with other content is never applied as if it were the same.
 /// </summary>
 public sealed record HrJoiner(
     string Source,
@@ -12,6 +14,7 @@ public sealed record HrJoiner(
     DateOnly StartDate,
     DateTimeOffset EffectiveAtUtc,
     IReadOnlyDictionary<string, string?> Attributes,
+    string ContentHash,
     string CorrelationId)
 {
     /// <summary>The source and event id only: never the person's id or a value.</summary>
@@ -44,9 +47,13 @@ public static class JoinerCodes
     public const string NotFromSource = "NotFromSource";
     public const string SensitiveAttribute = "SensitiveAttribute";
     public const string InvalidValue = "InvalidValue";
+    public const string InvalidAttributes = "InvalidAttributes";
+
+    /// <summary>Identity already applied this event id with other content (DL-111 re-review): the new content is never taken.</summary>
+    public const string ContentChanged = "ContentChanged";
 
     public static IReadOnlyList<string> All { get; } =
-        [InvalidSource, InvalidEventId, InvalidEmployeeId, InvalidDates, TooManyAttributes, UnknownAttribute, NotPersonAttribute, NotFromSource, SensitiveAttribute, InvalidValue];
+        [InvalidSource, InvalidEventId, InvalidEmployeeId, InvalidDates, TooManyAttributes, UnknownAttribute, NotPersonAttribute, NotFromSource, SensitiveAttribute, InvalidValue, InvalidAttributes, ContentChanged];
 }
 
 /// <summary>The outcome of one joiner: <see cref="JoinerOutcomes"/>, the person when there is one, and a code when refused.</summary>
@@ -61,8 +68,18 @@ public sealed record JoinerOutcome(string Status, Guid? PersonId, string? Code)
 /// </summary>
 public interface IPersonRegistry
 {
+    /// <summary>
+    /// Records a joiner. An event id Identity already answered is answered the same way again (Recorded or Superseded, with the same
+    /// person) when its content hash matches, and refused as <see cref="JoinerCodes.ContentChanged"/> when it doesn't.
+    /// </summary>
     Task<JoinerOutcome> RecordJoinerAsync(HrJoiner joiner, CancellationToken cancellationToken);
+
+    /// <summary>How Identity answered an event, or null when it never applied it (DL-111 re-review): what Lifecycle asks after a crash.</summary>
+    Task<AppliedHrEvent?> FindAppliedAsync(string source, string sourceEventId, CancellationToken cancellationToken);
 }
+
+/// <summary>An event Identity answered (DL-111 re-review): Recorded or Superseded, for which person, and the hash of what it was given.</summary>
+public sealed record AppliedHrEvent(string Status, Guid PersonId, string ContentHash);
 
 /// <summary>
 /// A person from the HR source (DL-111) and their current attribute values, each with when the source last confirmed it, so the

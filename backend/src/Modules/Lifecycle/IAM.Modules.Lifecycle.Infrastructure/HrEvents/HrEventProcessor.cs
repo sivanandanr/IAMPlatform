@@ -30,8 +30,11 @@ public static class HrEventAuditActions
 /// <summary>
 /// Records one HR event and has Identity record the person (DL-111). The event is first saved as received, under a new trace; then
 /// Identity is asked, through its contract only; then the decision, its audit event and (for a recorded joiner) the outbox message are
-/// saved in one transaction. A crash in between leaves the event received, and the next pass asks Identity again, which answers the
-/// same event the same way. The same event id with other content is refused, never taken.
+/// saved in one transaction. Identity keeps every answer with the content hash it was given (DL-111 re-review), so after a crash in
+/// between the decision follows what Identity actually did: the same event is answered the same way, the same id with other content
+/// is refused unless Identity already applied the first content (then that is what is recorded), and an event the source no longer
+/// sends is decided by the sweep from Identity's answer, or withdrawn. Only the two races this flow expects (another pass received or
+/// decided the event first) defer it; any other failure surfaces to the pass, counted by type.
 /// </summary>
 public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry people, IAuditWriter audit, TimeProvider clock, IIamDatabaseProvider provider) : IHrEventProcessor
 {
@@ -69,22 +72,24 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
         }
 
         using var trace = MessageCorrelation.StartFor(stored.CorrelationId, "iam.lifecycle.hr_event");
-        (HrEventState State, Guid? PersonId, string? Code) decision;
+        Decision decision;
         if (!string.Equals(stored.ContentHash, hash, StringComparison.Ordinal))
         {
-            decision = (HrEventState.Rejected, null, HrEventRules.ContentChanged);
+            // Other content under an id already received: never taken. If Identity applied the first content before a crash, that
+            // is what happened, and the decision says so.
+            decision = await FromIdentityAsync(stored, cancellationToken).ConfigureAwait(false) ?? Decision.Refused(HrEventRules.ContentChanged);
         }
         else if (hrEvent.ShapeError is { } shape)
         {
-            decision = (HrEventState.Rejected, null, HrEventRules.IsCode(shape) ? shape : HrEventRules.MalformedEvent);
+            decision = Decision.Refused(HrEventRules.IsCode(shape) ? shape : HrEventRules.MalformedEvent);
         }
         else if (!HrEventRules.IsKind(hrEvent.Kind))
         {
-            decision = (HrEventState.Rejected, null, HrEventRules.UnsupportedKind);
+            decision = Decision.Refused(HrEventRules.UnsupportedKind);
         }
         else if (hrEvent.EmployeeId is null || hrEvent.StartDate is not { } start || hrEvent.EffectiveAtUtc is not { } effective)
         {
-            decision = (HrEventState.Rejected, null, HrEventRules.MalformedEvent);
+            decision = Decision.Refused(HrEventRules.MalformedEvent);
         }
         else
         {
@@ -92,24 +97,39 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
             try
             {
                 outcome = await people.RecordJoinerAsync(
-                    new HrJoiner(source, hrEvent.SourceEventId, hrEvent.EmployeeId, start, effective, hrEvent.Attributes, stored.CorrelationId), cancellationToken).ConfigureAwait(false);
+                    new HrJoiner(source, hrEvent.SourceEventId, hrEvent.EmployeeId, start, effective, hrEvent.Attributes, stored.ContentHash, stored.CorrelationId), cancellationToken).ConfigureAwait(false);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || provider.IsUniqueViolation(ex))
             {
-                // Identity couldn't save (another pass created the same person at the same moment): the event stays received.
+                // Another pass recorded the same person or event at the same moment: the event stays received, and Identity's answer
+                // decides it next pass.
                 return HrEventResult.Deferred;
             }
 
-            decision = outcome.Status switch
-            {
-                JoinerOutcomes.Recorded when outcome.PersonId is { } person => (HrEventState.Recorded, person, null),
-                JoinerOutcomes.Superseded => (HrEventState.Superseded, outcome.PersonId, null),
-                JoinerOutcomes.Rejected when HrEventRules.IsCode(outcome.Code) => (HrEventState.Rejected, null, outcome.Code),
-                _ => (HrEventState.Rejected, null, HrEventRules.MalformedEvent),
-            };
+            decision = Decision.From(outcome);
         }
 
-        return await DecideAsync(stored, decision.State, decision.PersonId, decision.Code, hrEvent, cancellationToken).ConfigureAwait(false);
+        return await DecideAsync(stored, decision, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<HrEventResult>> SweepAsync(string source, IReadOnlySet<string> stillSent, DateTimeOffset receivedBefore, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stillSent);
+        db.ChangeTracker.Clear();
+        var stale = await db.HrEvents
+            .Where(e => e.Source == source && e.State == HrEventState.Received && e.ReceivedAtUtc < receivedBefore)
+            .OrderBy(e => e.ReceivedAtUtc)
+            .Take(limit + stillSent.Count)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var results = new List<HrEventResult>();
+        foreach (var stored in stale.Where(e => !stillSent.Contains(e.SourceEventId)).Take(limit))
+        {
+            using var trace = MessageCorrelation.StartFor(stored.CorrelationId, "iam.lifecycle.hr_event.sweep");
+            var decision = await FromIdentityAsync(stored, cancellationToken).ConfigureAwait(false) ?? Decision.Refused(HrEventRules.Withdrawn);
+            results.Add(await DecideAsync(stored, decision, cancellationToken).ConfigureAwait(false));
+        }
+
+        return results;
     }
 
     /// <summary>SHA-256 of exactly what the source sent, in a fixed order and form (attributes by key, ordinal).</summary>
@@ -127,14 +147,28 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
-    private async Task<HrEventResult> DecideAsync(HrEvent stored, HrEventState state, Guid? personId, string? code, HrSourceEvent hrEvent, CancellationToken cancellationToken)
+    /// <summary>What Identity did with the event as first received, or null when it never applied it.</summary>
+    private async Task<Decision?> FromIdentityAsync(HrEvent stored, CancellationToken cancellationToken)
+    {
+        var applied = await people.FindAppliedAsync(stored.Source, stored.SourceEventId, cancellationToken).ConfigureAwait(false);
+        if (applied is null || !string.Equals(applied.ContentHash, stored.ContentHash, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return applied.Status == JoinerOutcomes.Recorded
+            ? new Decision(HrEventState.Recorded, applied.PersonId, null)
+            : new Decision(HrEventState.Superseded, applied.PersonId, null);
+    }
+
+    private async Task<HrEventResult> DecideAsync(HrEvent stored, Decision decision, CancellationToken cancellationToken)
     {
         var now = Now();
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        stored.Decide(state, personId, code, now);
-        if (state == HrEventState.Recorded)
+        stored.Decide(decision.State, decision.PersonId, decision.Code, now);
+        if (decision.State == HrEventState.Recorded)
         {
-            var recorded = new JoinerRecorded(stored.Id, personId!.Value, stored.Source, stored.SourceEventId, hrEvent.StartDate!.Value, hrEvent.EffectiveAtUtc!.Value);
+            var recorded = new JoinerRecorded(stored.Id, decision.PersonId!.Value, stored.Source, stored.SourceEventId);
             db.Outbox.Add(OutboxMessageRow.From(MessageEnvelopes.Create(recorded, LifecycleEvents.Source, stored.CorrelationId, null, $"lifecycle.joiner.recorded:{stored.Id:D}", now)));
         }
 
@@ -150,7 +184,7 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
 
         await audit.AppendAsync(tx.GetDbTransaction(), Record(stored, now), cancellationToken).ConfigureAwait(false);
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return state switch
+        return decision.State switch
         {
             HrEventState.Recorded => HrEventResult.Recorded,
             HrEventState.Superseded => HrEventResult.Superseded,
@@ -186,4 +220,17 @@ public sealed class HrEventProcessor(LifecycleDbContext db, IPersonRegistry peop
     };
 
     private static AuditPayloadField Field(string name, string value) => new(name, value, AuditFieldClass.Plain);
+
+    private sealed record Decision(HrEventState State, Guid? PersonId, string? Code)
+    {
+        public static Decision Refused(string code) => new(HrEventState.Rejected, null, code);
+
+        public static Decision From(JoinerOutcome outcome) => outcome.Status switch
+        {
+            JoinerOutcomes.Recorded when outcome.PersonId is { } person => new(HrEventState.Recorded, person, null),
+            JoinerOutcomes.Superseded when outcome.PersonId is { } person => new(HrEventState.Superseded, person, null),
+            JoinerOutcomes.Rejected when HrEventRules.IsCode(outcome.Code) => Refused(outcome.Code!),
+            _ => Refused(HrEventRules.MalformedEvent),
+        };
+    }
 }

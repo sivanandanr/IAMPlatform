@@ -69,4 +69,10 @@ public enum HrEventResult
 public interface IHrEventProcessor
 {
     Task<HrEventResult> ProcessAsync(string source, HrSourceEvent hrEvent, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Decides received events that were left undecided and the source no longer sends (DL-111 re-review), oldest first, at most
+    /// <paramref name="limit"/>: from Identity's answer when it applied one, otherwise as withdrawn.
+    /// </summary>
+    Task<IReadOnlyList<HrEventResult>> SweepAsync(string source, IReadOnlySet<string> stillSent, DateTimeOffset receivedBefore, int limit, CancellationToken cancellationToken);
 }

@@ -114,12 +114,18 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
 
             // Hand-written (DL-111): checks EF Core can't express, and the guards.
             migrationBuilder.Sql(@"ALTER TABLE lifecycle.hr_event ADD CONSTRAINT ck_hr_event_shape CHECK (source ~ '^[a-z][a-z0-9_]{0,63}$' AND source_event_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$' AND kind ~ '^[A-Za-z]{1,16}$' AND (employee_id IS NULL OR employee_id ~ '^[A-Za-z0-9_-]{1,64}$') AND content_hash ~ '^[0-9a-f]{64}$' AND correlation_id ~ '^[0-9a-f]{32}$' AND (code IS NULL OR code ~ '^[A-Za-z]{1,32}$'));");
-            migrationBuilder.Sql(@"ALTER TABLE lifecycle.hr_event ADD CONSTRAINT ck_hr_event_decision CHECK ((state = 'Received' AND code IS NULL AND person_id IS NULL AND decided_at_utc IS NULL) OR (state = 'Recorded' AND code IS NULL AND person_id IS NOT NULL AND decided_at_utc IS NOT NULL) OR (state = 'Superseded' AND code IS NULL AND decided_at_utc IS NOT NULL) OR (state = 'Rejected' AND code IS NOT NULL AND person_id IS NULL AND decided_at_utc IS NOT NULL));");
+            migrationBuilder.Sql(@"ALTER TABLE lifecycle.hr_event ADD CONSTRAINT ck_hr_event_decision CHECK ((state = 'Received' AND code IS NULL AND person_id IS NULL AND decided_at_utc IS NULL) OR (state = 'Recorded' AND code IS NULL AND person_id IS NOT NULL AND decided_at_utc IS NOT NULL) OR (state = 'Superseded' AND code IS NULL AND person_id IS NOT NULL AND decided_at_utc IS NOT NULL) OR (state = 'Rejected' AND code IS NOT NULL AND person_id IS NULL AND decided_at_utc IS NOT NULL));");
             migrationBuilder.Sql(@"CREATE FUNCTION lifecycle.keep_hr_event_decided() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.state <> 'Received' THEN
+            RAISE EXCEPTION 'An HR event is received before it is decided (DL-111)';
+        END IF;
+        RETURN NEW;
+    END IF;
     IF TG_OP <> 'UPDATE' THEN
         RAISE EXCEPTION 'lifecycle.hr_event rows are never deleted (DL-111)';
     END IF;
@@ -137,7 +143,7 @@ BEGIN
 END
 $$;");
             migrationBuilder.Sql(@"REVOKE ALL ON FUNCTION lifecycle.keep_hr_event_decided() FROM PUBLIC;");
-            migrationBuilder.Sql(@"CREATE TRIGGER tr_hr_event_decided_once BEFORE UPDATE OR DELETE ON lifecycle.hr_event FOR EACH ROW EXECUTE FUNCTION lifecycle.keep_hr_event_decided();");
+            migrationBuilder.Sql(@"CREATE TRIGGER tr_hr_event_decided_once BEFORE INSERT OR UPDATE OR DELETE ON lifecycle.hr_event FOR EACH ROW EXECUTE FUNCTION lifecycle.keep_hr_event_decided();");
             migrationBuilder.Sql(@"CREATE TRIGGER tr_hr_event_decided_once_no_truncate BEFORE TRUNCATE ON lifecycle.hr_event FOR EACH STATEMENT EXECUTE FUNCTION lifecycle.keep_hr_event_decided();");
             migrationBuilder.Sql(@"ALTER TABLE lifecycle.hr_event ENABLE ALWAYS TRIGGER tr_hr_event_decided_once;");
             migrationBuilder.Sql(@"ALTER TABLE lifecycle.hr_event ENABLE ALWAYS TRIGGER tr_hr_event_decided_once_no_truncate;");

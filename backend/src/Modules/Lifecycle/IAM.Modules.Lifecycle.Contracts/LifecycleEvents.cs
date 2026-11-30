@@ -8,11 +8,11 @@ public static class LifecycleEvents
 }
 
 /// <summary>
-/// A joiner from the HR source was recorded in Identity (DL-111): which event and which person. It carries no attribute value and no
-/// employee id: a consumer reads the person from Identity's directory. Slice 10.3 plans the joiner's access from it; nothing consumes
-/// it before then.
+/// A joiner from the HR source was recorded in Identity (DL-111): which event and which person, ids only. It carries no attribute
+/// value, date or employee id: a consumer reads the person from Identity's directory. Slice 10.3 plans the joiner's access from it;
+/// nothing consumes it before then.
 /// </summary>
-public sealed record JoinerRecorded(Guid HrEventId, Guid PersonId, string Source, string SourceEventId, DateOnly StartDate, DateTimeOffset EffectiveAtUtc) : IIntegrationEvent
+public sealed record JoinerRecorded(Guid HrEventId, Guid PersonId, string Source, string SourceEventId) : IIntegrationEvent
 {
     public static string MessageType => "lifecycle.joiner.recorded";
 

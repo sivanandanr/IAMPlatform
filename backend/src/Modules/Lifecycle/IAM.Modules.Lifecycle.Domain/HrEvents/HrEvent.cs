@@ -69,7 +69,7 @@ public sealed class HrEvent
             SourceEventId = sourceEventId,
             Kind = kind,
             EmployeeId = employeeId,
-            EffectiveAtUtc = effectiveAtUtc,
+            EffectiveAtUtc = effectiveAtUtc?.ToUniversalTime(),
             ContentHash = contentHash,
             State = HrEventState.Received,
             CorrelationId = correlationId,
@@ -86,9 +86,9 @@ public sealed class HrEvent
         }
 
         if ((state == HrEventState.Rejected) != (code is not null) || (code is not null && !HrEventRules.IsCode(code))
-            || (state == HrEventState.Recorded && personId is null))
+            || (state is HrEventState.Recorded or HrEventState.Superseded && personId is null))
         {
-            throw new ArgumentException("A refused event needs a code and nothing else does; a recorded one needs its person.");
+            throw new ArgumentException("A refused event needs a code and nothing else does; a recorded or superseded one needs its person.");
         }
 
         State = state;
@@ -116,6 +116,12 @@ public static partial class HrEventRules
     public const string UnsupportedKind = "UnsupportedKind";
 
     public const string ContentChanged = "ContentChanged";
+
+    /// <summary>The same event id more than once in one read of the source: none of them is taken (file order never decides).</summary>
+    public const string DuplicateEventId = "DuplicateEventId";
+
+    /// <summary>A received event the source no longer sends, which Identity never applied: nothing is left to record.</summary>
+    public const string Withdrawn = "Withdrawn";
 
     /// <summary>Unknown: what is stored for a kind that isn't even a short word.</summary>
     public const string UnknownKind = "Unknown";

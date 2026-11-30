@@ -114,22 +114,25 @@ namespace IAM.Persistence.SqlServer.Migrations.Lifecycle
 
             // Hand-written (DL-111): checks EF Core can't express, and the guards.
             migrationBuilder.Sql(@"ALTER TABLE [lifecycle].[HrEvent] ADD CONSTRAINT [CK_HrEvent_Shape] CHECK ([Source] LIKE '[a-z]%' AND [Source] NOT LIKE '%[^a-z0-9_]%' AND [SourceEventId] LIKE '[A-Za-z0-9]%' AND [SourceEventId] NOT LIKE '%[^-A-Za-z0-9._:]%' AND [Kind] NOT LIKE '%[^A-Za-z]%' AND ([EmployeeId] IS NULL OR [EmployeeId] NOT LIKE '%[^-A-Za-z0-9_]%') AND LEN([ContentHash]) = 64 AND [ContentHash] NOT LIKE '%[^0-9a-f]%' AND LEN([CorrelationId]) = 32 AND [CorrelationId] NOT LIKE '%[^0-9a-f]%' AND ([Code] IS NULL OR [Code] NOT LIKE '%[^A-Za-z]%'));");
-            migrationBuilder.Sql(@"ALTER TABLE [lifecycle].[HrEvent] ADD CONSTRAINT [CK_HrEvent_Decision] CHECK (([State] = N'Received' AND [Code] IS NULL AND [PersonId] IS NULL AND [DecidedAtUtc] IS NULL) OR ([State] = N'Recorded' AND [Code] IS NULL AND [PersonId] IS NOT NULL AND [DecidedAtUtc] IS NOT NULL) OR ([State] = N'Superseded' AND [Code] IS NULL AND [DecidedAtUtc] IS NOT NULL) OR ([State] = N'Rejected' AND [Code] IS NOT NULL AND [PersonId] IS NULL AND [DecidedAtUtc] IS NOT NULL));");
+            migrationBuilder.Sql(@"ALTER TABLE [lifecycle].[HrEvent] ADD CONSTRAINT [CK_HrEvent_Decision] CHECK (([State] = N'Received' AND [Code] IS NULL AND [PersonId] IS NULL AND [DecidedAtUtc] IS NULL) OR ([State] = N'Recorded' AND [Code] IS NULL AND [PersonId] IS NOT NULL AND [DecidedAtUtc] IS NOT NULL) OR ([State] = N'Superseded' AND [Code] IS NULL AND [PersonId] IS NOT NULL AND [DecidedAtUtc] IS NOT NULL) OR ([State] = N'Rejected' AND [Code] IS NOT NULL AND [PersonId] IS NULL AND [DecidedAtUtc] IS NOT NULL));");
             migrationBuilder.Sql(@"CREATE TRIGGER [lifecycle].[TR_HrEvent_DecidedOnce] ON [lifecycle].[HrEvent]
-AFTER UPDATE, DELETE
+AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
+    IF NOT EXISTS (SELECT 1 FROM deleted) AND EXISTS (SELECT 1 FROM inserted WHERE [State] <> N'Received')
+        THROW 51617, 'An HR event is received before it is decided (DL-111).', 1;
     IF EXISTS (SELECT 1 FROM deleted) AND NOT EXISTS (SELECT 1 FROM inserted)
         THROW 51610, 'lifecycle.HrEvent rows are never deleted (DL-111).', 1;
     IF EXISTS (SELECT 1 FROM deleted WHERE [State] <> N'Received')
         THROW 51611, 'A decided HR event never changes (DL-111).', 1;
-    IF UPDATE([Id]) OR EXISTS (SELECT 1 FROM inserted i JOIN deleted d ON d.[Id] = i.[Id]
+    -- Updates only: on an insert UPDATE() is true for every column.
+    IF EXISTS (SELECT 1 FROM deleted) AND (UPDATE([Id]) OR EXISTS (SELECT 1 FROM inserted i JOIN deleted d ON d.[Id] = i.[Id]
             WHERE i.[Source] <> d.[Source] OR i.[SourceEventId] <> d.[SourceEventId] OR i.[Kind] <> d.[Kind]
-               OR ISNULL(i.[EmployeeId], N'') <> ISNULL(d.[EmployeeId], N'')
-               OR ISNULL(i.[EffectiveAtUtc], '0001-01-01T00:00:00Z') <> ISNULL(d.[EffectiveAtUtc], '0001-01-01T00:00:00Z')
+               OR i.[EmployeeId] <> d.[EmployeeId] OR (i.[EmployeeId] IS NULL AND d.[EmployeeId] IS NOT NULL) OR (i.[EmployeeId] IS NOT NULL AND d.[EmployeeId] IS NULL)
+               OR i.[EffectiveAtUtc] <> d.[EffectiveAtUtc] OR (i.[EffectiveAtUtc] IS NULL AND d.[EffectiveAtUtc] IS NOT NULL) OR (i.[EffectiveAtUtc] IS NOT NULL AND d.[EffectiveAtUtc] IS NULL)
                OR i.[ContentHash] <> d.[ContentHash] OR i.[CorrelationId] <> d.[CorrelationId] OR i.[ReceivedAtUtc] <> d.[ReceivedAtUtc]
-               OR i.[CreatedAtUtc] <> d.[CreatedAtUtc] OR CAST(i.[CreatedBy] AS varbinary(400)) <> CAST(d.[CreatedBy] AS varbinary(400)))
+               OR i.[CreatedAtUtc] <> d.[CreatedAtUtc] OR CAST(i.[CreatedBy] AS varbinary(400)) <> CAST(d.[CreatedBy] AS varbinary(400))))
         THROW 51612, 'Only an HR event''s decision is ever written (DL-111).', 1;
 END;");
             migrationBuilder.Sql(@"ALTER TABLE [lifecycle].[OutboxMessage] ADD CONSTRAINT [CK_OutboxMessage_Numbers] CHECK ([SchemaVersion] BETWEEN 1 AND 1000 AND [Attempts] >= 0 AND LEN([Payload]) > 1);");

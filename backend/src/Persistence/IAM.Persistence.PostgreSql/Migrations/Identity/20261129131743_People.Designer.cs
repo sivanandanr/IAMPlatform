@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace IAM.Persistence.PostgreSql.Migrations.Identity
 {
     [DbContext(typeof(IdentityDbContext))]
-    [Migration("20261129113215_People")]
+    [Migration("20261129131743_People")]
     partial class People
     {
         /// <inheritdoc />
@@ -502,6 +502,80 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("AnsweredAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("answered_at_utc");
+
+                    b.Property<string>("ContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("outcome")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("person_id");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("SourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source_event_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.HasKey("Id")
+                        .HasName("pk_person_event");
+
+                    b.HasIndex("PersonId")
+                        .HasDatabaseName("ix_person_event_person_id");
+
+                    b.HasIndex("Source", "SourceEventId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_person_event_source_source_event_id");
+
+                    b.ToTable("person_event", "identity", t =>
+                        {
+                            t.HasTrigger("tr_person_event_append_only");
+
+                            t.HasCheckConstraint("ck_person_event_content_hash_code", "\"content_hash\" <> '' AND \"content_hash\" = btrim(\"content_hash\")");
+
+                            t.HasCheckConstraint("ck_person_event_outcome_code", "\"outcome\" <> '' AND \"outcome\" = btrim(\"outcome\")");
+
+                            t.HasCheckConstraint("ck_person_event_source_code", "\"source\" <> '' AND \"source\" = btrim(\"source\")");
+
+                            t.HasCheckConstraint("ck_person_event_source_event_id_code", "\"source_event_id\" <> '' AND \"source_event_id\" = btrim(\"source_event_id\")");
+                        });
+
+                    b.HasAnnotation("Iam:AppendOnly", true);
+                });
+
             modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.AttributePublishRequestRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -697,6 +771,16 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_person_attribute_value_person_person_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Identity.Domain.People.PersonEvent", b =>
+                {
+                    b.HasOne("IAM.Modules.Identity.Domain.People.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_person_event_person_person_id");
                 });
 
             modelBuilder.Entity("IAM.Modules.Identity.Infrastructure.Persistence.AttributePublishRequestRow", b =>

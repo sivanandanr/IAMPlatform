@@ -91,7 +91,8 @@ public static partial class AttributeValueValidator
     private static AttributeValueResult TextValue(string text, int maxLength)
     {
         // Empty is not a value: a missing source value must be absent, never "" (so NotEquals/NotIn cannot match it).
-        if (text.Length == 0 || text.Length > maxLength || text.Any(AttributeRules.IsForbiddenCharacter))
+        // Only spaces is no value either: SQL Server's LEN and PostgreSQL's length would disagree about it (DL-111 re-review).
+        if (text.Length == 0 || text.Length > maxLength || text.Any(AttributeRules.IsForbiddenCharacter) || text.All(char.IsWhiteSpace))
         {
             return AttributeValueResult.Invalid($"must be 1 to {maxLength} characters without control or invisible characters");
         }

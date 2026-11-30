@@ -21,9 +21,10 @@ public static class PersonAuditActions
 
 /// <summary>
 /// People from the HR source (DL-111). Every attribute must be a published catalog attribute about a person whose source is the event's
-/// source, Public or Internal (DL-030 undecided), with a value the catalog's type and normalisation take; one that isn't refuses the
-/// whole event and nothing changes. The event's attributes are the person's whole set: one the source stopped sending is removed and
-/// the removal kept in the history. The person, the values, the history and the audit event (ids and keys only, never a value) are
+/// source, Public or Internal (DL-030 undecided), with a value the catalog's type and normalisation take, or null (the source cleared
+/// it); one that isn't refuses the whole event and nothing changes. The event's attributes are the person's whole set: one the source
+/// stopped sending, or sent as null, is removed and the removal kept in the history. Every answer (recorded or superseded) is kept
+/// with the content hash, so the same event is always answered the same way (DL-111 re-review). The person, the values, the history and the audit event (ids and keys only, never a value) are
 /// saved in one transaction.
 /// </summary>
 public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catalog, IAuditWriter audit, TimeProvider clock) : IPersonRegistry, IPersonDirectory
@@ -34,14 +35,28 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
     public async Task<JoinerOutcome> RecordJoinerAsync(HrJoiner joiner, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(joiner);
+        if (!PersonRules.IsContentHash(joiner.ContentHash))
+        {
+            throw new ArgumentException("A joiner needs Lifecycle's content hash.", nameof(joiner));
+        }
+
         var now = UtcMicrosecondConverter.TruncateToMicroseconds(clock.GetUtcNow());
         if (Shape(joiner, now) is { } shape)
         {
             return JoinerOutcome.Rejected(shape);
         }
 
-        var effective = UtcMicrosecondConverter.TruncateToMicroseconds(joiner.EffectiveAtUtc);
-        var checkedValues = new List<(PublishedAttributeDefinition Definition, string Value)>(joiner.Attributes.Count);
+        // An event already answered gets the same answer, whatever the catalog says now (DL-111 re-review): after a crash between
+        // this save and Lifecycle's decision, Lifecycle asks again and must hear what was done.
+        if (await FindAppliedAsync(joiner.Source, joiner.SourceEventId, cancellationToken).ConfigureAwait(false) is { } answered)
+        {
+            return string.Equals(answered.ContentHash, joiner.ContentHash, StringComparison.Ordinal)
+                ? new JoinerOutcome(answered.Status, answered.PersonId, null)
+                : JoinerOutcome.Rejected(JoinerCodes.ContentChanged);
+        }
+
+        var effective = UtcMicrosecondConverter.TruncateToMicroseconds(joiner.EffectiveAtUtc.ToUniversalTime());
+        var checkedValues = new List<(PublishedAttributeDefinition Definition, string? Value)>(joiner.Attributes.Count);
         foreach (var (key, raw) in joiner.Attributes.OrderBy(a => a.Key, StringComparer.Ordinal))
         {
             var definition = await catalog.FindPublishedByKeyAsync(key, cancellationToken).ConfigureAwait(false);
@@ -50,17 +65,18 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
                 return JoinerOutcome.Rejected(code);
             }
 
-            checkedValues.Add((definition!, Canonical(definition!, raw)!));
+            checkedValues.Add((definition!, raw is null ? null : Canonical(definition!, raw)));
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var person = await db.People.SingleOrDefaultAsync(p => p.Source == joiner.Source && p.EmployeeId == joiner.EmployeeId, cancellationToken).ConfigureAwait(false);
         if (person is not null && !person.IsLater(effective, joiner.SourceEventId))
         {
-            // This very event again (a retry after a crash) is the same answer; an earlier or other one changes nothing.
-            return string.Equals(person.LastSourceEventId, joiner.SourceEventId, StringComparison.Ordinal) && person.LastEffectiveAtUtc == effective
-                ? new JoinerOutcome(JoinerOutcomes.Recorded, person.Id, null)
-                : new JoinerOutcome(JoinerOutcomes.Superseded, person.Id, null);
+            // An event that isn't later than the one the person holds changes nothing; the answer is kept all the same.
+            db.PersonEvents.Add(PersonEvent.Answer(Guid.CreateVersion7(), joiner.Source, joiner.SourceEventId, person.Id, joiner.ContentHash, PersonEvent.Superseded, now));
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return new JoinerOutcome(JoinerOutcomes.Superseded, person.Id, null);
         }
 
         var created = person is null;
@@ -78,11 +94,24 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
             ? []
             : await db.PersonAttributeValues.Where(v => v.PersonId == person.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
         var changed = Reconcile(person.Id, current, checkedValues, joiner.SourceEventId, effective, now);
+        db.PersonEvents.Add(PersonEvent.Answer(Guid.CreateVersion7(), joiner.Source, joiner.SourceEventId, person.Id, joiner.ContentHash, PersonEvent.Recorded, now));
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await audit.AppendAsync(tx.GetDbTransaction(), Record(person, created, checkedValues, changed, joiner.CorrelationId, now), cancellationToken).ConfigureAwait(false);
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new JoinerOutcome(JoinerOutcomes.Recorded, person.Id, null);
+    }
+
+    public async Task<AppliedHrEvent?> FindAppliedAsync(string source, string sourceEventId, CancellationToken cancellationToken)
+    {
+        if (!PersonRules.IsSource(source) || !PersonRules.IsEventId(sourceEventId))
+        {
+            return null;
+        }
+
+        var answered = await db.PersonEvents.AsNoTracking()
+            .SingleOrDefaultAsync(e => e.Source == source && e.SourceEventId == sourceEventId, cancellationToken).ConfigureAwait(false);
+        return answered is null ? null : new AppliedHrEvent(answered.Outcome, answered.PersonId, answered.ContentHash);
     }
 
     public async Task<PersonRecord?> FindAsync(Guid personId, CancellationToken cancellationToken)
@@ -127,10 +156,18 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
             return JoinerCodes.InvalidDates;
         }
 
-        return joiner.Attributes is null || joiner.Attributes.Count > PersonRules.MaxAttributes ? JoinerCodes.TooManyAttributes : null;
+        if (joiner.Attributes is null)
+        {
+            return JoinerCodes.InvalidAttributes;
+        }
+
+        return joiner.Attributes.Count > PersonRules.MaxAttributes ? JoinerCodes.TooManyAttributes : null;
     }
 
-    /// <summary>Why an attribute and its value are refused, or null when they are taken.</summary>
+    /// <summary>
+    /// Why an attribute and its value are refused, or null when they are taken. A null value is the source clearing the field: the
+    /// attribute must still be one this source may send, and the stored value is then removed.
+    /// </summary>
     public static string? Check(PublishedAttributeDefinition? definition, string source, string? raw)
     {
         if (definition is null)
@@ -154,7 +191,7 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
             return JoinerCodes.SensitiveAttribute;
         }
 
-        return Canonical(definition, raw) is null ? JoinerCodes.InvalidValue : null;
+        return raw is not null && Canonical(definition, raw) is null ? JoinerCodes.InvalidValue : null;
     }
 
     private static string? Canonical(PublishedAttributeDefinition definition, string? raw)
@@ -173,12 +210,18 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
     }
 
     /// <summary>Brings the stored values to the event's set and keeps every change in the history. Returns how many changed.</summary>
-    private int Reconcile(Guid personId, List<DomainValue> current, List<(PublishedAttributeDefinition Definition, string Value)> incoming, string eventId, DateTimeOffset effective, DateTimeOffset now)
+    private int Reconcile(Guid personId, List<DomainValue> current, List<(PublishedAttributeDefinition Definition, string? Value)> incoming, string eventId, DateTimeOffset effective, DateTimeOffset now)
     {
         var changed = 0;
         var byDefinition = current.ToDictionary(v => v.AttributeDefinitionId);
         foreach (var (definition, value) in incoming)
         {
+            // A null value is a removal (left in byDefinition and removed below), or nothing at all when none was stored.
+            if (value is null)
+            {
+                continue;
+            }
+
             if (byDefinition.Remove(definition.AttributeDefinitionId, out var stored))
             {
                 var differs = !string.Equals(stored.Value, value, StringComparison.Ordinal) || stored.AttributeVersionId != definition.VersionId;
@@ -208,7 +251,7 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
         return changed;
     }
 
-    private static AuditEventRecord Record(Person person, bool created, List<(PublishedAttributeDefinition Definition, string Value)> values, int changed, string correlation, DateTimeOffset now) => new()
+    private static AuditEventRecord Record(Person person, bool created, List<(PublishedAttributeDefinition Definition, string? Value)> values, int changed, string correlation, DateTimeOffset now) => new()
     {
         Action = PersonAuditActions.JoinerRecorded,
         TargetType = PersonAuditActions.Target,

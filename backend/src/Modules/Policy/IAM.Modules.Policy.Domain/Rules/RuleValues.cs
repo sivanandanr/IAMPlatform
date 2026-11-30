@@ -75,7 +75,8 @@ internal static class AttributeValueCodec
         switch (spec.DataType)
         {
             case RuleDataType.Code when text.Length > 0 && text.Length <= (spec.MaxLength ?? 0) && IsCode(text):
-            case RuleDataType.Text when text.Length > 0 && text.Length <= (spec.MaxLength ?? 0) && !text.Any(IsForbidden):
+            // Only spaces is no value, as in Identity's validator (DL-111 re-review).
+            case RuleDataType.Text when text.Length > 0 && text.Length <= (spec.MaxLength ?? 0) && !text.Any(IsForbidden) && !text.All(char.IsWhiteSpace):
                 value = new TypedValue(text, text);
                 return true;
             case RuleDataType.Integer when IsInteger(text)

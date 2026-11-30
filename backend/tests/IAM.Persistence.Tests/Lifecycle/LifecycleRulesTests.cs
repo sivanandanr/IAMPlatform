@@ -63,9 +63,35 @@ public sealed class LifecycleRulesTests
     [Fact]
     public void ARecordWithoutAUsableEventIdIsSkippedAndCounted()
     {
-        var batch = Parse("""{ "events": [ { "kind": "Joiner" }, { "eventId": 7 }, { "eventId": "bad id" }, { "eventId": "e-1" }, { "eventId": "e-1" }, "text" ] }""");
+        var batch = Parse("""{ "events": [ { "kind": "Joiner" }, { "eventId": 7 }, { "eventId": "bad id" }, { "eventId": "\uD800" }, { "eventId": "e-1", "kind": "Joiner" }, "text" ] }""");
         batch.Events.ShouldHaveSingleItem().SourceEventId.ShouldBe("e-1");
-        batch.Skipped.ShouldBe(5, "no id, a number, a space, a repeat in the file, and not an object");
+        batch.Skipped.ShouldBe(5, "no id, a number, a space, a lone surrogate, and not an object");
+    }
+
+    [Fact]
+    public void AnIdSentTwiceRefusesEveryCopyWhateverTheOrder()
+    {
+        foreach (var json in new[]
+        {
+            """{ "events": [ { "eventId": "e-1", "kind": "Joiner", "employeeId": "1" }, { "eventId": "e-1", "kind": "Joiner", "employeeId": "2" }, { "eventId": "e-2", "kind": "Joiner" } ] }""",
+            """{ "events": [ { "eventId": "e-2", "kind": "Joiner" }, { "eventId": "e-1", "kind": "Joiner", "employeeId": "2" }, { "eventId": "e-1", "kind": "Joiner", "employeeId": "1" } ] }""",
+        })
+        {
+            var batch = Parse(json);
+            var repeated = batch.Events.Single(e => e.SourceEventId == "e-1");
+            repeated.ShouldSatisfyAllConditions(e => e.ShapeError.ShouldBe(HrEventRules.DuplicateEventId), e => e.EmployeeId.ShouldBeNull(), e => e.Attributes.ShouldBeEmpty());
+            HrEventProcessor.ContentHash(Source, repeated).ShouldBe(HrEventProcessor.ContentHash(Source, Parse("""{ "events": [ { "eventId": "e-1" }, { "eventId": "e-1" } ] }""").Events.Single()), "the same refusal whatever the copies said");
+            batch.Events.Single(e => e.SourceEventId == "e-2").ShapeError.ShouldBeNull();
+        }
+    }
+
+    [Fact]
+    public void TextTheReaderCannotDecodeRefusesOnlyThatRecord()
+    {
+        var batch = Parse("""{ "events": [ { "eventId": "e-1", "kind": "Joiner", "attributes": { "name": "\uD800" } }, { "eventId": "e-2", "kind": "Joiner" } ] }""");
+        batch.Events.Single(e => e.SourceEventId == "e-1").ShapeError.ShouldBe(HrEventRules.MalformedEvent);
+        batch.Events.Single(e => e.SourceEventId == "e-2").ShapeError.ShouldBeNull();
+        Parse("""{ "events": [ { "eventId": "e-1", "employeeId": "1" } ] }""").Events.Single().ShapeError.ShouldBe(HrEventRules.MalformedEvent, "a missing kind is malformed");
     }
 
     [Theory]
@@ -80,7 +106,9 @@ public sealed class LifecycleRulesTests
     [InlineData(""" "employeeId": "1", "employeeId": "2" """)]
     public void ARecordThatBreaksTheFormatIsRefusedAndKeepsNoValue(string field)
     {
-        var hrEvent = Parse($$"""{ "events": [ { "eventId": "e-1", {{field}} } ] }""").Events.ShouldHaveSingleItem();
+        // A kind is present unless the field under test is the kind, so only the field under test can make the record malformed.
+        var kind = field.Contains("\"kind\"", StringComparison.Ordinal) ? string.Empty : ", \"kind\": \"Joiner\"";
+        var hrEvent = Parse($$"""{ "events": [ { "eventId": "e-1", {{field}}{{kind}} } ] }""").Events.ShouldHaveSingleItem();
         hrEvent.ShapeError.ShouldBe(HrEventRules.MalformedEvent);
         hrEvent.Attributes.ShouldBeEmpty("a refused record carries no value");
     }
@@ -88,11 +116,13 @@ public sealed class LifecycleRulesTests
     [Fact]
     public void TheMockSettingsAreCheckedAtStart()
     {
-        MockHrSettings.Create("mock_hr", @"C:\hr\joiners.json").Source.ShouldBe("mock_hr");
+        var good = Path.Combine(Path.GetTempPath(), "hr", "joiners.json");
+        MockHrSettings.Create("mock_hr", good).Source.ShouldBe("mock_hr");
         foreach (var (source, path) in new (string?, string?)[]
         {
-            (null, @"C:\hr\joiners.json"), ("Mock-HR", @"C:\hr\joiners.json"), ("mock_hr", null), ("mock_hr", "joiners.json"),
-            ("mock_hr", @"C:\hr\joiners.txt"), ("mock_hr", @"C:\hr\..\secrets\joiners.json"),
+            (null, good), ("Mock-HR", good), ("mock_hr", null), ("mock_hr", "joiners.json"), ("mock_hr", Path.ChangeExtension(good, ".txt")),
+            ("mock_hr", Path.Combine(Path.GetTempPath(), "hr", "..", "secrets", "joiners.json")),
+            ("mock_hr", @"\\fileserver\share\joiners.json"), ("mock_hr", "//fileserver/share/joiners.json"), ("mock_hr", @"\\?\C:\hr\joiners.json"),
         })
         {
             Should.Throw<InvalidOperationException>(() => MockHrSettings.Create(source, path), $"{source} {path}").Message.ShouldContain("DL-111");
@@ -120,6 +150,7 @@ public sealed class LifecycleRulesTests
         var hrEvent = Received();
         Should.Throw<ArgumentException>(() => hrEvent.Decide(HrEventState.Rejected, null, null, Now), "a refusal needs a code");
         Should.Throw<ArgumentException>(() => hrEvent.Decide(HrEventState.Recorded, null, null, Now), "a recorded event needs its person");
+        Should.Throw<ArgumentException>(() => hrEvent.Decide(HrEventState.Superseded, null, null, Now), "a superseded event names the person who holds a later one");
         Should.Throw<ArgumentException>(() => hrEvent.Decide(HrEventState.Recorded, Guid.CreateVersion7(), "Code", Now), "only a refusal has a code");
         Should.Throw<ArgumentException>(() => hrEvent.Decide(HrEventState.Rejected, null, "not a code", Now));
         Should.Throw<InvalidOperationException>(() => hrEvent.Decide(HrEventState.Received, null, null, Now));
@@ -167,6 +198,7 @@ public sealed class LifecycleRulesTests
         PersonRegistry.Shape(Joiner() with { StartDate = new DateOnly(1949, 12, 31) }, Now).ShouldBe(JoinerCodes.InvalidDates);
         PersonRegistry.Shape(Joiner() with { EffectiveAtUtc = Now.AddDays(2) }, Now).ShouldBe(JoinerCodes.InvalidDates, "far ahead of this clock");
         PersonRegistry.Shape(Joiner() with { EffectiveAtUtc = default }, Now).ShouldBe(JoinerCodes.InvalidDates);
+        PersonRegistry.Shape(Joiner() with { Attributes = null! }, Now).ShouldBe(JoinerCodes.InvalidAttributes);
         var many = Enumerable.Range(0, PersonRules.MaxAttributes + 1).ToDictionary(i => $"a_{i}", i => (string?)"X");
         PersonRegistry.Shape(Joiner() with { Attributes = many }, Now).ShouldBe(JoinerCodes.TooManyAttributes);
     }
@@ -182,7 +214,11 @@ public sealed class LifecycleRulesTests
         PersonRegistry.Check(Definition() with { Sensitivity = "Confidential" }, Source, "0100").ShouldBe(JoinerCodes.SensitiveAttribute);
         PersonRegistry.Check(Definition() with { Sensitivity = "Restricted" }, Source, "0100").ShouldBe(JoinerCodes.SensitiveAttribute);
         PersonRegistry.Check(Definition() with { Sensitivity = "Public" }, Source, "0100").ShouldBeNull();
-        PersonRegistry.Check(Definition(), Source, null).ShouldBe(JoinerCodes.InvalidValue, "a missing value");
+        PersonRegistry.Check(Definition(), Source, null).ShouldBeNull("a null value: the source cleared the field");
+        PersonRegistry.Check(null, Source, null).ShouldBe(JoinerCodes.UnknownAttribute, "clearing still names a known attribute");
+        PersonRegistry.Check(Definition() with { Sensitivity = "Confidential" }, Source, null).ShouldBe(JoinerCodes.SensitiveAttribute);
+        PersonRegistry.Check(Definition() with { DataType = "Text", MaxLength = 20 }, Source, "   ").ShouldBe(JoinerCodes.InvalidValue, "spaces only are no value");
+        PersonRegistry.Check(Definition() with { DataType = "Text", MaxLength = 20 }, Source, " a b ").ShouldBeNull();
         PersonRegistry.Check(Definition(), Source, "012345678").ShouldBe(JoinerCodes.InvalidValue, "too long");
         PersonRegistry.Check(Definition(), Source, "01 00").ShouldBe(JoinerCodes.InvalidValue);
         PersonRegistry.Check(Definition() with { DataType = "Integer", MaxLength = null }, Source, "07").ShouldBeNull();
@@ -219,6 +255,57 @@ public sealed class LifecycleRulesTests
         new HrSourceEvent("e-1", "Joiner", "00123", null, null, new Dictionary<string, string?> { ["company_code"] = "0100" }, null)
             .ToString().ShouldSatisfyAllConditions(s => s.ShouldNotContain("00123"), s => s.ShouldNotContain("0100"));
         Received().ToString().ShouldNotContain("00123");
+    }
+
+    [Fact]
+    public async Task AnUndecidedEventHoldsThatPersonsLaterEventsAndTheSweepGetsTheRest()
+    {
+        // e-1 is deferred; e-2 is the same person's later event and must wait; e-3 is someone else's.
+        var events = new[]
+        {
+            new HrSourceEvent("e-1", "Joiner", "A1", new DateOnly(2026, 12, 1), Now, new Dictionary<string, string?>(), null),
+            new HrSourceEvent("e-2", "Joiner", "A1", new DateOnly(2026, 12, 1), Now.AddHours(1), new Dictionary<string, string?>(), null),
+            new HrSourceEvent("e-3", "Joiner", "B2", new DateOnly(2026, 12, 1), Now.AddHours(2), new Dictionary<string, string?>(), null),
+        };
+        var processor = new ScriptedProcessor(new Dictionary<string, HrEventResult> { ["e-1"] = HrEventResult.Deferred });
+        var services = new ServiceCollection().AddScoped<IHrEventProcessor>(_ => processor).BuildServiceProvider();
+        await using var _ = services;
+        var sync = new HrSync(new FixedSource(new HrSourceBatch(Source, events, 0)), services.GetRequiredService<IServiceScopeFactory>(), HrSyncSettings.Create(null, null), TimeProvider.System);
+
+        var pass = await sync.RunOnceAsync(TestContext.Current.CancellationToken);
+        processor.Processed.ShouldBe(["e-1", "e-3"], "e-2 waits for e-1");
+        pass.ShouldSatisfyAllConditions(p => p.Recorded.ShouldBe(1), p => p.Deferred.ShouldBe(2));
+        processor.Swept.ShouldBe(1, "the batch had room left, so the sweep ran");
+        processor.StillSent!.ShouldBe(["e-1", "e-2", "e-3"], ignoreOrder: true);
+    }
+
+    private sealed class FixedSource(HrSourceBatch batch) : IHrSource
+    {
+        public string Source => batch.Source;
+
+        public Task<HrSourceBatch> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(batch);
+    }
+
+    private sealed class ScriptedProcessor(Dictionary<string, HrEventResult> script) : IHrEventProcessor
+    {
+        public List<string> Processed { get; } = [];
+
+        public int Swept { get; private set; }
+
+        public IReadOnlySet<string>? StillSent { get; private set; }
+
+        public Task<HrEventResult> ProcessAsync(string source, HrSourceEvent hrEvent, CancellationToken cancellationToken)
+        {
+            Processed.Add(hrEvent.SourceEventId);
+            return Task.FromResult(script.GetValueOrDefault(hrEvent.SourceEventId, HrEventResult.Recorded));
+        }
+
+        public Task<IReadOnlyList<HrEventResult>> SweepAsync(string source, IReadOnlySet<string> stillSent, DateTimeOffset receivedBefore, int limit, CancellationToken cancellationToken)
+        {
+            Swept++;
+            StillSent = stillSent;
+            return Task.FromResult<IReadOnlyList<HrEventResult>>([]);
+        }
     }
 
     // ---- The worker ----------------------------------------------------------------------------------------------------
@@ -264,7 +351,7 @@ public sealed class LifecycleRulesTests
         HrEvent.Receive(Guid.CreateVersion7(), Source, "e-1", "Joiner", "00123", Now, new string('a', 64), new string('b', 32), Now);
 
     private static HrJoiner Joiner() =>
-        new(Source, "e-1", "00123", new DateOnly(2026, 12, 1), Now, new Dictionary<string, string?> { ["company_code"] = "0100" }, new string('b', 32));
+        new(Source, "e-1", "00123", new DateOnly(2026, 12, 1), Now, new Dictionary<string, string?> { ["company_code"] = "0100" }, new string('a', 64), new string('b', 32));
 
     private static PublishedAttributeDefinition Definition() =>
         new(Guid.CreateVersion7(), Guid.CreateVersion7(), 1, "company_code", "Company code", "Code", "Beneficiary", Source, "Internal", "None", 1440, 8, ["Equals"], new string('c', 64));

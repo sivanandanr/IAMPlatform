@@ -29,6 +29,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
 
     public DbSet<PersonAttributeHistory> PersonAttributeHistory => Set<PersonAttributeHistory>();
 
+    public DbSet<PersonEvent> PersonEvents => Set<PersonEvent>();
+
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
         ConfigurePeople(modelBuilder);
@@ -123,6 +125,18 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         history.HasOne<AttributeDefinition>().WithMany().HasForeignKey(x => x.AttributeDefinitionId).OnDelete(DeleteBehavior.Restrict);
         history.HasOne<AttributeDefinitionVersion>().WithMany().HasForeignKey(x => x.AttributeVersionId).OnDelete(DeleteBehavior.Restrict);
         history.HasIndex(x => new { x.PersonId, x.AttributeDefinitionId, x.RecordedAtUtc });
+
+        // Each HR event Identity answered (DL-111 re-review): one row per source and event id, never changed.
+        var answered = modelBuilder.Entity<PersonEvent>();
+        answered.ToTable("PersonEvent", t => t.HasTrigger("TR_PersonEvent_AppendOnly"));
+        answered.IsAppendOnly();
+        answered.HasKey(x => x.Id);
+        answered.Property(x => x.Source).IsRequired().IsCode(PersonRules.SourceMaxLength);
+        answered.Property(x => x.SourceEventId).IsRequired().IsCode(PersonRules.EventIdMaxLength);
+        answered.Property(x => x.ContentHash).IsRequired().IsCode(64).IsFixedLength();
+        answered.Property(x => x.Outcome).IsRequired().IsCode(16);
+        answered.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        answered.HasIndex(x => new { x.Source, x.SourceEventId }).IsUnique();
     }
 }
 
