@@ -334,19 +334,32 @@ public sealed class LifecycleParityTests(ParityDatabase db) : IDisposable
         var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
         var audit = $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}";
         var auditValues = $"{now}, 'mallory', {now}, 'mallory', 1";
-        string Event(string employee, string state, string person = "NULL", string decided = "NULL") =>
+        string Event(Guid id, string employee, string state, string person = "NULL", string decided = "NULL") =>
             $"INSERT INTO {Lifecycle("HrEvent")} ({Col("Id")}, {Col("Source")}, {Col("SourceEventId")}, {Col("Kind")}, {Col("EmployeeId")}, {Col("ContentHash")}, {Col("State")}, {Col("PersonId")}, {Col("DecidedAtUtc")}, {Col("CorrelationId")}, {Col("ReceivedAtUtc")}, {audit}) "
-            + $"VALUES ('{Guid.CreateVersion7()}', '{source}', 'x-{Guid.NewGuid():N}', 'Joiner', {employee}, '{new string('a', 64)}', '{state}', {person}, {decided}, '{new string('b', 32)}', {now}, {auditValues})";
+            + $"VALUES ('{id}', '{source}', 'x-{Guid.NewGuid():N}', 'Joiner', {employee}, '{new string('a', 64)}', '{state}', {person}, {decided}, '{new string('b', 32)}', {now}, {auditValues})";
+
+        // An event inserted already decided: the trigger refuses it (on PostgreSQL it runs before the CHECKs, on SQL Server after them).
         foreach (var (sql, check) in new[]
         {
-            (Event("'30 02'", "Received"), "CK_HrEvent_Shape"),
-            (Event("'3003'", "Recorded"), "CK_HrEvent_Decision"),
-            (Event("'3004'", "Forged"), "CK_HrEvent_Decision"),
-            (Event("'3006'", "Superseded", decided: now), "CK_HrEvent_Decision"),
-            (Event("'3007'", "Recorded", $"'{person}'", now), null),
+            (Event(Guid.CreateVersion7(), "'30 02'", "Received"), "CK_HrEvent_Shape"),
+            (Event(Guid.CreateVersion7(), "'3007'", "Recorded", $"'{person}'", now), null),
         })
         {
             ShouldBeGuard(await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.LifecycleAppConnectionString, sql, Ct), sql), check);
+        }
+
+        // A received event given a malformed decision: the trigger allows deciding a received event, so the CHECK refuses it on both engines.
+        var received = Guid.CreateVersion7();
+        await db.ExecuteAsync(db.LifecycleAppConnectionString, Event(received, "'3003'", "Received"), Ct);
+        foreach (var set in new[]
+        {
+            $"{Col("State")} = 'Recorded', {Col("DecidedAtUtc")} = {now}",
+            $"{Col("State")} = 'Forged', {Col("DecidedAtUtc")} = {now}",
+            $"{Col("State")} = 'Superseded', {Col("DecidedAtUtc")} = {now}",
+        })
+        {
+            var sql = $"UPDATE {Lifecycle("HrEvent")} SET {set} WHERE {Col("Id")} = '{received}'";
+            ShouldBeGuard(await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.LifecycleAppConnectionString, sql, Ct), sql), "CK_HrEvent_Decision");
         }
 
         var personSql = $"INSERT INTO {Identity("Person")} ({Col("Id")}, {Col("Source")}, {Col("EmployeeId")}, {Col("StartDate")}, {Col("LastEffectiveAtUtc")}, {Col("LastSourceEventId")}, {audit}) "
