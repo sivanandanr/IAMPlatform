@@ -39,6 +39,12 @@ public static class ActionCatalog
     public const string MatrixRead = "policy.matrix.read";
     public const string MatrixManage = "policy.matrix.manage";
     public const string MatrixApprove = "policy.matrix.approve";
+    public const string BirthrightRead = "policy.birthright.read";
+    public const string BirthrightManage = "policy.birthright.manage";
+    public const string BirthrightApprove = "policy.birthright.approve";
+    public const string SodRead = "policy.sod.read";
+    public const string SodManage = "policy.sod.manage";
+    public const string SodApprove = "policy.sod.approve";
     public const string RequestItemsSubmit = "request.items.submit";
     public const string RequestItemsForOthers = "request.items.request-for-others";
     public const string RequestItemsRead = "request.items.read";
@@ -77,6 +83,12 @@ public static class ActionCatalog
         new ActionDefinition(MatrixRead, "See the approval matrix, its drafts, change requests and built-in facts (DL-090)", Everyone: false),
         new ActionDefinition(MatrixManage, "Edit the approval matrix draft and propose it (DL-090)", Everyone: false),
         new ActionDefinition(MatrixApprove, "Approve or reject someone else's approval matrix change (DL-090)", Everyone: false),
+        new ActionDefinition(BirthrightRead, "See birthright policies, their versions and change requests (DL-112)", Everyone: false),
+        new ActionDefinition(BirthrightManage, "Create birthright policies, edit drafts and propose publishing or retiring them (DL-112)", Everyone: false),
+        new ActionDefinition(BirthrightApprove, "Approve or reject someone else's birthright policy change (DL-112)", Everyone: false),
+        new ActionDefinition(SodRead, "See SoD rules and their change requests (DL-112)", Everyone: false),
+        new ActionDefinition(SodManage, "Propose creating or retiring SoD rules (DL-112)", Everyone: false),
+        new ActionDefinition(SodApprove, "Approve or reject someone else's SoD rule change (DL-112)", Everyone: false),
         new ActionDefinition(RequestItemsSubmit, "Request access for yourself, and see your own requests (DL-091)", Everyone: true),
         new ActionDefinition(RequestItemsForOthers, "Request access for someone else (DL-091)", Everyone: false),
         new ActionDefinition(RequestItemsRead, "See every request item (DL-091)", Everyone: false),
@@ -95,7 +107,7 @@ public static class ActionCatalog
     /// <summary>
     /// Duties one person must never hold together (DL-057d, DL-060a, DL-061b, DL-064): proposing a change and approving it,
     /// proposing a change and escalating its approval, managing attributes and approving their publication, and managing
-    /// applications and approving their changes (DL-066d), and managing workgroups and approving their members (DL-068).
+    /// applications and approving their changes (DL-066d), managing workgroups and approving their members (DL-068), and managing birthright policies or SoD rules and approving their changes (DL-112).
     /// Code, not data, so no change request can relax it.
     /// </summary>
     public static IReadOnlyList<(string First, string Second)> ConflictingActions { get; } =
@@ -108,6 +120,8 @@ public static class ActionCatalog
         (EntitlementsManage, EntitlementsApprove),
         (AccountsManage, AccountsApprove),
         (MatrixManage, MatrixApprove),
+        (BirthrightManage, BirthrightApprove),
+        (SodManage, SodApprove),
     ];
 }
 

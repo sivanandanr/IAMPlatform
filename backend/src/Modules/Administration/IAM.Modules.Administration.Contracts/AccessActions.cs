@@ -37,6 +37,12 @@ public static class AccessActions
     public const string MatrixRead = "policy.matrix.read";
     public const string MatrixManage = "policy.matrix.manage";
     public const string MatrixApprove = "policy.matrix.approve";
+    public const string BirthrightRead = "policy.birthright.read";
+    public const string BirthrightManage = "policy.birthright.manage";
+    public const string BirthrightApprove = "policy.birthright.approve";
+    public const string SodRead = "policy.sod.read";
+    public const string SodManage = "policy.sod.manage";
+    public const string SodApprove = "policy.sod.approve";
     public const string RequestItemsSubmit = "request.items.submit";
     public const string RequestItemsForOthers = "request.items.request-for-others";
     public const string RequestItemsRead = "request.items.read";

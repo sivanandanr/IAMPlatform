@@ -518,7 +518,9 @@
           "IAM.BuildingBlocks.Security": "[1.0.0, )",
           "IAM.Modules.Administration.Contracts": "[1.0.0, )",
           "IAM.Modules.Audit.Contracts": "[1.0.0, )",
+          "IAM.Modules.Catalog.Contracts": "[1.0.0, )",
           "IAM.Modules.Identity.Contracts": "[1.0.0, )",
+          "IAM.Modules.Organization.Contracts": "[1.0.0, )",
           "IAM.Modules.Policy.Application": "[1.0.0, )",
           "IAM.Modules.Policy.Contracts": "[1.0.0, )",
           "IAM.Modules.Policy.Domain": "[1.0.0, )"
