@@ -378,7 +378,7 @@ public sealed partial class LifecycleParityTests(ParityDatabase db) : IDisposabl
 
     /// <summary>
     /// The refusal is the guard meant for it, never some other error (a missing grant, a typo): a CHECK by name, or one of this slice's
-    /// triggers (SQL Server error 51600 to 51617; PostgreSQL's raised exception naming DL-111 or DL-076).
+    /// triggers (SQL Server error 51600 to 51617; PostgreSQL's raised exception naming DL-111, DL-113 or DL-076).
     /// </summary>
     private void ShouldBeGuard(Exception exception, string? check)
     {
@@ -394,7 +394,7 @@ public sealed partial class LifecycleParityTests(ParityDatabase db) : IDisposabl
                 postgres.ShouldSatisfyAllConditions(e => e.SqlState.ShouldBe(PostgresErrorCodes.CheckViolation), e => e.ConstraintName.ShouldBe(PostgresNames[check]));
                 break;
             case PostgresException postgres when !IsSqlServer:
-                postgres.ShouldSatisfyAllConditions(e => e.SqlState.ShouldBe(PostgresErrorCodes.RaiseException), e => e.MessageText.ShouldMatch(@"\(DL-(111|076)\)"));
+                postgres.ShouldSatisfyAllConditions(e => e.SqlState.ShouldBe(PostgresErrorCodes.RaiseException), e => e.MessageText.ShouldMatch(@"\(DL-(111|113|076)\)"));
                 break;
             default:
                 throw new ShouldAssertException($"Expected a DL-111 guard, got {exception.GetBaseException().GetType().Name}: {exception.GetBaseException().Message}");
