@@ -31,6 +31,15 @@
       ]
     },
     {
+      "user": "iam-lifecycle",
+      "configure": "^$",
+      "write": "^iam\\.(lifecycle|unrouted)$",
+      "read": "^$",
+      "topics": [
+        { "exchange": "iam.lifecycle", "write": "^lifecycle\\.joiner\\.[a-z_]+$", "read": "^$" }
+      ]
+    },
+    {
       "user": "iam-provisioning",
       "configure": "^$",
       "write": "^iam\\.provisioning\\.approvals\\.retry$",

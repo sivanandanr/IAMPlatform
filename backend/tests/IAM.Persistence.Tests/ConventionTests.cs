@@ -113,6 +113,17 @@ public sealed class ConventionTests
     [Theory]
     [InlineData(DatabaseProvider.SqlServer)]
     [InlineData(DatabaseProvider.PostgreSql)]
+    public void LifecycleMigrationsMatchTheModel(DatabaseProvider provider)
+    {
+        using var context = TestSupport.CreateLifecycle(provider, TestSupport.OfflineConnectionString(provider));
+        context.Database.GetMigrations().ShouldNotBeEmpty();
+        context.Database.HasPendingModelChanges().ShouldBeFalse(
+            $"the {provider} lifecycle migrations are out of date: add a reviewed migration for each provider (ADR-0003)");
+    }
+
+    [Theory]
+    [InlineData(DatabaseProvider.SqlServer)]
+    [InlineData(DatabaseProvider.PostgreSql)]
     public void AuditMigrationsMatchTheModel(DatabaseProvider provider)
     {
         using var context = TestSupport.CreateAudit(provider, TestSupport.OfflineConnectionString(provider));

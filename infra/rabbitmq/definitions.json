@@ -10,6 +10,7 @@
     { "name": "iam.notification.approval_tasks.retry", "vhost": "iam", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
     { "name": "iam.notification.approval_tasks.return", "vhost": "iam", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
     { "name": "iam.request", "vhost": "iam", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": { "alternate-exchange": "iam.unrouted" } },
+    { "name": "iam.lifecycle", "vhost": "iam", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": { "alternate-exchange": "iam.unrouted" } },
     { "name": "iam.workflow.request_items.dlx", "vhost": "iam", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
     { "name": "iam.workflow.request_items.retry", "vhost": "iam", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
     { "name": "iam.workflow.request_items.return", "vhost": "iam", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },

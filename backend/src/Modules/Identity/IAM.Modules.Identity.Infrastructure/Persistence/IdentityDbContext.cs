@@ -1,5 +1,6 @@
 using IAM.BuildingBlocks.Persistence;
 using IAM.Modules.Identity.Domain.Attributes;
+using IAM.Modules.Identity.Domain.People;
 using Microsoft.EntityFrameworkCore;
 
 namespace IAM.Modules.Identity.Infrastructure.Persistence;
@@ -8,7 +9,7 @@ namespace IAM.Modules.Identity.Infrastructure.Persistence;
 /// Identity module DbContext, schema <c>identity</c> (ADR-0017). S1-08 adds the shared attribute catalog
 /// (ADR-0015, DL-005): <c>AttributeDefinition</c>, <c>AttributeDefinitionVersion</c> and
 /// <c>AttributeDefinitionVersionOperator</c>; stage 2 adds <c>AttributePublishRequest</c> (DL-007, DL-064). Attribute values
-/// and identity snapshots arrive later.
+/// and identity snapshots arrive later. Stage 10 slice 1 adds people from the HR source (DL-111).
 /// </summary>
 public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : IamDbContext(options)
 {
@@ -22,8 +23,18 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
 
     public DbSet<AttributePublishRequestRow> AttributePublishRequests => Set<AttributePublishRequestRow>();
 
+    public DbSet<Person> People => Set<Person>();
+
+    public DbSet<PersonAttributeValue> PersonAttributeValues => Set<PersonAttributeValue>();
+
+    public DbSet<PersonAttributeHistory> PersonAttributeHistory => Set<PersonAttributeHistory>();
+
+    public DbSet<PersonEvent> PersonEvents => Set<PersonEvent>();
+
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
+        ConfigurePeople(modelBuilder);
+
         var definition = modelBuilder.Entity<AttributeDefinition>();
         // Immutability triggers are added by hand in the AttributeCatalog migrations (ADR-0015, IAM-WF-019). Declaring
         // them tells EF Core not to use OUTPUT without INTO on SQL Server, which triggers do not allow.
@@ -79,6 +90,53 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         op.ToTable("AttributeDefinitionVersionOperator", t => t.HasTrigger("TR_AttributeDefinitionVersionOperator_Immutable"));
         op.HasKey(x => new { x.AttributeDefinitionVersionId, x.Operator });
         op.Property(x => x.Operator).HasConversion<string>().IsRequired().IsCode(32);
+    }
+
+    /// <summary>
+    /// People from the HR source (DL-111). The key (source, employee id) never changes and the history is append-only: hand-written
+    /// triggers in the People migrations refuse it.
+    /// </summary>
+    private static void ConfigurePeople(ModelBuilder modelBuilder)
+    {
+        var person = modelBuilder.Entity<Person>();
+        person.ToTable("Person", t => t.HasTrigger("TR_Person_KeyImmutable"));
+        person.HasKey(x => x.Id);
+        person.Property(x => x.Source).IsRequired().IsCode(PersonRules.SourceMaxLength);
+        person.Property(x => x.EmployeeId).IsRequired().IsCode(PersonRules.EmployeeIdMaxLength);
+        person.Property(x => x.LastSourceEventId).IsRequired().IsCode(PersonRules.EventIdMaxLength);
+        person.HasIndex(x => new { x.Source, x.EmployeeId }).IsUnique();
+
+        var value = modelBuilder.Entity<PersonAttributeValue>();
+        value.ToTable("PersonAttributeValue");
+        value.HasKey(x => new { x.PersonId, x.AttributeDefinitionId });
+        value.Property(x => x.Value).IsRequired().HasMaxLength(PersonRules.ValueMaxLength);
+        value.Property(x => x.SourceEventId).IsRequired().IsCode(PersonRules.EventIdMaxLength);
+        value.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        value.HasOne<AttributeDefinition>().WithMany().HasForeignKey(x => x.AttributeDefinitionId).OnDelete(DeleteBehavior.Restrict);
+        value.HasOne<AttributeDefinitionVersion>().WithMany().HasForeignKey(x => x.AttributeVersionId).OnDelete(DeleteBehavior.Restrict);
+
+        var history = modelBuilder.Entity<PersonAttributeHistory>();
+        history.ToTable("PersonAttributeHistory", t => t.HasTrigger("TR_PersonAttributeHistory_AppendOnly"));
+        history.IsAppendOnly();
+        history.HasKey(x => x.Id);
+        history.Property(x => x.Value).HasMaxLength(PersonRules.ValueMaxLength);
+        history.Property(x => x.SourceEventId).IsRequired().IsCode(PersonRules.EventIdMaxLength);
+        history.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        history.HasOne<AttributeDefinition>().WithMany().HasForeignKey(x => x.AttributeDefinitionId).OnDelete(DeleteBehavior.Restrict);
+        history.HasOne<AttributeDefinitionVersion>().WithMany().HasForeignKey(x => x.AttributeVersionId).OnDelete(DeleteBehavior.Restrict);
+        history.HasIndex(x => new { x.PersonId, x.AttributeDefinitionId, x.RecordedAtUtc });
+
+        // Each HR event Identity answered (DL-111 re-review): one row per source and event id, never changed.
+        var answered = modelBuilder.Entity<PersonEvent>();
+        answered.ToTable("PersonEvent", t => t.HasTrigger("TR_PersonEvent_AppendOnly"));
+        answered.IsAppendOnly();
+        answered.HasKey(x => x.Id);
+        answered.Property(x => x.Source).IsRequired().IsCode(PersonRules.SourceMaxLength);
+        answered.Property(x => x.SourceEventId).IsRequired().IsCode(PersonRules.EventIdMaxLength);
+        answered.Property(x => x.ContentHash).IsRequired().IsCode(64).IsFixedLength();
+        answered.Property(x => x.Outcome).IsRequired().IsCode(16);
+        answered.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        answered.HasIndex(x => new { x.Source, x.SourceEventId }).IsUnique();
     }
 }
 

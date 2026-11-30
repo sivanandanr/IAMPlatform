@@ -3,6 +3,7 @@ using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Identity.Application.Attributes;
 using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Identity.Infrastructure.Attributes;
+using IAM.Modules.Identity.Infrastructure.People;
 using IAM.Modules.Identity.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -20,6 +21,15 @@ public static class IdentityInfrastructure
         services.TryAddSingleton<IPersonAttributeSource, UnavailablePersonAttributeSource>();
         services.TryAddScoped<IAttributeCatalogAdministration, AttributeCatalogAdministrationService>();
         foreach (var action in AttributeAuditActions.All)
+        {
+            services.AddSingleton(new AuditActionRegistration(action));
+        }
+
+        // People from the HR source (DL-111): recorded only through this contract, read through the directory.
+        services.TryAddScoped<PersonRegistry>();
+        services.TryAddScoped<IPersonRegistry>(sp => sp.GetRequiredService<PersonRegistry>());
+        services.TryAddScoped<IPersonDirectory>(sp => sp.GetRequiredService<PersonRegistry>());
+        foreach (var action in PersonAuditActions.All)
         {
             services.AddSingleton(new AuditActionRegistration(action));
         }
