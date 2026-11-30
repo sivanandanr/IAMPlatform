@@ -144,6 +144,44 @@ public sealed class PersonRegistry(IdentityDbContext db, IAttributeCatalog catal
         return new PersonRecord(person.Id, person.Source, person.EmployeeId, person.StartDate, person.LastSourceEventId, values) { Anonymised = person.IsAnonymised };
     }
 
+    public async Task<IReadOnlyList<PersonRecord>> ListAsync(int limit, CancellationToken cancellationToken)
+    {
+        var take = Math.Clamp(limit, 0, IPersonDirectory.MaxListed);
+        var people = await db.People.AsNoTracking()
+            .Where(p => p.AnonymisedByRequestId == null)
+            .OrderBy(p => p.Id)
+            .Take(take)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (people.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = people.Select(p => p.Id).ToList();
+        var stored = await (from v in db.PersonAttributeValues.AsNoTracking()
+                            join d in db.AttributeDefinitions.AsNoTracking() on v.AttributeDefinitionId equals d.Id
+                            where ids.Contains(v.PersonId)
+                            select new { v.PersonId, v.AttributeDefinitionId, v.AttributeVersionId, d.Key, v.Value, v.SynchronizedAtUtc })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var published = new Dictionary<Guid, PublishedAttributeDefinition?>();
+        foreach (var definitionId in stored.Select(v => v.AttributeDefinitionId).Distinct())
+        {
+            published[definitionId] = await catalog.FindPublishedByIdAsync(definitionId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var byPerson = stored.ToLookup(v => v.PersonId);
+        return [.. people.Select(person => new PersonRecord(
+            person.Id, person.Source, person.EmployeeId, person.StartDate, person.LastSourceEventId,
+            [.. byPerson[person.Id].OrderBy(v => v.Key, StringComparer.Ordinal).Select(v =>
+            {
+                var definition = published[v.AttributeDefinitionId];
+                var current = definition is not null && definition.VersionId == v.AttributeVersionId
+                    && Check(definition, person.Source, v.Value) is null
+                    && string.Equals(Canonical(definition, v.Value), v.Value, StringComparison.Ordinal);
+                return new Contracts.PersonAttributeValue(v.AttributeDefinitionId, v.Key, v.Value, v.SynchronizedAtUtc) { Current = current };
+            })]))];
+    }
+
     public async Task<IReadOnlyList<Guid>> ListAnonymisedAsync(string source, CancellationToken cancellationToken)
     {
         if (!PersonRules.IsSource(source))

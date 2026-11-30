@@ -1,5 +1,6 @@
 using IAM.BuildingBlocks.Persistence;
 using IAM.Modules.Lifecycle.Domain.HrEvents;
+using IAM.Modules.Lifecycle.Domain.Plans;
 using Microsoft.EntityFrameworkCore;
 
 namespace IAM.Modules.Lifecycle.Infrastructure.Persistence;
@@ -20,6 +21,12 @@ public sealed class LifecycleDbContext(DbContextOptions<LifecycleDbContext> opti
     public DbSet<OutboxMessageRow> Outbox => Set<OutboxMessageRow>();
 
     public DbSet<AnonymisedEmployee> AnonymisedEmployees => Set<AnonymisedEmployee>();
+
+    public DbSet<JoinerPlan> JoinerPlans => Set<JoinerPlan>();
+
+    public DbSet<JoinerPlanItem> JoinerPlanItems => Set<JoinerPlanItem>();
+
+    public DbSet<InboxMessageRow> Inbox => Set<InboxMessageRow>();
 
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
@@ -51,6 +58,36 @@ public sealed class LifecycleDbContext(DbContextOptions<LifecycleDbContext> opti
         anonymised.HasIndex(x => x.PersonId).IsUnique();
         anonymised.HasIndex(x => new { x.Source, x.Marker }).IsUnique();
 
+        // DL-114: joiner plans and their items, written once with the inbox row of the message that caused them; never changed.
+        var plan = modelBuilder.Entity<JoinerPlan>();
+        plan.ToTable("JoinerPlan", t => t.HasTrigger("TR_JoinerPlan_AppendOnly"));
+        plan.IsAppendOnly();
+        plan.HasKey(x => x.Id);
+        plan.Property(x => x.Source).IsRequired().IsCode(HrEventRules.SourceMaxLength);
+        plan.Property(x => x.SourceEventId).IsRequired().IsCode(HrEventRules.EventIdMaxLength);
+        plan.Property(x => x.CorrelationId).IsRequired().IsCode(32).IsFixedLength();
+        plan.Property(x => x.Outcome).IsRequired().IsCode(32);
+        plan.HasIndex(x => x.HrEventId).IsUnique();
+        plan.HasIndex(x => x.PersonId);
+        plan.HasOne<HrEvent>().WithMany().HasForeignKey(x => x.HrEventId).OnDelete(DeleteBehavior.Restrict);
+        plan.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+        plan.Navigation(x => x.Items).UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        var item = modelBuilder.Entity<JoinerPlanItem>();
+        item.ToTable("JoinerPlanItem", t => t.HasTrigger("TR_JoinerPlanItem_AppendOnly"));
+        item.IsAppendOnly();
+        item.HasKey(x => x.Id);
+        item.Property(x => x.PolicyKey).IsRequired().IsCode(64);
+        item.Property(x => x.PolicyContentHash).IsRequired().IsCode(64).IsFixedLength();
+        item.Property(x => x.PolicyCompiledHash).IsRequired().IsCode(64).IsFixedLength();
+        item.Property(x => x.EntitlementContentHash).IsCode(64).IsFixedLength();
+        item.Property(x => x.Classification).IsRequired().IsCode(32);
+        item.Property(x => x.Reason).IsCode(32);
+        item.Property(x => x.SodRuleContentHash).IsCode(64).IsFixedLength();
+        item.Property(x => x.Evidence).IsRequired();
+        item.HasIndex(x => new { x.Classification, x.ProvisionFrom });
+
         modelBuilder.ConfigureOutbox("TR_OutboxMessage_Guarded");
+        modelBuilder.ConfigureInbox("TR_InboxMessage_AppendOnly");
     }
 }

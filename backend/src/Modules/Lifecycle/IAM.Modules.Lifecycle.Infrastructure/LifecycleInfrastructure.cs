@@ -3,6 +3,7 @@ using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Lifecycle.Application.HrEvents;
 using IAM.Modules.Lifecycle.Infrastructure.HrEvents;
 using IAM.Modules.Lifecycle.Infrastructure.Persistence;
+using IAM.Modules.Lifecycle.Infrastructure.Plans;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -20,7 +21,8 @@ public static class LifecycleInfrastructure
         services.AddIamDbContext<LifecycleDbContext>(LifecycleDbContext.SchemaName);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IHrEventProcessor, HrEventProcessor>();
-        foreach (var action in HrEventAuditActions.All)
+        services.TryAddScoped<JoinerPlanner>();
+        foreach (var action in HrEventAuditActions.All.Concat(JoinerPlanAuditActions.All))
         {
             services.AddSingleton(new AuditActionRegistration(action));
         }

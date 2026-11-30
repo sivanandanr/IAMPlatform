@@ -134,6 +134,7 @@ public sealed class EndpointPermissionTests
             ["Policy.WithdrawMatrix"] = "policy.matrix.manage",
             ["Policy.ListBirthrightPolicies"] = "policy.birthright.read",
             ["Policy.GetBirthrightPolicy"] = "policy.birthright.read",
+            ["Policy.PreviewBirthright"] = "policy.birthright.read",
             ["Policy.CreateBirthrightPolicy"] = "policy.birthright.manage",
             ["Policy.SetBirthrightDraft"] = "policy.birthright.manage",
             ["Policy.ProposeBirthright"] = "policy.birthright.manage",

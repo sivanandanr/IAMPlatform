@@ -23,6 +23,71 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("IAM.BuildingBlocks.Persistence.InboxMessageRow", b =>
+                {
+                    b.Property<string>("ConsumerName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("consumer_name")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("message_id");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("idempotency_key")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ReceivedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("received_at_utc");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("source")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("type")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.HasKey("ConsumerName", "MessageId")
+                        .HasName("pk_inbox_message");
+
+                    b.HasIndex("ConsumerName", "Source", "IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_inbox_message_consumer_name_source_idempotency_key");
+
+                    b.ToTable("inbox_message", "lifecycle", t =>
+                        {
+                            t.HasTrigger("tr_inbox_message_append_only");
+
+                            t.HasCheckConstraint("ck_inbox_message_consumer_name_code", "\"consumer_name\" <> '' AND \"consumer_name\" = btrim(\"consumer_name\")");
+
+                            t.HasCheckConstraint("ck_inbox_message_idempotency_key_code", "\"idempotency_key\" <> '' AND \"idempotency_key\" = btrim(\"idempotency_key\")");
+
+                            t.HasCheckConstraint("ck_inbox_message_source_code", "\"source\" <> '' AND \"source\" = btrim(\"source\")");
+
+                            t.HasCheckConstraint("ck_inbox_message_type_code", "\"type\" <> '' AND \"type\" = btrim(\"type\")");
+                        });
+
+                    b.HasAnnotation("Iam:AppendOnly", true);
+                });
+
             modelBuilder.Entity("IAM.BuildingBlocks.Persistence.OutboxMessageRow", b =>
                 {
                     b.Property<Guid>("MessageId")
@@ -394,6 +459,248 @@ namespace IAM.Persistence.PostgreSql.Migrations.Lifecycle
 
                             t.HasCheckConstraint("ck_hr_event_state_code", "\"state\" <> '' AND \"state\" = btrim(\"state\")");
                         });
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CorrelationId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character(32)")
+                        .HasColumnName("correlation_id")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("HrEventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("hr_event_id");
+
+                    b.Property<int>("LeadTimeDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("lead_time_days");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("outcome")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("person_id");
+
+                    b.Property<DateTimeOffset>("PlannedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("planned_at_utc");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("SourceEventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("source_event_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.HasKey("Id")
+                        .HasName("pk_joiner_plan");
+
+                    b.HasIndex("HrEventId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_joiner_plan_hr_event_id");
+
+                    b.HasIndex("PersonId")
+                        .HasDatabaseName("ix_joiner_plan_person_id");
+
+                    b.ToTable("joiner_plan", "lifecycle", t =>
+                        {
+                            t.HasTrigger("tr_joiner_plan_append_only");
+
+                            t.HasCheckConstraint("ck_joiner_plan_correlation_id_code", "\"correlation_id\" <> '' AND \"correlation_id\" = btrim(\"correlation_id\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_outcome_code", "\"outcome\" <> '' AND \"outcome\" = btrim(\"outcome\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_source_code", "\"source\" <> '' AND \"source\" = btrim(\"source\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_source_event_id_code", "\"source_event_id\" <> '' AND \"source_event_id\" = btrim(\"source_event_id\")");
+                        });
+
+                    b.HasAnnotation("Iam:AppendOnly", true);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlanItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Classification")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("classification")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("EntitlementContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("entitlement_content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid?>("EntitlementId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("entitlement_id");
+
+                    b.Property<int?>("EntitlementVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("entitlement_version");
+
+                    b.Property<string>("Evidence")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("evidence");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plan_id");
+
+                    b.Property<string>("PolicyCompiledHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("policy_compiled_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("PolicyContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("policy_content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PolicyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("policy_id");
+
+                    b.Property<string>("PolicyKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("policy_key")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PolicyVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("policy_version_id");
+
+                    b.Property<int>("PolicyVersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("policy_version_number");
+
+                    b.Property<DateOnly?>("ProvisionFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("provision_from");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("reason")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("SodRuleContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("sod_rule_content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid?>("SodRuleId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sod_rule_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_joiner_plan_item");
+
+                    b.HasIndex("PlanId")
+                        .HasDatabaseName("ix_joiner_plan_item_plan_id");
+
+                    b.HasIndex("Classification", "ProvisionFrom")
+                        .HasDatabaseName("ix_joiner_plan_item_classification_provision_from");
+
+                    b.ToTable("joiner_plan_item", "lifecycle", t =>
+                        {
+                            t.HasTrigger("tr_joiner_plan_item_append_only");
+
+                            t.HasCheckConstraint("ck_joiner_plan_item_classification_code", "\"classification\" <> '' AND \"classification\" = btrim(\"classification\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_item_entitlement_content_hash_code", "\"entitlement_content_hash\" <> '' AND \"entitlement_content_hash\" = btrim(\"entitlement_content_hash\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_item_policy_compiled_hash_code", "\"policy_compiled_hash\" <> '' AND \"policy_compiled_hash\" = btrim(\"policy_compiled_hash\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_item_policy_content_hash_code", "\"policy_content_hash\" <> '' AND \"policy_content_hash\" = btrim(\"policy_content_hash\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_item_policy_key_code", "\"policy_key\" <> '' AND \"policy_key\" = btrim(\"policy_key\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_item_reason_code", "\"reason\" <> '' AND \"reason\" = btrim(\"reason\")");
+
+                            t.HasCheckConstraint("ck_joiner_plan_item_sod_rule_content_hash_code", "\"sod_rule_content_hash\" <> '' AND \"sod_rule_content_hash\" = btrim(\"sod_rule_content_hash\")");
+                        });
+
+                    b.HasAnnotation("Iam:AppendOnly", true);
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", b =>
+                {
+                    b.HasOne("IAM.Modules.Lifecycle.Domain.HrEvents.HrEvent", null)
+                        .WithMany()
+                        .HasForeignKey("HrEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_joiner_plan_hr_event_hr_event_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlanItem", b =>
+                {
+                    b.HasOne("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", null)
+                        .WithMany("Items")
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_joiner_plan_item_joiner_plan_plan_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Lifecycle.Domain.Plans.JoinerPlan", b =>
+                {
+                    b.Navigation("Items");
                 });
 #pragma warning restore 612, 618
         }

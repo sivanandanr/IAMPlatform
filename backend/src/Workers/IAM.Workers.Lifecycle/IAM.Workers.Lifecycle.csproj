@@ -18,6 +18,8 @@
     <ProjectReference Include="..\..\Persistence\IAM.Persistence.SqlServer\IAM.Persistence.SqlServer.csproj" />
     <ProjectReference Include="..\..\Modules\Audit\IAM.Modules.Audit.Infrastructure\IAM.Modules.Audit.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Identity\IAM.Modules.Identity.Infrastructure\IAM.Modules.Identity.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Catalog\IAM.Modules.Catalog.Infrastructure\IAM.Modules.Catalog.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Policy\IAM.Modules.Policy.Infrastructure\IAM.Modules.Policy.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Lifecycle\IAM.Modules.Lifecycle.Application\IAM.Modules.Lifecycle.Application.csproj" />
     <ProjectReference Include="..\..\Modules\Lifecycle\IAM.Modules.Lifecycle.Contracts\IAM.Modules.Lifecycle.Contracts.csproj" />
     <ProjectReference Include="..\..\Modules\Lifecycle\IAM.Modules.Lifecycle.Infrastructure\IAM.Modules.Lifecycle.Infrastructure.csproj" />

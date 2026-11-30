@@ -412,7 +412,8 @@
           "IAM.Modules.Identity.Contracts": "[1.0.0, )",
           "IAM.Modules.Lifecycle.Application": "[1.0.0, )",
           "IAM.Modules.Lifecycle.Contracts": "[1.0.0, )",
-          "IAM.Modules.Lifecycle.Domain": "[1.0.0, )"
+          "IAM.Modules.Lifecycle.Domain": "[1.0.0, )",
+          "IAM.Modules.Policy.Contracts": "[1.0.0, )"
         }
       },
       "iam.modules.notification.application": {
