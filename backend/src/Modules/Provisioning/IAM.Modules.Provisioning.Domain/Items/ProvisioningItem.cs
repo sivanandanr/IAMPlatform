@@ -54,6 +54,31 @@ public enum BlockReason
 
     /// <summary>The new account's name isn't the one the approval recorded when its Action level was completed (DL-099).</summary>
     NameNotApproved = 12,
+
+    /// <summary>A birthright grant (DL-115): the joiner plan item is gone or no longer automatic.</summary>
+    PlanChanged = 13,
+
+    /// <summary>A birthright grant: the person was anonymised after the plan (DL-113).</summary>
+    PersonAnonymised = 14,
+
+    /// <summary>A birthright grant: classified again now, it is no longer BIRTHRIGHT_AUTO (stale data, an SoD rule, an entitlement change).</summary>
+    NoLongerAutomatic = 15,
+
+    /// <summary>A birthright grant: the policy version it was planned under is no longer the active, effective one.</summary>
+    PolicyChanged = 16,
+
+    /// <summary>A birthright grant: the application's naming rule can't name the new account from the person's current HR data.</summary>
+    AccountNameUnavailable = 17,
+}
+
+/// <summary>
+/// What authorises a provisioning item (DL-115, ADR-0030 part 4): an approved request (the workflow's verified approval) or a
+/// published birthright policy (a joiner plan item checked again against the policy and the person). Never changes.
+/// </summary>
+public enum ProvisioningBasis
+{
+    Approval = 1,
+    Birthright = 2,
 }
 
 /// <summary>The account and entitlement a planned item acts on (DL-093). For a new account, the account fields are its name.</summary>
@@ -78,6 +103,9 @@ public sealed record ItemDetails(
 public sealed class ProvisioningItem
 {
     public Guid Id { get; private set; }
+
+    /// <summary>What authorises the item (DL-115). A birthright item's id is its joiner plan item's, and it has no approval count.</summary>
+    public ProvisioningBasis Basis { get; private set; } = ProvisioningBasis.Approval;
 
     /// <summary>
     /// How many actions the verified approval had when this was decided: the log it was planned (or blocked) from. Null only
@@ -260,31 +288,59 @@ public sealed class ProvisioningItem
         }
     }
 
-    public static ProvisioningItem Block(Guid itemId, int? approvalActions, BlockReason reason, string? integrityProblem, ItemDetails? details, DateTimeOffset now)
+    /// <summary>The reasons a birthright item may be blocked for (DL-115): its own, and the catalog, account and connector ones it shares.</summary>
+    public static IReadOnlySet<BlockReason> BirthrightReasons { get; } = new HashSet<BlockReason>
+    {
+        BlockReason.PlanChanged, BlockReason.PersonAnonymised, BlockReason.NoLongerAutomatic, BlockReason.PolicyChanged, BlockReason.AccountNameUnavailable,
+        BlockReason.EntitlementChanged, BlockReason.AccountChanged, BlockReason.NameInUse, BlockReason.ManualWork, BlockReason.AccountTaken, BlockReason.EntitlementOutOfScope,
+    };
+
+    public static ProvisioningItem Block(Guid itemId, int? approvalActions, BlockReason reason, string? integrityProblem, ItemDetails? details, DateTimeOffset now) =>
+        Block(itemId, approvalActions, reason, integrityProblem, details, now, ProvisioningBasis.Approval);
+
+    public static ProvisioningItem Block(Guid itemId, int? approvalActions, BlockReason reason, string? integrityProblem, ItemDetails? details, DateTimeOffset now, ProvisioningBasis basis)
     {
         var integrity = reason == BlockReason.Integrity;
-        if (itemId == Guid.Empty || !Enum.IsDefined(reason) || integrity != (integrityProblem is not null) || integrity != (approvalActions is null)
-            || approvalActions < 1)
+        var valid = basis switch
         {
-            throw new ArgumentException("An integrity block, and only one, carries the check's problem and no action count.", nameof(reason));
+            ProvisioningBasis.Approval => !(integrity != (integrityProblem is not null) || integrity != (approvalActions is null) || approvalActions < 1)
+                && reason is not (BlockReason.PlanChanged or BlockReason.PersonAnonymised or BlockReason.NoLongerAutomatic or BlockReason.PolicyChanged or BlockReason.AccountNameUnavailable),
+            ProvisioningBasis.Birthright => approvalActions is null && integrityProblem is null && BirthrightReasons.Contains(reason),
+            _ => false,
+        };
+        if (itemId == Guid.Empty || !Enum.IsDefined(reason) || !valid)
+        {
+            throw new ArgumentException("An integrity block, and only one, carries the check's problem and no action count; a birthright block has neither and a birthright reason.", nameof(reason));
         }
 
         var item = New(itemId, approvalActions, ProvisioningState.Blocked, details, now);
+        item.Basis = basis;
         item.Problem = reason.ToString();
         item.IntegrityProblem = integrityProblem;
         return item;
     }
 
-    public static ProvisioningItem Plan(Guid itemId, int approvalActions, ItemDetails details, string connectorKey, DateTimeOffset now)
+    public static ProvisioningItem Plan(Guid itemId, int approvalActions, ItemDetails details, string connectorKey, DateTimeOffset now) =>
+        Plan(itemId, approvalActions, details, connectorKey, now, ProvisioningBasis.Approval);
+
+    /// <summary>Plans an item: an approval's with its action count, a birthright one (DL-115) with none.</summary>
+    public static ProvisioningItem Plan(Guid itemId, int? approvalActions, ItemDetails details, string connectorKey, DateTimeOffset now, ProvisioningBasis basis)
     {
-        if (itemId == Guid.Empty || approvalActions < 1)
+        var valid = basis switch
         {
-            throw new ArgumentException("An item needs its id and the verified approval's action count.", nameof(itemId));
+            ProvisioningBasis.Approval => approvalActions >= 1,
+            ProvisioningBasis.Birthright => approvalActions is null,
+            _ => false,
+        };
+        if (itemId == Guid.Empty || !valid)
+        {
+            throw new ArgumentException("An item needs its id, and the verified approval's action count exactly when an approval authorises it.", nameof(itemId));
         }
 
         ArgumentNullException.ThrowIfNull(details);
         ArgumentException.ThrowIfNullOrEmpty(connectorKey);
         var item = New(itemId, approvalActions, ProvisioningState.Planned, details, now);
+        item.Basis = basis;
         item.ConnectorKey = connectorKey;
         return item;
     }

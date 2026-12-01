@@ -257,9 +257,10 @@ public sealed partial class RequestItemParityTests
 
         if (!IsSqlServer)
         {
-            foreach (var tables in new[] { "provisioning.provisioning_item, provisioning.provisioning_operation", "provisioning.provisioning_operation", "provisioning.operation_ledger", "provisioning.inbox_message" })
+            // The birthright basis (DL-115) references the item, so it is truncated with it, or the foreign key refuses first.
+            foreach (var tables in new[] { "provisioning.provisioning_item, provisioning.provisioning_operation, provisioning.birthright_basis", "provisioning.provisioning_operation", "provisioning.operation_ledger", "provisioning.inbox_message", "provisioning.birthright_basis" })
             {
-                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.MigratorConnectionString, $"TRUNCATE {tables}", Ct), tables)).Message.ShouldMatch("(?i)DL-0(78|93)");
+                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.MigratorConnectionString, $"TRUNCATE {tables}", Ct), tables)).Message.ShouldMatch("(?i)DL-(078|093|115)");
             }
         }
     }

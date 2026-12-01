@@ -215,6 +215,15 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
                     b.Property<int>("Attempts")
                         .HasColumnType("int");
 
+                    b.Property<string>("Basis")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasDefaultValue("Approval")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
                     b.Property<string>("Beneficiary")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)")
@@ -326,9 +335,13 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
 
                     b.ToTable("ProvisioningItem", "provisioning", t =>
                         {
+                            t.HasTrigger("TR_ProvisioningItem_Basis");
+
                             t.HasTrigger("TR_ProvisioningItem_Guarded");
 
                             t.HasCheckConstraint("CK_ProvisioningItem_AccountName_Code", "DATALENGTH([AccountName]) > 0 AND DATALENGTH([AccountName]) = DATALENGTH(LTRIM(RTRIM([AccountName])))");
+
+                            t.HasCheckConstraint("CK_ProvisioningItem_Basis_Code", "DATALENGTH([Basis]) > 0 AND DATALENGTH([Basis]) = DATALENGTH(LTRIM(RTRIM([Basis])))");
 
                             t.HasCheckConstraint("CK_ProvisioningItem_Beneficiary_Code", "DATALENGTH([Beneficiary]) > 0 AND DATALENGTH([Beneficiary]) = DATALENGTH(LTRIM(RTRIM([Beneficiary])))");
 
@@ -466,11 +479,101 @@ namespace IAM.Persistence.SqlServer.Migrations.Provisioning
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("IAM.Modules.Provisioning.Infrastructure.Items.BirthrightBasisRow", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EntitlementContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<int>("EntitlementVersion")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Evidence")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("HrEventId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PolicyCompiledHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("PolicyContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PolicyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PolicyVersionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("PolicyVersionNumber")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("ProvisionFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
+                    b.HasKey("ItemId");
+
+                    b.HasIndex("PersonId");
+
+                    b.ToTable("BirthrightBasis", "provisioning", t =>
+                        {
+                            t.HasTrigger("TR_BirthrightBasis_AppendOnly");
+
+                            t.HasCheckConstraint("CK_BirthrightBasis_EntitlementContentHash_Code", "DATALENGTH([EntitlementContentHash]) > 0 AND DATALENGTH([EntitlementContentHash]) = DATALENGTH(LTRIM(RTRIM([EntitlementContentHash])))");
+
+                            t.HasCheckConstraint("CK_BirthrightBasis_PolicyCompiledHash_Code", "DATALENGTH([PolicyCompiledHash]) > 0 AND DATALENGTH([PolicyCompiledHash]) = DATALENGTH(LTRIM(RTRIM([PolicyCompiledHash])))");
+
+                            t.HasCheckConstraint("CK_BirthrightBasis_PolicyContentHash_Code", "DATALENGTH([PolicyContentHash]) > 0 AND DATALENGTH([PolicyContentHash]) = DATALENGTH(LTRIM(RTRIM([PolicyContentHash])))");
+                        });
+
+                    b
+                        .HasAnnotation("Iam:AppendOnly", true)
+                        .HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("IAM.Modules.Provisioning.Domain.Items.ProvisioningOperation", b =>
                 {
                     b.HasOne("IAM.Modules.Provisioning.Domain.Items.ProvisioningItem", null)
                         .WithMany()
                         .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("IAM.Modules.Provisioning.Infrastructure.Items.BirthrightBasisRow", b =>
+                {
+                    b.HasOne("IAM.Modules.Provisioning.Domain.Items.ProvisioningItem", null)
+                        .WithOne()
+                        .HasForeignKey("IAM.Modules.Provisioning.Infrastructure.Items.BirthrightBasisRow", "ItemId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

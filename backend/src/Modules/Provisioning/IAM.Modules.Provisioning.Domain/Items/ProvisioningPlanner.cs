@@ -66,7 +66,11 @@ public static partial class ProvisioningPlanner
     public const string ContainerObject = "container";
 
     /// <summary>Plans a new account: its name must already be checked (DL-092) and the binding is the application's.</summary>
-    public static ProvisioningPlan ForNewAccount(Guid itemId, int approvalActions, ItemDetails details, string technicalName, ConnectorBinding binding, DateTimeOffset now)
+    public static ProvisioningPlan ForNewAccount(Guid itemId, int approvalActions, ItemDetails details, string technicalName, ConnectorBinding binding, DateTimeOffset now) =>
+        ForNewAccount(itemId, approvalActions, details, technicalName, binding, now, ProvisioningBasis.Approval);
+
+    /// <summary>As above, for either basis (DL-115): a birthright item has no approval count.</summary>
+    public static ProvisioningPlan ForNewAccount(Guid itemId, int? approvalActions, ItemDetails details, string technicalName, ConnectorBinding binding, DateTimeOffset now, ProvisioningBasis basis)
     {
         ArgumentNullException.ThrowIfNull(details);
         ArgumentNullException.ThrowIfNull(binding);
@@ -77,7 +81,7 @@ public static partial class ProvisioningPlanner
             throw new ArgumentException("A new account plan needs a valid name and the application's binding.", nameof(details));
         }
 
-        var item = ProvisioningItem.Plan(itemId, approvalActions, details, binding.ConnectorKey, now);
+        var item = ProvisioningItem.Plan(itemId, approvalActions, details, binding.ConnectorKey, now, basis);
         var account = NewAccountTarget(details.AccountName, binding);
         var attributes = JsonSerializer.Serialize(new Dictionary<string, string> { ["sAMAccountName"] = details.AccountName });
         return new ProvisioningPlan(item,
@@ -109,7 +113,11 @@ public static partial class ProvisioningPlanner
     }
 
     /// <summary>Plans access on an existing account, identified on the target by <paramref name="accountTargetId"/>.</summary>
-    public static ProvisioningPlan ForExistingAccount(Guid itemId, int approvalActions, ItemDetails details, string accountTargetId, string technicalName, ConnectorBinding binding, DateTimeOffset now)
+    public static ProvisioningPlan ForExistingAccount(Guid itemId, int approvalActions, ItemDetails details, string accountTargetId, string technicalName, ConnectorBinding binding, DateTimeOffset now) =>
+        ForExistingAccount(itemId, approvalActions, details, accountTargetId, technicalName, binding, now, ProvisioningBasis.Approval);
+
+    /// <summary>As above, for either basis (DL-115).</summary>
+    public static ProvisioningPlan ForExistingAccount(Guid itemId, int? approvalActions, ItemDetails details, string accountTargetId, string technicalName, ConnectorBinding binding, DateTimeOffset now, ProvisioningBasis basis)
     {
         ArgumentNullException.ThrowIfNull(details);
         ArgumentNullException.ThrowIfNull(binding);
@@ -120,7 +128,7 @@ public static partial class ProvisioningPlanner
             throw new ArgumentException("An existing account plan needs the account and the application's binding.", nameof(details));
         }
 
-        var item = ProvisioningItem.Plan(itemId, approvalActions, details, binding.ConnectorKey, now);
+        var item = ProvisioningItem.Plan(itemId, approvalActions, details, binding.ConnectorKey, now, basis);
         return new ProvisioningPlan(item, [ProvisioningOperation.Planned(itemId, 1, EntitlementAdd, AccountObject, accountTargetId, EntitlementObject, technicalName, "{}")]);
     }
 

@@ -27,8 +27,20 @@ public sealed class ProvisioningDecider(
     IEntitlementDirectory entitlements,
     IAccountDirectory accounts,
     IAccountProvisioning accountRules,
-    ConnectorBindings bindings)
+    ConnectorBindings bindings,
+    BirthrightDecider? birthright = null)
 {
+    /// <summary>
+    /// A birthright item's plan or block now (DL-115), decided by <see cref="BirthrightDecider"/>; null when it isn't due, or when this
+    /// host has no birthright decider (then nothing a birthright item claims is trusted).
+    /// </summary>
+    public async Task<ProvisioningPlan?> DecideBirthrightAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        birthright is null ? null : (await birthright.DecideAsync(itemId, now, cancellationToken).ConfigureAwait(false))?.Plan;
+
+    /// <summary>The new account's name a birthright item's basis stands behind now, or null (DL-115).</summary>
+    public Task<string?> RecordedBirthrightAccountNameAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        birthright is null ? Task.FromResult<string?>(null) : birthright.RecordedAccountNameAsync(itemId, now, cancellationToken);
+
     /// <summary>
     /// The new account's name the item's approval stands behind (DL-101), whether or not it still authorises anything: an undo
     /// checks the runner's stored name against it, so a forged row can't point a disable at another account. Null if the

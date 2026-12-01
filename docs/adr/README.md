@@ -40,7 +40,7 @@ Template: [ADR_TEMPLATE.md](ADR_TEMPLATE.md). Open questions are tracked in [../
 | [0027](ADR-0027-approver-resolution.md) | Approver resolution when a level opens | Proposed (DL-069 decided); sign-off pending | Stage 4 |
 | [0028](ADR-0028-workflow-storage.md) | Workflow storage as a replayed action log, and its API | Proposed (DL-072, DL-073 decided); sign-off pending | Stage 5 |
 | [0029](ADR-0029-accounts-and-naming-rules.md) | Accounts, linking existing accounts, and naming rules | Proposed (DL-089 decided); sign-off pending | Stage 8 |
-| [0030](ADR-0030-lifecycle-and-birthright-authorisation.md) | Lifecycle events and birthright authorisation (part 1: HR source and person record, amended by DL-113; part 2: birthright policies and SoD rules; part 3: joiner impact plan) | Proposed (DL-111 to DL-114 decided); sign-off pending | Stage 10 |
+| [0030](ADR-0030-lifecycle-and-birthright-authorisation.md) | Lifecycle events and birthright authorisation (part 1: HR source and person record, amended by DL-113; part 2: birthright policies and SoD rules; part 3: joiner impact plan; part 4: birthright into provisioning) | Proposed (DL-111 to DL-115 decided); sign-off pending | Stage 10 |
 
 ## Approval record
 | ADR | Approver (name, role) | Date | Decision |

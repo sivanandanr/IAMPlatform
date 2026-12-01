@@ -71,7 +71,9 @@ Each recorded joiner gets one plan (`lifecycle.JoinerPlan`, items in `JoinerPlan
 | `BLOCKED` | `EntitlementUnavailable`, `EntitlementChanged`, `EntitlementPrivileged`, `EntitlementHighRisk` | The entitlement changed since the policy was approved. Update and re-publish the policy, or request the access through approval. |
 | `EXCEPTION_APPROVAL` | `SodConflict` | Two grants break an active SoD rule (named on the item). Exception approval isn't built yet: change a policy or the rule. |
 
-A message that can't be processed (an unknown person, or another source's) goes to `iam.lifecycle.joiner_plans.dlq`. A plan is never redone: a later HR event for the person gets its own.
+A message that can't be processed (an unknown person, or another source's) goes to `iam.lifecycle.joiner_plans.dlq`.
+
+**Provisioning (DL-115):** the provisioning worker takes `BIRTHRIGHT_AUTO` items from their provision date (looking back `Provisioning:Birthright:CatchUpDays`, default 30) and checks each again first. A birthright provisioning item blocked with `PlanChanged`, `PersonAnonymised`, `NoLongerAutomatic`, `PolicyChanged` or `AccountNameUnavailable` needs a person: fix the cause (refresh HR data, re-publish the policy, add the attribute the naming rule needs) and the next HR event makes a new plan. Joiner accounts are owned by `person:<HR person id>` until people are linked to sign-in identities (DL-059d). The provisioning worker needs `ConnectionStrings:identity`, `lifecycle` and `policy` as well as its own. A plan is never redone: a later HR event for the person gets its own.
 
 ## What is never logged or audited
 Employee ids, names and attribute values. The log carries counts and codes; audit records carry ids, keys, codes and hashes.

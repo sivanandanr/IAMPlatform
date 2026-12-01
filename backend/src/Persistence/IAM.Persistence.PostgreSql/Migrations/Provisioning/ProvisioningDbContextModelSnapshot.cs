@@ -244,6 +244,16 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                         .HasColumnType("integer")
                         .HasColumnName("attempts");
 
+                    b.Property<string>("Basis")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("Approval")
+                        .HasColumnName("basis")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
                     b.Property<string>("Beneficiary")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -380,9 +390,13 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
 
                     b.ToTable("provisioning_item", "provisioning", t =>
                         {
+                            t.HasTrigger("tr_provisioning_item_basis");
+
                             t.HasTrigger("tr_provisioning_item_guarded");
 
                             t.HasCheckConstraint("ck_provisioning_item_account_name_code", "\"account_name\" <> '' AND \"account_name\" = btrim(\"account_name\")");
+
+                            t.HasCheckConstraint("ck_provisioning_item_basis_code", "\"basis\" <> '' AND \"basis\" = btrim(\"basis\")");
 
                             t.HasCheckConstraint("ck_provisioning_item_beneficiary_code", "\"beneficiary\" <> '' AND \"beneficiary\" = btrim(\"beneficiary\")");
 
@@ -537,6 +551,101 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Provisioning.Infrastructure.Items.BirthrightBasisRow", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("EntitlementContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("entitlement_content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<int>("EntitlementVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("entitlement_version");
+
+                    b.Property<string>("Evidence")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("evidence");
+
+                    b.Property<Guid>("HrEventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("hr_event_id");
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("person_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plan_id");
+
+                    b.Property<string>("PolicyCompiledHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("policy_compiled_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("PolicyContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("policy_content_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid>("PolicyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("policy_id");
+
+                    b.Property<Guid>("PolicyVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("policy_version_id");
+
+                    b.Property<int>("PolicyVersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("policy_version_number");
+
+                    b.Property<DateOnly>("ProvisionFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("provision_from");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("recorded_at_utc");
+
+                    b.HasKey("ItemId")
+                        .HasName("pk_birthright_basis");
+
+                    b.HasIndex("PersonId")
+                        .HasDatabaseName("ix_birthright_basis_person_id");
+
+                    b.ToTable("birthright_basis", "provisioning", t =>
+                        {
+                            t.HasTrigger("tr_birthright_basis_append_only");
+
+                            t.HasCheckConstraint("ck_birthright_basis_entitlement_content_hash_code", "\"entitlement_content_hash\" <> '' AND \"entitlement_content_hash\" = btrim(\"entitlement_content_hash\")");
+
+                            t.HasCheckConstraint("ck_birthright_basis_policy_compiled_hash_code", "\"policy_compiled_hash\" <> '' AND \"policy_compiled_hash\" = btrim(\"policy_compiled_hash\")");
+
+                            t.HasCheckConstraint("ck_birthright_basis_policy_content_hash_code", "\"policy_content_hash\" <> '' AND \"policy_content_hash\" = btrim(\"policy_content_hash\")");
+                        });
+
+                    b.HasAnnotation("Iam:AppendOnly", true);
+                });
+
             modelBuilder.Entity("IAM.Modules.Provisioning.Domain.Items.ProvisioningOperation", b =>
                 {
                     b.HasOne("IAM.Modules.Provisioning.Domain.Items.ProvisioningItem", null)
@@ -545,6 +654,16 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_provisioning_operation_provisioning_item_item_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Provisioning.Infrastructure.Items.BirthrightBasisRow", b =>
+                {
+                    b.HasOne("IAM.Modules.Provisioning.Domain.Items.ProvisioningItem", null)
+                        .WithOne()
+                        .HasForeignKey("IAM.Modules.Provisioning.Infrastructure.Items.BirthrightBasisRow", "ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_birthright_basis_provisioning_item_item_id");
                 });
 #pragma warning restore 612, 618
         }

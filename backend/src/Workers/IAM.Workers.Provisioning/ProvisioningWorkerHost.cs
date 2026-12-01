@@ -6,6 +6,9 @@ using IAM.Connectors.Sdk;
 using IAM.Modules.Account.Infrastructure;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Catalog.Infrastructure;
+using IAM.Modules.Identity.Infrastructure;
+using IAM.Modules.Lifecycle.Infrastructure;
+using IAM.Modules.Policy.Infrastructure;
 using IAM.Modules.Provisioning.Application.Items;
 using IAM.Modules.Provisioning.Domain.Items;
 using IAM.Modules.Provisioning.Infrastructure;
@@ -92,6 +95,16 @@ public static class ProvisioningWorkerHost
             ["mock-ad"] = new ConnectorTarget(sp.GetRequiredService<MockActiveDirectoryConnector>()),
         }));
         services.AddHostedService<ProvisioningRunnerWorker>();
+
+        // DL-115: birthright grants from joiner plans, checked again against the plan (lifecycle login), the person (identity login)
+        // and the published policies (policy login), each through its module's contract only.
+        services.AddIdentityInfrastructure();
+        services.AddLifecycleInfrastructure();
+        services.AddPolicyInfrastructure();
+        var birthright = configuration.GetSection(BirthrightIntakeSettings.Section);
+        services.AddBirthrightProvisioning(BirthrightIntakeSettings.Create(
+            birthright.GetValue<int?>("IntervalSeconds"), birthright.GetValue<int?>("BatchSize"), birthright.GetValue<int?>("CatchUpDays")));
+        services.AddHostedService<BirthrightIntakeWorker>();
 
         services.AddSingleton(RabbitMqSettings.From(configuration));
         services.AddSingleton(ConsumerSettings.From(configuration, ConsumerSection));
