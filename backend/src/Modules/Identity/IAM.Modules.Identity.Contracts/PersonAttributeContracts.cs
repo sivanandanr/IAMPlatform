@@ -13,9 +13,9 @@ public sealed record PersonAttributeValue(Guid AttributeId, string Key, string? 
 }
 
 /// <summary>
-/// A person's attribute values from the authoritative source (HR, DL-090g). Phase 0 has no source: the implementation returns
-/// nothing, so anything that depends on a person's attributes (a matrix condition, a naming rule) fails closed. Not
-/// production-ready (CLAUDE.md rule 10).
+/// A person's attribute values from the authoritative source (HR, DL-090g), by sign-in id. Only a sign-in id a second person linked
+/// to an HR person (DL-116) has values, and only current ones; anything else returns nothing, so a rule that depends on a person's
+/// attributes (a matrix condition, a naming rule) fails closed. The HR source itself is still the mock (CLAUDE.md rule 10).
 /// </summary>
 public interface IPersonAttributeSource
 {

@@ -1,6 +1,7 @@
 using IAM.BuildingBlocks.Messaging;
 using IAM.Modules.Account.Contracts;
 using IAM.Modules.Catalog.Contracts;
+using IAM.Modules.Provisioning.Contracts;
 using IAM.Modules.Provisioning.Domain.Items;
 using IAM.Modules.Request.Contracts;
 using IAM.Modules.Workflow.Contracts;
@@ -16,6 +17,8 @@ namespace IAM.Modules.Provisioning.Infrastructure.Items;
 /// <item>It must authorise provisioning with no Action level open.</item>
 /// <item>The entitlement version, the existing account, or the new account's name, target id and Primary rule must still hold
 /// (checked before the target is touched), and a connector must serve the application.</item>
+/// <item>It must break no active SoD rule with what the person holds or has planned (DL-116), checked again here because other
+/// access may have been granted since the request was submitted.</item>
 /// </list>
 /// An approval that hasn't authorised anything, or an event that says more than the log, is not stored as a block: it may be
 /// early or forged, and the real event must still be able to plan the item.
@@ -28,18 +31,19 @@ public sealed class ProvisioningDecider(
     IAccountDirectory accounts,
     IAccountProvisioning accountRules,
     ConnectorBindings bindings,
+    IAccessConflicts conflicts,
     BirthrightDecider? birthright = null)
 {
     /// <summary>
     /// A birthright item's plan or block now (DL-115), decided by <see cref="BirthrightDecider"/>; null when it isn't due, or when this
     /// host has no birthright decider (then nothing a birthright item claims is trusted).
     /// </summary>
-    public async Task<ProvisioningPlan?> DecideBirthrightAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken) =>
-        birthright is null ? null : (await birthright.DecideAsync(itemId, now, cancellationToken).ConfigureAwait(false))?.Plan;
+    public async Task<ProvisioningPlan?> DecideBirthrightAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken, string? heldOwner = null) =>
+        birthright is null ? null : (await birthright.DecideAsync(itemId, now, cancellationToken, heldOwner).ConfigureAwait(false))?.Plan;
 
     /// <summary>The new account's name a birthright item's basis stands behind now, or null (DL-115).</summary>
-    public Task<string?> RecordedBirthrightAccountNameAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken) =>
-        birthright is null ? Task.FromResult<string?>(null) : birthright.RecordedAccountNameAsync(itemId, now, cancellationToken);
+    public Task<string?> RecordedBirthrightAccountNameAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken, string? heldOwner = null) =>
+        birthright is null ? Task.FromResult<string?>(null) : birthright.RecordedAccountNameAsync(itemId, now, cancellationToken, heldOwner);
 
     /// <summary>
     /// The new account's name the item's approval stands behind (DL-101), whether or not it still authorises anything: an undo
@@ -124,6 +128,12 @@ public sealed class ProvisioningDecider(
             || !string.Equals(entitlement.ContentHash, item.EntitlementContentHash, StringComparison.Ordinal))
         {
             return Blocked(BlockReason.EntitlementChanged);
+        }
+
+        // SoD again (DL-116): access granted since the request was submitted counts; this item itself does not.
+        if ((await conflicts.CheckAsync(item.Beneficiary, item.EntitlementId, [], itemId, cancellationToken).ConfigureAwait(false)).Conflicts)
+        {
+            return Blocked(BlockReason.SodConflict);
         }
 
         if (bindings.For(item.ApplicationId) is not { } binding)

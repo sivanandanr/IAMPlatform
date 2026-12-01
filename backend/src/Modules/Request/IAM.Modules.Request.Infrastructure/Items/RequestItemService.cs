@@ -11,6 +11,7 @@ using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Catalog.Contracts;
 using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Policy.Contracts;
+using IAM.Modules.Provisioning.Contracts;
 using IAM.Modules.Request.Application.Items;
 using IAM.Modules.Request.Contracts;
 using IAM.Modules.Request.Domain.Items;
@@ -55,7 +56,8 @@ public sealed class RequestItemService(
     IAccountNaming naming,
     IPersonAttributeSource people,
     IApprovalMatrix matrix,
-    IApprovalStageChecks stages) : IRequestItems
+    IApprovalStageChecks stages,
+    IAccessConflicts conflicts) : IRequestItems
 {
     private const int MaxMine = 200;
 
@@ -68,6 +70,7 @@ public sealed class RequestItemService(
         RequestItem frozen;
         string correlation;
         RequestItemSubmitted submitted;
+        string? sodRules = null;
         try
         {
             await RequireAsync(requester, RequestAuditActions.SubmitAction, RequestRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
@@ -89,6 +92,18 @@ public sealed class RequestItemService(
             if (await db.Items.AnyAsync(i => i.Beneficiary == item.Beneficiary && i.EntitlementId == entitlement.EntitlementId && i.State == RequestItemState.Submitted, cancellationToken).ConfigureAwait(false))
             {
                 throw new RequestRefusedException(RequestRefusal.AlreadyRequested);
+            }
+
+            // SoD (DL-116): with what the person holds or has planned by birthright, and with what they are already waiting for.
+            var waiting = await db.Items.AsNoTracking()
+                .Where(i => i.Beneficiary == item.Beneficiary && i.State == RequestItemState.Submitted)
+                .Select(i => i.EntitlementId).Distinct().Take(IAccessConflicts.MaxAlsoPending + 1)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            var sod = await conflicts.CheckAsync(item.Beneficiary, entitlement.EntitlementId, waiting, null, cancellationToken).ConfigureAwait(false);
+            if (sod.Conflicts)
+            {
+                sodRules = sod.TooMuchToJudge ? "too-much-to-judge" : string.Join(',', sod.RuleIds.Take(20));
+                throw new RequestRefusedException(RequestRefusal.SodConflict);
             }
 
             var selection = await matrix.SelectAsync(await FactsAsync(item.Beneficiary, requester, entitlement, accountType, newAccount is not null, now, cancellationToken).ConfigureAwait(false), now, cancellationToken).ConfigureAwait(false);
@@ -117,7 +132,7 @@ public sealed class RequestItemService(
         }
         catch (RequestRefusedException refusal)
         {
-            await RefuseAsync(tx, item.EntitlementId, refusal, cancellationToken).ConfigureAwait(false);
+            await RefuseAsync(tx, item.EntitlementId, refusal, cancellationToken, sodRules).ConfigureAwait(false);
             throw;
         }
 
@@ -405,8 +420,15 @@ public sealed class RequestItemService(
     private string Actor() =>
         actorAccessor.CurrentActor is { Length: > 0 } actor ? actor : throw new RequestRefusedException(RequestRefusal.NotAllowed);
 
-    private async Task RefuseAsync(IDbContextTransaction tx, Guid entitlementId, RequestRefusedException refusal, CancellationToken cancellationToken)
+    private async Task RefuseAsync(IDbContextTransaction tx, Guid entitlementId, RequestRefusedException refusal, CancellationToken cancellationToken, string? sodRules = null)
     {
+        List<AuditPayloadField> payload = [Field("entitlementId", entitlementId.ToString()), Field("refusal", (refusal.Refusal ?? RequestRefusal.InvalidRecord).ToString())];
+        if (sodRules is not null)
+        {
+            // The rules broken, by id (DL-116): never the person's other access.
+            payload.Add(Field("sodRules", sodRules));
+        }
+
         db.ChangeTracker.Clear();
         await audit.AppendAsync(
             tx.GetDbTransaction(),
@@ -418,7 +440,7 @@ public sealed class RequestItemService(
                 Outcome = AuditOutcome.Denied,
                 OccurredAtUtc = UtcMicrosecondConverter.TruncateToMicroseconds(clock.GetUtcNow()),
                 CorrelationId = Activity.Current?.TraceId.ToHexString() ?? Guid.NewGuid().ToString("N"),
-                Payload = [Field("entitlementId", entitlementId.ToString()), Field("refusal", (refusal.Refusal ?? RequestRefusal.InvalidRecord).ToString())],
+                Payload = [.. payload],
             },
             cancellationToken).ConfigureAwait(false);
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);

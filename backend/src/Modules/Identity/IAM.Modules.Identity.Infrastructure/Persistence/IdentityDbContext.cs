@@ -33,6 +33,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
 
     public DbSet<PersonAnonymisationRequestRow> PersonAnonymisationRequests => Set<PersonAnonymisationRequestRow>();
 
+    public DbSet<PersonLinkRequestRow> PersonLinkRequests => Set<PersonLinkRequestRow>();
+
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
         ConfigurePeople(modelBuilder);
@@ -154,6 +156,21 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         answered.Property(x => x.Outcome).IsRequired().IsCode(16);
         answered.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
         answered.HasIndex(x => new { x.Source, x.SourceEventId }).IsUnique();
+
+        // DL-116: a request to link a person to a sign-in id, decided by a second person. An approved request is the link: one per
+        // person and one per sign-in id (filtered unique indexes in the migration), never changed or deleted.
+        var link = modelBuilder.Entity<PersonLinkRequestRow>();
+        link.ToTable("PersonLinkRequest", t => t.HasTrigger("TR_PersonLinkRequest_DecidedImmutable"));
+        link.HasKey(x => x.Id);
+        link.Property(x => x.SignInId).IsRequired().IsCode(AuditColumns.ActorMaxLength);
+        link.Property(x => x.Maker).IsRequired().IsCode(AuditColumns.ActorMaxLength);
+        link.Property(x => x.Reason).IsRequired().HasMaxLength(1000);
+        link.Property(x => x.State).IsRequired().IsCode(16);
+        link.Property(x => x.Checker).IsCode(AuditColumns.ActorMaxLength);
+        link.Property(x => x.DecisionReason).HasMaxLength(1000);
+        link.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        link.HasIndex(x => new { x.PersonId, x.State });
+        link.HasIndex(x => new { x.SignInId, x.State });
     }
 }
 
@@ -201,6 +218,30 @@ public sealed class PersonAnonymisationRequestRow
     public required string State { get; set; }
 
     public bool LegalHoldCleared { get; set; }
+
+    public string? Checker { get; set; }
+
+    public string? DecisionReason { get; set; }
+
+    public DateTimeOffset? DecidedAtUtc { get; set; }
+}
+
+/// <summary>A stored person link request (DL-116), rebuilt with <c>PersonLinkRequest.Restore</c>. Approved, it is the link.</summary>
+public sealed class PersonLinkRequestRow
+{
+    public required Guid Id { get; init; }
+
+    public required Guid PersonId { get; init; }
+
+    public required string SignInId { get; init; }
+
+    public required string Maker { get; init; }
+
+    public required string Reason { get; init; }
+
+    public required DateTimeOffset ProposedAtUtc { get; init; }
+
+    public required string State { get; set; }
 
     public string? Checker { get; set; }
 

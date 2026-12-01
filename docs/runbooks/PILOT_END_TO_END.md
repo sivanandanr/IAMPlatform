@@ -1,0 +1,61 @@
+# Pilot end to end (P0-018, DL-116)
+
+Status: Draft, stage 10 slice 5 | Date: 2026-12-01 | Owner: IAM operations (named owner TBD) | Not rehearsed on either engine; the automated test is the only run so far.
+
+This runbook walks one synthetic joiner through the Phase 0 pilot (Blueprint §14 P0-018): an HR event, birthright access with no per-person approval, a request that SoD refuses, requested access routed by the joiner's HR data and approved, provisioning on the **mock** AD connector, and the audit trace. **Nothing here is production-ready** (CLAUDE.md rule 10): the HR source is a file of synthetic people and the only connector is the in-memory mock. Use synthetic data only.
+
+The same path runs automatically, on SQL Server and PostgreSQL, as `RequestItemParityTests.AJoinerIsLinkedGetsBirthrightAccessIsRefusedAConflictAndGetsRoutedAccessAllTraceable` (the joiner plan item and its classification are given there; Lifecycle and the policy evaluator have their own tests).
+
+## Before you start
+Each step names the permission it needs. Maker and checker must be **different people**, and nobody approves anything about themself.
+
+| Needed | How | Runbook |
+|---|---|---|
+| Administrators and roles | bootstrap, then role changes by two people | `ACCESS_CONTROL_BOOTSTRAP.md` |
+| A published attribute about the person from the mock source (for example `department`, Code, Internal) | `identity.attributes.manage`, then `.approve` | `LOCAL_ENVIRONMENT.md` |
+| An active application with two entitlements whose owners accepted them (one for birthright, one to request) and a third that conflicts with the first | `catalog.*` | `LOCAL_ENVIRONMENT.md` |
+| The application bound to `mock-ad` (`Provisioning:Connectors:N:*`) with its group container; the groups and containers created in the mock | provisioning worker settings | `LOCAL_ENVIRONMENT.md` |
+| A published birthright policy granting the first entitlement to joiners whose `department` matches | `policy.birthright.manage`, then `.approve` | `BIRTHRIGHT_POLICY_ADMINISTRATION.md` |
+| An active SoD rule pairing the first and the third entitlement | `policy.sod.manage`, then `.approve` | `BIRTHRIGHT_POLICY_ADMINISTRATION.md` |
+| An approval matrix that routes the second entitlement on `department` to the entitlement owner | `policy.matrix.manage`, then `.approve` | `LOCAL_ENVIRONMENT.md` |
+| The API, and the Lifecycle, Request, Workflow, Notification and Provisioning workers running | | `LOCAL_ENVIRONMENT.md`, `HR_SYNC_OPERATIONS.md` |
+
+Since DL-116 the API also needs `ConnectionStrings:lifecycle` (the Lifecycle login, read here: joiner plans for the SoD check and the trace) and `ConnectionStrings:audit` (the audit **reader** login, `iam_audit_reader` only, for the trace).
+
+## 1. The joiner arrives from HR
+Put one synthetic joiner in the mock file (`Lifecycle:MockHr:Path`), with a start date a few days ahead:
+```json
+{ "events": [
+  { "eventId": "pilot-1", "kind": "Joiner", "employeeId": "P0001", "startDate": "2026-12-08",
+    "effectiveAtUtc": "2026-12-01T08:00:00Z", "attributes": { "department": "0Q10Z" } } ] }
+```
+The HR worker records the event and the person, and plans their birthright grants (provision date = start date less `Lifecycle:JoinerPlan:LeadTimeDays`). Check `lifecycle.HrEvent` shows the event `Recorded` (see `HR_SYNC_OPERATIONS.md` for every other state).
+
+There is no portal screen for people yet. To find the person's id, a database reader with read-only rights runs, with parameters, `SELECT Id FROM identity.Person WHERE Source = @source AND EmployeeId = @employeeId`. Don't copy the employee id anywhere else.
+
+## 2. Link the joiner to their sign-in id (before the provision date)
+1. Someone with `identity.people.link` proposes: `POST /api/identity/people/{personId}/link-requests` with `{ "signInId": "<the joiner's sign-in id>", "reason": "New joiner P0-018 pilot" }`. They can't propose their own sign-in id.
+2. A **different** person with `identity.people.approve-link`, who is not the joiner, reads `GET /api/identity/person-link-requests/{id}`, checks the sign-in id belongs to the person HR describes, and approves: `POST /api/identity/person-link-requests/{id}/approve` with `{ "reason": "Checked against HR" }`. Rejecting needs a reason; the maker can withdraw.
+
+A link **never changes**: a wrong one can't be edited, so check before approving. Once linked, the joiner's current HR values reach the approval matrix and naming rules, and their birthright account is owned by their sign-in id. Link **before** the provision date: an account made earlier stays owned by `person:<id>` (it isn't moved).
+
+Refusal codes (403 or 409, with `code`): `SelfLink`, `MakerCannotDecide`, `NotAllowed`, `AlreadyPending`, `PersonAlreadyLinked`, `SignInAlreadyLinked`, `PersonAnonymised`.
+
+## 3. Birthright access is provisioned
+On the provision date the provisioning worker takes the grant, checks it again (plan, person, classification now, entitlement, account and connector rules) and runs it on the mock. Expect a `Primary` account named by the application's naming rule, owned by the joiner's sign-in id, in the birthright group. A blocked or failed item is at `GET /api/provisioning/items?state=Blocked` (or `Failed`) with its reason (`HR_SYNC_OPERATIONS.md` lists the birthright reasons).
+
+## 4. A conflicting request is refused
+Signed in as the joiner, request the third entitlement: `POST /api/request/items`. Expect **409** with `code: SodConflict`. The refusal is audited with the rule's id; the access held isn't named. The same check runs again before an approved item is provisioned: an item that would break a rule approved in the meantime is blocked as `SodConflict`.
+
+## 5. Requested access is routed, approved and provisioned
+1. Signed in as the joiner, request the second entitlement. The matrix routes it on the joiner's `department` value; an unlinked or stale value gets no route (`NoRoute`), never a guess.
+2. The entitlement owner decides on `POST /api/workflow/instances/{id}/decisions` and, if the route has a naming level, gives the account name (`PUT /api/request/items/{id}/account-name`) and completes it (`POST /api/workflow/instances/{id}/completions`).
+3. The provisioning worker checks the approval against the audit store, checks SoD again and runs it on the mock.
+
+## 6. Read the trace
+As an Auditor (`audit.trace.read`): `GET /api/audit/trace?personId={personId}` (or `?correlationId=<32 hex digits>`; `pageSize` 1 to 200, `after` the last `seq` for the next page). Expect, in order: `identity.person.joiner_recorded`, `identity.person.link_proposed`, `identity.person.linked`, the birthright item's `provisioning.item.planned` (`basis` Birthright) and `succeeded`, the request's `request.item.submitted`, `workflow.approval.started` to `completed`, and its `provisioning.item.planned` (`basis` Approval) and `succeeded`. Every entry should say `intact: true`; one that doesn't is a changed audit row: stop and raise a security incident.
+
+Fields show only ids, versions, hashes and codes. A trace never contains reasons, HR values, employee ids or sign-in ids in its fields (the acting person is shown as `actorId`). Reading a trace is **not** itself audited yet (R-046).
+
+## What this pilot does not show
+Movers and leavers; removing birthright access; real HR sources and connectors; SoD across roles, exceptions and compensating controls (R-043); unlinking or relinking a person; moving accounts made before a link; portal screens.

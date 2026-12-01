@@ -1,0 +1,550 @@
+using System.Diagnostics;
+using IAM.BuildingBlocks.Persistence;
+using IAM.Connectors.ActiveDirectory.Mock;
+using IAM.Connectors.Sdk;
+using IAM.Modules.Account.Contracts;
+using IAM.Modules.Account.Infrastructure.Accounts;
+using IAM.Modules.Administration.Contracts;
+using IAM.Modules.Audit.Application;
+using IAM.Modules.Audit.Contracts;
+using IAM.Modules.Audit.Infrastructure;
+using IAM.Modules.Catalog.Infrastructure.Entitlements;
+using IAM.Modules.Identity.Application.Attributes;
+using IAM.Modules.Identity.Contracts;
+using IAM.Modules.Identity.Domain.People;
+using IAM.Modules.Identity.Infrastructure.Attributes;
+using IAM.Modules.Identity.Infrastructure.People;
+using IAM.Modules.Identity.Infrastructure.Persistence;
+using IAM.Modules.Lifecycle.Contracts;
+using IAM.Modules.Lifecycle.Infrastructure.Plans;
+using IAM.Modules.Policy.Contracts;
+using IAM.Modules.Policy.Infrastructure.Birthright;
+using IAM.Modules.Policy.Infrastructure.Sod;
+using IAM.Modules.Provisioning.Application.Items;
+using IAM.Modules.Provisioning.Domain.Items;
+using IAM.Modules.Provisioning.Infrastructure.Items;
+using IAM.Modules.Request.Application.Items;
+using IAM.Modules.Request.Contracts;
+using IAM.Modules.Request.Domain.Items;
+using IAM.Modules.Request.Infrastructure.Items;
+using IAM.Modules.Workflow.Contracts;
+using IAM.Modules.Workflow.Infrastructure.Approvals;
+using IAM.Workers.Provisioning;
+using Microsoft.EntityFrameworkCore;
+using Shouldly;
+
+namespace IAM.Persistence.Tests.Parity;
+
+/// <summary>
+/// Stage 10 slice 5 (DL-116), the P0-018 pilot end to end: an HR joiner with a current HR value; a second person links them to a sign-in
+/// id; their birthright grant is taken and run on the mock AD connector under that sign-in id; a request that breaks an SoD rule with it
+/// is refused and audited; a request routed by their HR value is approved by the entitlement owner and run on the mock AD connector; and
+/// the audit trace of the person shows every step with ids and codes only. Real Identity, Catalog, Account, Policy (SoD), Request,
+/// Workflow, Provisioning and Audit; the joiner plan item and its classification are given (Lifecycle and the policy evaluator have
+/// their own tests). The mock connector is never production-ready (rule 10).
+/// </summary>
+public sealed partial class RequestItemParityTests
+{
+    private const string LinkMaker = "pilot-link-maker";
+    private const string LinkChecker = "pilot-link-checker";
+    private const string AttributeAuthor = "pilot-attr-author";
+    private const string AttributeChecker = "pilot-attr-checker";
+    private const string SodAuthor = "pilot-sod-author";
+    private const string SodChecker = "pilot-sod-checker";
+    private const string Auditor = "pilot-auditor";
+    private const string Department = "0Q10Z";
+    private const string EmployeeId = "E7Q01";
+
+    [Fact]
+    public async Task AJoinerIsLinkedGetsBirthrightAccessIsRefusedAConflictAndGetsRoutedAccessAllTraceable()
+    {
+        var world = await WorldAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var signIn = $"joiner-{tag}";
+        var source = $"pilot_{tag}";
+        var correlation = Guid.NewGuid().ToString("N");
+
+        // 1. HR: the joiner, with a current department value from a published attribute.
+        var (attribute, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", EmployeeId, key, Department, correlation);
+
+        // 2. A second person links them to their sign-in id; the request side now reads their current HR value.
+        await LinkAsync(person, signIn);
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        {
+            var values = await new LinkedPersonAttributeSource(new PersonLinks(identity), Registry(identity)).FindAsync(signIn, Ct);
+            values.ShouldHaveSingleItem().ShouldSatisfyAllConditions(v => v.AttributeId.ShouldBe(attribute), v => v.Value.ShouldBe(Department), v => v.Current.ShouldBeTrue());
+        }
+
+        // 3. Birthright: the plan item is taken and run; the new Primary account is the sign-in id's.
+        var mock = new MockActiveDirectoryConnector(ConnectorSettings.Default, new InMemoryOperationLedger(), "DC=corp,DC=test");
+        mock.AddContainer("Users");
+        var groups = mock.AddContainer("Groups");
+        foreach (var entitlement in new[] { world.Standard, world.Privileged })
+        {
+            var dn = await TechnicalNameAsync(entitlement);
+            mock.AddGroup(dn["CN=".Length..dn.IndexOf(',', StringComparison.Ordinal)], groups);
+        }
+
+        var plans = new PilotPlans();
+        var grant = await plans.GrantAsync(db.Provider, db.CatalogAppConnectionString, person, source, world.Standard, correlation);
+        (await TakeBirthrightAsync(world, plans, grant.PlanItemId)).ShouldBeTrue();
+        (await RunBirthrightAsync(world, plans, grant.PlanItemId, new ConnectorTarget(mock))).ShouldBeTrue();
+        var (birthright, _) = await PlannedAsync(grant.PlanItemId);
+        birthright.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Succeeded), i => i.Basis.ShouldBe(ProvisioningBasis.Birthright),
+            i => i.Beneficiary.ShouldBe(signIn, "linked before it was taken"), i => i.CorrelationId.ShouldBe(correlation));
+        await using (var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString))
+        {
+            var account = (await new AccountDirectory(accounts).ForOwnerAsync(world.Application, signIn, Ct)).ShouldHaveSingleItem();
+            account.ShouldSatisfyAllConditions(a => a.Type.ShouldBe("Primary"), a => a.Name.ShouldBe(PilotNaming.Name(tag)), a => a.Verified.ShouldBeTrue());
+        }
+
+        // 4. SoD: the readers group (held by birthright) and the reports access must not be held together; a request for it is refused.
+        var rule = await SodRuleAsync(world.Standard, world.ServiceAllowed);
+        var route = Route(Stage("EntitlementOwner"), Stage("EntitlementOwner", sequence: 2, kind: "Action", fields: ["AccountName"]));
+        var matrix = new HrMatrix(attribute, Department, route);
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        await using (var scope = Service(signIn, matrix, new LinkedPersonAttributeSource(new PersonLinks(identity), Registry(identity))))
+        {
+            var refused = await Should.ThrowAsync<Exception>(() => scope.Service.SubmitAsync(new SubmitItem(signIn, world.ServiceAllowed, null, "Service", $"svc-{tag}", null), Ct));
+            refused.ShouldBeOfType<RequestRefusedException>(refused.ToString()).Refusal.ShouldBe(RequestRefusal.SodConflict);
+        }
+
+        await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
+        {
+            (await audit.Events.AsNoTracking().CountAsync(e => e.Action == RequestAuditActions.Refused && e.Outcome == "Denied" && e.PayloadCanonical.Contains(rule.ToString()), Ct))
+                .ShouldBe(1, "the refusal names the rule, never the access held");
+        }
+
+        // 5. Requested access: routed only because the joiner's current HR value reaches the matrix; approved, named and run.
+        RequestItemView item;
+        await using (var scope = Service(signIn, new HrMatrix(attribute, "9999", route)))
+        {
+            (await Should.ThrowAsync<RequestRefusedException>(() => scope.Service.SubmitAsync(new SubmitItem(signIn, world.Privileged, null, "Secondary", null, null), Ct)))
+                .Refusal.ShouldBe(RequestRefusal.NoRoute, "no HR value, no route (rule 3)");
+        }
+
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        await using (var scope = Service(signIn, matrix, new LinkedPersonAttributeSource(new PersonLinks(identity), Registry(identity))))
+        {
+            using var web = new Activity("pilot.submit").Start();
+            item = await scope.Service.SubmitAsync(new SubmitItem(signIn, world.Privileged, null, "Secondary", null, null), Ct);
+        }
+
+        // Relayed and taken by the workflow consumer over the broker, so the approval carries the request's correlation id.
+        await RelayAsync<IAM.Modules.Request.Infrastructure.Persistence.RequestDbContext>(
+            () => TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString, Interceptor("system:request-relay")), broker.Request, RequestEvents.Source);
+        var submitted = await TakeAsync("iam.workflow.request_items", RequestItemSubmitted.MessageType, item.Id);
+        await using (var services = WorkflowConsumerServices())
+        {
+            (await Consumer<RequestItemApprovals>(services, broker.Workflow).DispatchAsync(submitted.Exchange, submitted.RoutingKey, submitted.BasicProperties, submitted.Body, Ct))
+                .ShouldBe(IAM.BuildingBlocks.Messaging.RabbitMq.DeliveryDisposition.Ack);
+        }
+
+        var (workflow, context) = Workflow(world.EntitlementOwner);
+        await using (context)
+        {
+            var instance = (await workflow.FindAsync(item.Id, Ct)).ShouldNotBeNull();
+            await workflow.DecideAsync(item.Id, instance.Version, Guid.CreateVersion7(), instance.Stages.Single(s => s.Kind == "Decision").StageId, true, null, Ct);
+        }
+
+        var name = $"adm.{tag}";
+        await NameAndCompleteAsync(world, item.Id, new FixedMatrix(route), name);
+        (await HandleAsync(world, await WorkflowEnvelopeAsync(item.Id, ApprovalAuthorized.MessageType))).ShouldBe(IAM.BuildingBlocks.Messaging.MessageOutcome.Processed);
+        (await RunAsync(item.Id, new ConnectorTarget(mock))).ShouldBeTrue();
+        var (requested, _) = await PlannedAsync(item.Id);
+        requested.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Succeeded), i => i.Basis.ShouldBe(ProvisioningBasis.Approval), i => i.Beneficiary.ShouldBe(signIn));
+        (await mock.ReadAsync(new ObjectRef(ObjectTypes.Account, $"CN={name},{AccountContainer}"), Ct)).ShouldNotBeNull().Enabled.ShouldBe(true);
+
+        // 6. The person's trace: HR, the link, birthright, the request, its approval and provisioning, in order, with ids and codes only.
+        AuditTracePage trace;
+        await using (var traces = Traces(Auditor))
+        {
+            trace = await traces.Service.ForPersonAsync(person, null, IAuditTraces.MaxPageSize, Ct);
+        }
+
+        var actions = trace.Entries.Select(e => e.Action).ToList();
+        string[] expected =
+        [
+            PersonAuditActions.JoinerRecorded, PersonLinkAuditActions.Proposed, PersonLinkAuditActions.Approved,
+            ProvisioningAuditActions.Planned, ProvisioningAuditActions.Succeeded,
+            RequestAuditActions.Submitted, "workflow.approval.started", "workflow.approval.completed", ProvisioningAuditActions.Planned, ProvisioningAuditActions.Succeeded,
+        ];
+        actions.Where(expected.Contains).ShouldBe(expected);
+        trace.Entries.ShouldAllBe(e => e.Intact);
+        // Only a birthright item names its basis in the audit (DL-115); an approved item's record is as it was before.
+        trace.Entries.Where(e => e.Action == ProvisioningAuditActions.Planned).Select(e => e.Fields.GetValueOrDefault("basis")).ShouldBe(["Birthright", null]);
+        foreach (var secret in new[] { EmployeeId, Department, signIn, name, PilotNaming.Name(tag) })
+        {
+            trace.Entries.SelectMany(e => e.Fields.Values).ShouldNotContain(v => v.Contains(secret, StringComparison.Ordinal), secret);
+        }
+
+        // Without the permission there is no trace.
+        await using (var traces = Traces("someone-else"))
+        {
+            await Should.ThrowAsync<AuditTraceAccessDeniedException>(() => traces.Service.ForPersonAsync(person, null, 10, Ct));
+        }
+    }
+
+    [Fact]
+    public async Task ALinkIsMadeByTwoOtherPeopleNeverChangesAndIsGuardedByTheDatabase()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var (_, key) = await PublishAttributeAsync(source);
+        var first = await RecordJoinerAsync(source, "e-1", "00123", key, Department, Guid.NewGuid().ToString("N"));
+        var second = await RecordJoinerAsync(source, "e-2", "00124", key, Department, Guid.NewGuid().ToString("N"));
+        var signIn = $"linked-{tag}";
+
+        // Proposals: not by the person themself, not without the permission.
+        await using (var scope = Links(signIn, (signIn, AccessActions.PeopleLink)))
+        {
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, signIn, "Me", Ct))).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        }
+
+        await using (var scope = Links("nobody"))
+        {
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, signIn, "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.NotAllowed);
+        }
+
+        Guid request;
+        await using (var scope = Links(LinkMaker))
+        {
+            request = (await scope.Service.ProposeAsync(first, signIn, "New joiner", Ct)).Id;
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, signIn, "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.AlreadyPending);
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ApproveAsync(request, null, Ct))).Refusal.ShouldBe(PersonLinkRefusal.MakerCannotDecide);
+        }
+
+        await using (var scope = Links(signIn, (signIn, AccessActions.PeopleApproveLink), (LinkMaker, AccessActions.PeopleLink)))
+        {
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ApproveAsync(request, null, Ct))).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        }
+
+        await using (var scope = Links(LinkChecker))
+        {
+            (await scope.Service.ApproveAsync(request, "Matches HR", Ct)).State.ShouldBe("Approved");
+        }
+
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        {
+            var links = new PersonLinks(identity);
+            (await links.FindPersonAsync(signIn, Ct)).ShouldBe(first);
+            (await links.FindSignInAsync(first, Ct)).ShouldBe(signIn);
+            (await links.FindPersonAsync(signIn.ToUpperInvariant(), Ct)).ShouldBeNull("sign-in ids match exactly");
+            (await links.FindSignInAsync(second, Ct)).ShouldBeNull();
+        }
+
+        // A link never changes: neither side can be linked again.
+        await using (var scope = Links(LinkMaker))
+        {
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, $"other-{tag}", "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.PersonAlreadyLinked);
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, signIn, "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.SignInAlreadyLinked);
+        }
+
+        (await AuditCountAsync(first.ToString(), PersonLinkAuditActions.Refused, "Denied")).ShouldBeGreaterThanOrEqualTo(4);
+
+        // The database refuses what the service would.
+        var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
+        string Insert(Guid person, string state, string sign, string maker, string? checker) =>
+            $"INSERT INTO {IdentityTable("PersonLinkRequest")} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("ProposedAtUtc")}, {Col("State")}, {Col("Checker")}, {Col("DecidedAtUtc")}, "
+            + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{person}', '{sign}', '{maker}', 'r', {now}, '{state}', "
+            + $"{(checker is null ? "NULL" : $"'{checker}'")}, {(checker is null ? "NULL" : now)}, {now}, 'x', {now}, 'x', 1)";
+        foreach (var sql in new[]
+        {
+            $"UPDATE {IdentityTable("PersonLinkRequest")} SET {Col("SignInId")} = 'mallory' WHERE {Col("Id")} = '{request}'",
+            $"UPDATE {IdentityTable("PersonLinkRequest")} SET {Col("State")} = 'Rejected', {Col("DecisionReason")} = 'x' WHERE {Col("Id")} = '{request}'",
+            $"DELETE FROM {IdentityTable("PersonLinkRequest")} WHERE {Col("Id")} = '{request}'",
+            Insert(first, "Approved", $"again-{tag}", "a", "b"),
+            Insert(second, "Approved", signIn, "a", "b"),
+            Insert(second, "Proposed", "same", "same", null),
+            Insert(second, "Approved", $"self-{tag}", "a", $"self-{tag}"),
+            Insert(second, "Approved", $"one-{tag}", "a", "a"),
+        })
+        {
+            (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldMatch(
+                "(?i)(DL-116|CK_PersonLinkRequest|ck_person_link_request|UX_PersonLinkRequest|ux_person_link_request|duplicate key|unique)", sql);
+        }
+
+        // Anonymised, the person's link is never answered again.
+        await AnonymiseAsync(first);
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        {
+            (await new PersonLinks(identity).FindPersonAsync(signIn, Ct)).ShouldBeNull();
+            (await new LinkedPersonAttributeSource(new PersonLinks(identity), Registry(identity)).FindAsync(signIn, Ct)).ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task AnApprovedItemIsBlockedWhenAConflictAppearedBeforeItIsProvisioned()
+    {
+        var world = await WorldAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+
+        // Both approved with no rule: the reports access is planned (held from then on), the readers access not yet.
+        var reports = await ApprovedAsync(world, new SubmitItem(world.Beneficiary, world.ServiceAllowed, null, "Service", $"svc-{tag}", null));
+        var readers = await ApprovedAsync(world, new SubmitItem(world.Beneficiary, world.Standard, world.Primary, null, null, null));
+        (await HandleAsync(world, await WorkflowEnvelopeAsync(reports, ApprovalAuthorized.MessageType))).ShouldBe(IAM.BuildingBlocks.Messaging.MessageOutcome.Processed);
+        (await PlannedAsync(reports)).Item.State.ShouldBe(ProvisioningState.Planned);
+
+        // A rule is approved in between: the readers access is checked again before it is planned, and blocked for a person.
+        await SodRuleAsync(world.Standard, world.ServiceAllowed);
+        (await HandleAsync(world, await WorkflowEnvelopeAsync(readers, ApprovalAuthorized.MessageType))).ShouldBe(IAM.BuildingBlocks.Messaging.MessageOutcome.Processed);
+        (await PlannedAsync(readers)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.SodConflict)));
+    }
+
+    // ---- Pilot helpers -----------------------------------------------------------------------------------------------------
+
+    private string IdentityTable(string name) => IsSqlServer ? $"[identity].[{name}]" : $"identity.{IamModelConventions.ToSnakeCase(name)}";
+
+    private PersonRegistry Registry(IdentityDbContext identity) =>
+        new(identity, new AttributeCatalogReader(identity), new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:hr"),
+            new AuditActionCatalog(PersonAuditActions.All.Select(a => new AuditActionRegistration(a)))), TimeProvider.System);
+
+    /// <summary>Publishes a Code attribute about the person from the source, with a second person (DL-064).</summary>
+    private async Task<(Guid Id, string Key)> PublishAttributeAsync(string source)
+    {
+        var key = $"department_{Guid.NewGuid().ToString("N")[..8]}";
+        var permissions = new Grants((AttributeAuthor, AttributeAuditActions.ManageAction), (AttributeChecker, AttributeAuditActions.ApproveAction));
+        AttributeCatalogAdministrationService Catalog(IdentityDbContext context, string actor) => new(
+            context,
+            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AttributeAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions);
+
+        Guid id;
+        AttributePublishRequestView proposed;
+        await using (var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(AttributeAuthor))))
+        {
+            var author = Catalog(context, AttributeAuthor);
+            await author.RegisterAsync(new RegisterAttributeRequest(key, new AttributeDraftRequest("department", "Code", "Beneficiary", source, "Internal", "None", 1440, 8, ["Equals"])), Ct);
+            id = await context.AttributeDefinitions.Where(d => d.Key == key).Select(d => d.Id).SingleAsync(Ct);
+            proposed = await author.ProposePublishAsync(id, "Publish", Ct);
+        }
+
+        await using (var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(AttributeChecker))))
+        {
+            await Catalog(context, AttributeChecker).ApprovePublishAsync(proposed.Id, proposed.ContentHash, null, Ct);
+        }
+
+        return (id, key);
+    }
+
+    /// <summary>Records a joiner through Identity's registry, as the HR worker does (DL-111).</summary>
+    private async Task<Guid> RecordJoinerAsync(string source, string eventId, string employeeId, string key, string value, string correlation)
+    {
+        await using var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:hr")));
+        var outcome = await Registry(identity).RecordJoinerAsync(new HrJoiner(
+            source, eventId, employeeId, DateOnly.FromDateTime(DateTime.UtcNow), DateTimeOffset.UtcNow.AddMinutes(-5), new Dictionary<string, string?> { [key] = value },
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(eventId + source))), correlation), Ct);
+        outcome.Status.ShouldBe(JoinerOutcomes.Recorded, outcome.Code);
+        return outcome.PersonId!.Value;
+    }
+
+    private async Task LinkAsync(Guid person, string signIn)
+    {
+        Guid request;
+        await using (var scope = Links(LinkMaker))
+        {
+            request = (await scope.Service.ProposeAsync(person, signIn, "New joiner", Ct)).Id;
+        }
+
+        await using (var scope = Links(LinkChecker))
+        {
+            (await scope.Service.ApproveAsync(request, null, Ct)).State.ShouldBe("Approved");
+        }
+    }
+
+    private Scoped<PersonLinkService> Links(string actor, params (string Person, string Action)[] grants)
+    {
+        var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
+        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
+        var permissions = grants.Length > 0 ? new Grants(grants) : new Grants((LinkMaker, AccessActions.PeopleLink), (LinkChecker, AccessActions.PeopleApproveLink));
+        return new(new PersonLinkService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions), [context]);
+    }
+
+    private async Task AnonymiseAsync(Guid person)
+    {
+        PersonAnonymisationService Service(IdentityDbContext context, string actor) => new(
+            context,
+            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonAnonymisationAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
+            new Grants(("pilot-anon-a", AccessActions.PeopleAnonymise), ("pilot-anon-b", AccessActions.PeopleApproveAnonymisation)));
+        Guid request;
+        await using (var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("pilot-anon-a"))))
+        {
+            request = (await Service(context, "pilot-anon-a").ProposeAsync(person, "Data subject request", Ct)).Id;
+        }
+
+        await using (var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("pilot-anon-b"))))
+        {
+            await Service(context, "pilot-anon-b").ApproveAsync(request, true, null, Ct);
+        }
+    }
+
+    /// <summary>An active SoD rule between two entitlements, made by one person and approved by another (DL-112). Returns the rule id.</summary>
+    private async Task<Guid> SodRuleAsync(Guid first, Guid second)
+    {
+        var permissions = new Grants((SodAuthor, AccessActions.SodManage), (SodAuthor, AccessActions.SodRead), (SodChecker, AccessActions.SodApprove), (SodChecker, AccessActions.SodRead));
+        SodRuleService Service(Modules.Policy.Infrastructure.Persistence.PolicyDbContext context, Modules.Catalog.Infrastructure.Persistence.CatalogDbContext catalog, string actor) => new(
+            context,
+            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PolicyChangeAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions, new EntitlementDirectory(catalog));
+
+        Modules.Policy.Application.Changes.SodChangeRequestView proposed;
+        await using (var context = TestSupport.CreatePolicy(db.Provider, db.PolicyAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(SodAuthor))))
+        await using (var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString))
+        {
+            proposed = await Service(context, catalog, SodAuthor).ProposeCreateAsync($"sod_{Guid.NewGuid():N}", "Readers and reports", first, second, "Pilot control", Ct);
+        }
+
+        await using (var context = TestSupport.CreatePolicy(db.Provider, db.PolicyAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(SodChecker))))
+        await using (var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString))
+        {
+            await Service(context, catalog, SodChecker).ApproveAsync(proposed.Id, proposed.ContentHash, null, Ct);
+        }
+
+        return proposed.RuleId;
+    }
+
+    private async Task<string> TechnicalNameAsync(Guid entitlement)
+    {
+        await using var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
+        return (await new EntitlementDirectory(catalog).FindRequestableAsync(entitlement, Ct)).ShouldNotBeNull().TechnicalName;
+    }
+
+    /// <summary>The birthright decider with each module's own login: the given plan and classification, everything else real.</summary>
+    private (BirthrightDecider Decider, IAsyncDisposable[] Contexts) BirthrightDecider(World world, PilotPlans plans, string tag)
+    {
+        var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
+        var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
+        var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning")));
+        var decider = new BirthrightDecider(plans, Registry(identity), plans, new EntitlementDirectory(catalog), new AccountDirectory(accounts), AccountRecorder(accounts),
+            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity));
+        return (decider, [identity, catalog, accounts]);
+    }
+
+    private async Task<bool> TakeBirthrightAsync(World world, PilotPlans plans, Guid planItemId)
+    {
+        const string actor = "system:provisioning";
+        await using var context = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
+        var (decider, contexts) = BirthrightDecider(world, plans, plans.Tag);
+        try
+        {
+            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
+            return await new BirthrightIntake(context, plans, decider, writer, TimeProvider.System, BirthrightIntakeSettings.Create(null, null, null), TestSupport.ProviderFor(db.Provider))
+                .TakeAsync(planItemId, UtcMicrosecondConverter.TruncateToMicroseconds(DateTimeOffset.UtcNow), Ct);
+        }
+        finally
+        {
+            foreach (var c in contexts)
+            {
+                await c.DisposeAsync();
+            }
+        }
+    }
+
+    private async Task<bool> RunBirthrightAsync(World world, PilotPlans plans, Guid itemId, IProvisioningTarget target)
+    {
+        const string actor = "system:provisioning";
+        await using var context = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
+        await using var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
+        await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
+        await using var workflow = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString);
+        await using var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
+        await using var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
+        var (birthright, contexts) = BirthrightDecider(world, plans, plans.Tag);
+        try
+        {
+            var decider = new ProvisioningDecider(new ApprovalIntegrityCheck(workflow, new AuditTrail(audit)), new RequestItemSource(request), new EntitlementDirectory(catalog),
+                new AccountDirectory(accounts), AccountRecorder(accounts), new ConnectorBindings(Bound(world)), Conflicts(), birthright);
+            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
+            var runner = new ProvisioningRunner(
+                context, writer, new AuditTrail(audit), TimeProvider.System, new Targets(target), AccountRecorder(accounts), new AccountDirectory(accounts),
+                new ConnectorBindings(Bound(world)), decider, new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
+                TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
+            return await runner.RunItemAsync(itemId, Ct);
+        }
+        finally
+        {
+            foreach (var c in contexts)
+            {
+                await c.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>The audit traces read with the audit reader login, following each module's records of the person.</summary>
+    private Scoped<AuditTraceService> Traces(string actor)
+    {
+        var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
+        var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleAppConnectionString);
+        var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
+        var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString);
+        var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
+        var links = new PersonLinks(identity);
+        IPersonTraceRoots[] roots = [new LifecycleTraceRoots(lifecycle), new RequestTraceRoots(request, links), new ProvisioningTraceRoots(provisioning, links)];
+        return new(new AuditTraceService(audit, roots, new FixedActor(actor), new Grants((Auditor, AccessActions.AuditTraceRead))), [audit, lifecycle, request, provisioning, identity]);
+    }
+
+    private sealed class Scoped<T>(T service, IAsyncDisposable[] contexts) : IAsyncDisposable
+    {
+        public T Service { get; } = service;
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var c in contexts)
+            {
+                await c.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>Routes only when the beneficiary's HR value for the attribute is the expected one (the matrix engine has its own tests).</summary>
+    private sealed class HrMatrix(Guid attribute, string value, IReadOnlyList<MatrixRouteStage> route) : IApprovalMatrix
+    {
+        public Task<MatrixSelection> SelectAsync(IReadOnlyList<MatrixFact> facts, DateTimeOffset asOfUtc, CancellationToken cancellationToken) =>
+            new FixedMatrix(facts.Any(f => f.Subject == "Beneficiary" && f.AttributeId == attribute && f.Value == value) ? route : null).SelectAsync(facts, asOfUtc, cancellationToken);
+    }
+
+    /// <summary>A naming rule that names the joiner's account from their tag.</summary>
+    private sealed class PilotNaming(string tag) : IAccountNaming
+    {
+        public static string Name(string tag) => $"jd.{tag}";
+
+        public Task<ProposedAccountName> ProposeAsync(Guid applicationId, string accountType, IReadOnlyDictionary<string, string?> attributes, CancellationToken cancellationToken) =>
+            Task.FromResult(new ProposedAccountName(Name(tag), null, 1, new string('d', 64)));
+    }
+
+    /// <summary>The joiner plan item (Lifecycle, DL-114) and its classification now (Policy, DL-114): given, as in the slice 10.4 tests.</summary>
+    private sealed class PilotPlans : IJoinerPlanItems, IBirthrightEvaluator
+    {
+        private readonly List<JoinerPlanGrant> _grants = [];
+
+        public string Tag { get; private set; } = string.Empty;
+
+        public async Task<JoinerPlanGrant> GrantAsync(DatabaseProvider provider, string catalogConnection, Guid person, string source, Guid entitlement, string correlation)
+        {
+            Tag = source["pilot_".Length..];
+            await using var catalog = TestSupport.CreateCatalog(provider, catalogConnection);
+            var current = (await new EntitlementDirectory(catalog).FindRequestableAsync(entitlement, Ct)).ShouldNotBeNull();
+            var grant = new JoinerPlanGrant(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), person, source, correlation,
+                Guid.CreateVersion7(), "pilot", Guid.CreateVersion7(), 1, new string('a', 64), new string('b', 64), entitlement, current.VersionNumber, current.ContentHash,
+                BirthrightClassifications.BirthrightAuto, DateOnly.FromDateTime(DateTime.UtcNow));
+            _grants.Add(grant);
+            return grant;
+        }
+
+        public Task<JoinerPlanGrant?> FindAsync(Guid planItemId, CancellationToken cancellationToken) => Task.FromResult(_grants.SingleOrDefault(g => g.PlanItemId == planItemId));
+
+        public Task<IReadOnlyList<JoinerPlanGrant>> ListDueAsync(DateOnly firstDate, DateOnly lastDate, int skip, int limit, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<JoinerPlanGrant>>([.. _grants.Skip(skip).Take(limit)]);
+
+        public Task<IReadOnlyList<JoinerPlanGrant>> ListForPersonAsync(Guid personId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<JoinerPlanGrant>>([.. _grants.Where(g => g.PersonId == personId)]);
+
+        public Task<IReadOnlyList<BirthrightGrantDecision>> EvaluateJoinerAsync(IReadOnlyList<JoinerFact> facts, DateTimeOffset asOfUtc, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<BirthrightGrantDecision>>([.. _grants.Select(g => new BirthrightGrantDecision(
+                g.PolicyId, g.PolicyKey, g.PolicyVersionId, g.PolicyVersionNumber, g.PolicyContentHash, g.PolicyCompiledHash, g.EntitlementId, g.EntitlementVersion, g.EntitlementContentHash,
+                BirthrightClassifications.BirthrightAuto, null, null, null, "{}"))]);
+    }
+}

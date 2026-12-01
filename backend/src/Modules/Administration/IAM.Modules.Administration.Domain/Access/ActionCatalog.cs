@@ -25,6 +25,8 @@ public static class ActionCatalog
     public const string AttributesApprove = "identity.attributes.approve";
     public const string PeopleAnonymise = "identity.people.anonymise";
     public const string PeopleApproveAnonymisation = "identity.people.approve-anonymisation";
+    public const string PeopleLink = "identity.people.link";
+    public const string PeopleApproveLink = "identity.people.approve-link";
     public const string ApplicationsRead = "catalog.applications.read";
     public const string ApplicationsManage = "catalog.applications.manage";
     public const string ApplicationsApprove = "catalog.applications.approve";
@@ -52,6 +54,7 @@ public static class ActionCatalog
     public const string RequestItemsRead = "request.items.read";
     public const string RequestItemsNameAccount = "request.items.name-account";
     public const string ProvisioningItemsRead = "provisioning.items.read";
+    public const string AuditTraceRead = "audit.trace.read";
 
     public static IReadOnlyList<ActionDefinition> All { get; } = Array.AsReadOnly(
     [
@@ -71,6 +74,8 @@ public static class ActionCatalog
         new ActionDefinition(AttributesApprove, "Approve or reject someone else's attribute publish request", Everyone: false),
         new ActionDefinition(PeopleAnonymise, "Propose anonymising a person recorded from HR, and withdraw your own proposal (DL-113)", Everyone: false),
         new ActionDefinition(PeopleApproveAnonymisation, "See and approve or reject someone else's proposal to anonymise a person (DL-113)", Everyone: false),
+        new ActionDefinition(PeopleLink, "Propose linking a person recorded from HR to a sign-in id, and withdraw your own proposal (DL-116)", Everyone: false),
+        new ActionDefinition(PeopleApproveLink, "See and approve or reject someone else's proposal to link a person to a sign-in id (DL-116)", Everyone: false),
         new ActionDefinition(ApplicationsRead, "See applications, their owners and roles, change requests and role types", Everyone: false),
         new ActionDefinition(ApplicationsManage, "Register and rename applications, edit draft settings, propose activation and role types", Everyone: false),
         new ActionDefinition(ApplicationsApprove, "Approve or reject someone else's application change or role type", Everyone: false),
@@ -98,6 +103,7 @@ public static class ActionCatalog
         new ActionDefinition(RequestItemsRead, "See every request item (DL-091)", Everyone: false),
         new ActionDefinition(RequestItemsNameAccount, "Give a new account's name on an approval task where you are eligible (DL-092)", Everyone: true),
         new ActionDefinition(ProvisioningItemsRead, "See provisioning items, including blocked and failed ones (DL-094)", Everyone: false),
+        new ActionDefinition(AuditTraceRead, "See the audit trace of one person or one correlation id: actions, outcomes, ids and hashes, never values (DL-116)", Everyone: false),
     ]);
 
     private static readonly Dictionary<string, ActionDefinition> ById = All.ToDictionary(a => a.Id, StringComparer.Ordinal);
@@ -127,6 +133,7 @@ public static class ActionCatalog
         (BirthrightManage, BirthrightApprove),
         (SodManage, SodApprove),
         (PeopleAnonymise, PeopleApproveAnonymisation),
+        (PeopleLink, PeopleApproveLink),
     ];
 }
 

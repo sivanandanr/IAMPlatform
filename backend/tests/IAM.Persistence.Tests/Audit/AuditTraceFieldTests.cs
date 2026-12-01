@@ -1,0 +1,52 @@
+using IAM.Modules.Administration.Contracts;
+using IAM.Modules.Audit.Application;
+using IAM.Modules.Audit.Infrastructure;
+using Shouldly;
+
+namespace IAM.Persistence.Tests.Audit;
+
+/// <summary>What an audit trace shows of a payload (DL-116): ids, versions, hashes and codes only.</summary>
+public sealed class AuditTraceFieldTests
+{
+    [Fact]
+    public void OnlyIdsVersionsHashesAndCodesOfTheRightShapeAreShown()
+    {
+        var id = Guid.NewGuid().ToString();
+        var shown = AuditTraceFields.Select(new Dictionary<string, string?>
+        {
+            ["personId"] = id,
+            ["accountId"] = "none",
+            ["policyContentHash"] = new string('a', 64),
+            ["accountNameHash"] = "none",
+            ["policyVersionNumber"] = "3",
+            ["entitlementVersion"] = "12",
+            ["basis"] = "Birthright",
+            ["refusal"] = "SodConflict",
+            ["sodRules"] = $"{id},{id}",
+            ["signInId"] = "jdoe",
+            ["beneficiary"] = "jdoe",
+            ["maker"] = "jdoe",
+            ["employeeId"] = "00123",
+            ["givenName"] = "Jo",
+            ["reason"] = "Because",
+            ["state"] = "has spaces in it",
+            ["contentHash"] = "ABC",
+            ["operations"] = "3",
+            ["nothing"] = null,
+        });
+        shown.Keys.Order(StringComparer.Ordinal).ShouldBe(
+            ["accountId", "accountNameHash", "basis", "entitlementVersion", "operations", "personId", "policyContentHash", "policyVersionNumber", "refusal", "sodRules"]);
+        shown["personId"].ShouldBe(id);
+    }
+
+    [Fact]
+    public void ACorrelationIdIs32LowerCaseHexDigitsAndTheReadActionIsTheCatalogs()
+    {
+        AuditTraceFields.IsCorrelationId(Guid.NewGuid().ToString("N")).ShouldBeTrue();
+        AuditTraceFields.IsCorrelationId(Guid.NewGuid().ToString("N").ToUpperInvariant()).ShouldBeFalse();
+        AuditTraceFields.IsCorrelationId(Guid.NewGuid().ToString()).ShouldBeFalse();
+        AuditTraceFields.IsCorrelationId("x OR 1=1 --x OR 1=1 --x OR 1=1 -").ShouldBeFalse();
+        AuditTraceFields.IsCorrelationId(null).ShouldBeFalse();
+        AuditTraceService.ReadAction.ShouldBe(AccessActions.AuditTraceRead);
+    }
+}

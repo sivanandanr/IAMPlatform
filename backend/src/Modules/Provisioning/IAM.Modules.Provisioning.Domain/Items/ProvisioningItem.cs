@@ -69,6 +69,9 @@ public enum BlockReason
 
     /// <summary>A birthright grant: the application's naming rule can't name the new account from the person's current HR data.</summary>
     AccountNameUnavailable = 17,
+
+    /// <summary>An approved item: the entitlement would break an active SoD rule with what the person holds or has planned (DL-116).</summary>
+    SodConflict = 18,
 }
 
 /// <summary>

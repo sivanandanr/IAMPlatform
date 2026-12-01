@@ -18,7 +18,6 @@ public static class IdentityInfrastructure
         services.AddIamDbContext<IdentityDbContext>(IdentityDbContext.SchemaName);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IAttributeCatalog, AttributeCatalogReader>();
-        services.TryAddSingleton<IPersonAttributeSource, UnavailablePersonAttributeSource>();
         services.TryAddScoped<IAttributeCatalogAdministration, AttributeCatalogAdministrationService>();
         foreach (var action in AttributeAuditActions.All)
         {
@@ -30,7 +29,12 @@ public static class IdentityInfrastructure
         services.TryAddScoped<IPersonRegistry>(sp => sp.GetRequiredService<PersonRegistry>());
         services.TryAddScoped<IPersonDirectory>(sp => sp.GetRequiredService<PersonRegistry>());
         services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonAnonymisationAdministration, PersonAnonymisationService>();
-        foreach (var action in PersonAuditActions.All.Concat(PersonAnonymisationAuditActions.All))
+
+        // People linked to sign-in ids by a second person (DL-116): requests for a linked sign-in id read the person's current HR values.
+        services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonLinkAdministration, PersonLinkService>();
+        services.TryAddScoped<IPersonLinks, PersonLinks>();
+        services.TryAddScoped<IPersonAttributeSource, LinkedPersonAttributeSource>();
+        foreach (var action in PersonAuditActions.All.Concat(PersonAnonymisationAuditActions.All).Concat(PersonLinkAuditActions.All))
         {
             services.AddSingleton(new AuditActionRegistration(action));
         }

@@ -70,6 +70,12 @@ public enum RequestRefusal
 
     /// <summary>The name is already the item's account name.</summary>
     NameUnchanged = 20,
+
+    /// <summary>
+    /// The entitlement would break an active SoD rule with what the person holds, has planned by birthright, or is already waiting for
+    /// (DL-116), or there is too much to judge.
+    /// </summary>
+    SodConflict = 21,
 }
 
 /// <summary>A request was refused by a rule (see <see cref="RequestRefusal"/>).</summary>

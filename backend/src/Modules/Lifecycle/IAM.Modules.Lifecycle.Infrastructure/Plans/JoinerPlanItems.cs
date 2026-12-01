@@ -19,6 +19,17 @@ public sealed class JoinerPlanItems(LifecycleDbContext db) : IJoinerPlanItems
             .ToListAsync(cancellationToken).ConfigureAwait(false)).Select(Map)];
     }
 
+    public async Task<IReadOnlyList<JoinerPlanGrant>> ListForPersonAsync(Guid personId, CancellationToken cancellationToken) =>
+        [.. (await (
+            from item in db.JoinerPlanItems.AsNoTracking()
+            join plan in db.JoinerPlans.AsNoTracking() on item.PlanId equals plan.Id
+            where plan.PersonId == personId
+                && item.Classification == JoinerPlanRules.BirthrightAuto && item.EntitlementId != null && item.ProvisionFrom != null && plan.Outcome == JoinerPlanRules.Planned
+            orderby item.Id
+            select new { item, plan })
+            .Take(IJoinerPlanItems.MaxPage + 1)
+            .ToListAsync(cancellationToken).ConfigureAwait(false)).Select(x => Map(new Row(x.item, x.plan)))];
+
     private IQueryable<Row> Query() =>
         from item in db.JoinerPlanItems.AsNoTracking()
         join plan in db.JoinerPlans.AsNoTracking() on item.PlanId equals plan.Id

@@ -11,6 +11,7 @@ using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Lifecycle.Contracts;
 using IAM.Modules.Policy.Contracts;
 using IAM.Modules.Provisioning.Application.Items;
+using IAM.Modules.Provisioning.Contracts;
 using IAM.Modules.Provisioning.Domain.Items;
 using IAM.Modules.Provisioning.Infrastructure.Items;
 using IAM.Modules.Request.Contracts;
@@ -181,7 +182,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var runner = new ProvisioningRunner(
             context, Writer(), new AuditTrail(audit), TimeProvider.System, new Targets(new ConnectorTarget(world.Mock)), Recorder(accounts), new AccountDirectory(accounts),
-            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(accounts), new ConnectorBindings([world.Binding]), Birthright(world, accounts)),
+            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), Birthright(world, accounts)),
             new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
             TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
         return await runner.RunItemAsync(itemId, Ct);
@@ -190,7 +191,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private BirthrightDecider Decider(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => Birthright(world, accounts);
 
     private BirthrightDecider Birthright(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
-        new(world, world, world, world, new AccountDirectory(accounts), Recorder(accounts), world, new ConnectorBindings([world.Binding]));
+        new(world, world, world, world, new AccountDirectory(accounts), Recorder(accounts), world, new ConnectorBindings([world.Binding]), world);
 
     private AccountProvisioningService Recorder(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
         new(accounts, new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
@@ -232,8 +233,9 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     /// The plan, the people, the classification, the catalog and the naming a birthright item is checked against: one application bound
     /// to the mock AD connector (and one not bound), its entitlements, and a mock directory with the containers and groups.
     /// </summary>
-    private sealed class World : IJoinerPlanItems, IPersonDirectory, IBirthrightEvaluator, IEntitlementDirectory, IAccountNaming
+    private sealed class World : IJoinerPlanItems, IPersonDirectory, IBirthrightEvaluator, IEntitlementDirectory, IAccountNaming, IPersonLinks
     {
+        private readonly Dictionary<Guid, string> _links = [];
         private readonly Dictionary<Guid, JoinerPlanGrant> _grants = [];
         private readonly Dictionary<Guid, PersonRecord> _people = [];
         private readonly Dictionary<Guid, RequestableEntitlement> _entitlements = [];
@@ -317,6 +319,17 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         public Task<IReadOnlyList<JoinerPlanGrant>> ListDueAsync(DateOnly firstDate, DateOnly lastDate, int skip, int limit, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<JoinerPlanGrant>>([.. _grants.Values.Where(g => g.ProvisionFrom >= firstDate && g.ProvisionFrom <= lastDate).OrderBy(g => g.ProvisionFrom).ThenBy(g => g.PlanItemId).Skip(skip).Take(limit)]);
 
+        public Task<IReadOnlyList<JoinerPlanGrant>> ListForPersonAsync(Guid personId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<JoinerPlanGrant>>([.. _grants.Values.Where(g => g.PersonId == personId).OrderBy(g => g.PlanItemId)]);
+
+        /// <summary>Links the person to a sign-in id, as an approved link would (DL-116).</summary>
+        public void Link(Guid person, string signInId) => _links[person] = signInId;
+
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) =>
+            Task.FromResult<Guid?>(_links.Where(l => l.Value == signInId).Select(l => (Guid?)l.Key).SingleOrDefault());
+
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_links.GetValueOrDefault(personId));
+
         Task<PersonRecord?> IPersonDirectory.FindAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_people.GetValueOrDefault(personId));
 
         public Task<IReadOnlyList<Guid>> ListAnonymisedAsync(string source, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
@@ -348,6 +361,13 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private sealed class NoApprovals : IApprovalIntegrity
     {
         public Task<ApprovalIntegrityReport> CheckAsync(Guid instanceId, CancellationToken cancellationToken) => throw new InvalidOperationException("A birthright item is never checked as an approval.");
+    }
+
+    /// <summary>No SoD conflicts: birthright items are classified with SoD by their policy, not this check (DL-116).</summary>
+    private sealed class NoConflicts : IAccessConflicts
+    {
+        public Task<AccessConflictCheck> CheckAsync(string beneficiary, Guid entitlementId, IReadOnlyCollection<Guid> alsoPending, Guid? excludingItemId, CancellationToken cancellationToken) =>
+            Task.FromResult(new AccessConflictCheck([], false));
     }
 
     private sealed class NoRequests : IRequestItemSource

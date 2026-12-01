@@ -44,12 +44,18 @@ The spec contradicts itself on DEC-001 (DL-025): its Appendix A register says bi
 - The account is the person's live Primary account in the application, or a new one named by the naming rule from current HR data and owned by `person:<HR person id>` until DL-059d. The same connector, ledger, verification and undo as approved items.
 - A `BirthrightBasis` row keeps the evidence (plan, HR event, person, policy and entitlement versions and hashes, re-check evidence without values).
 
+**Part 5 (built, stage 10 slice 5, DL-116): the pilot end to end.**
+- A person recorded from HR is linked to one sign-in id by two people, neither of them the person; a link never changes. Requests for a linked sign-in id read the person's current HR values; anything else still has none.
+- A linked joiner's new birthright account is owned by their sign-in id, so their requested access finds it; an unlinked one stays `person:<id>`.
+- A request is refused, and an approved item blocked before provisioning, when it would break an active SoD rule with what the person holds, has planned by birthright or is waiting for.
+- Auditors read the trace of a person or a correlation id: events in order with ids, versions, hashes and codes only.
+
 Each part amends this ADR before it is built.
 
 ## Security and privacy impact
 - The mock file is the HR authority: whoever can write it can create people. It must hold synthetic data only and be writable only by the operator (R-042). A real source needs its own threat model.
 - Internal attribute values are stored in plain columns until DL-030 decides encryption; Confidential and Restricted values are refused.
-- People aren't linked to sign-in identities yet (DL-059d), so request items, approval-matrix conditions and naming rules still see no person attributes: `IPersonAttributeSource` is unchanged and fails closed.
+- Until part 5, people weren't linked to sign-in identities (DL-059d), so request items, approval-matrix conditions and naming rules saw no person attributes. Since part 5 a link made by two people gives a sign-in id its person's current HR values; an unlinked or stale one still fails closed. A wrong link would route and name by another person's data: hence two people, neither of them the person, and no change once made.
 - The worker acts as `system:hr-sync`, every permission check says no, and it holds only the `lifecycle` login, its own narrow Identity login (DL-113) and the `iam-lifecycle` broker user, which may only publish `lifecycle.joiner.*`. Anonymisation has no legal-hold record yet (DL-023): the approver confirms by hand (R-044).
 - Nothing is granted in part 1 or part 2: published policies are read by nothing that grants until parts 3 and 4.
 - Birthright and SoD administration need six new permissions (read, manage and approve for each); manage and approve are conflicting pairs. Every change and refusal is audited with the full stored document.

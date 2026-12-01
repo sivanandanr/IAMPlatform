@@ -30,6 +30,8 @@ public static class IdentityModule
         services.AddSingleton<FluentValidation.IValidator<ApprovePublishBody>, ApprovePublishBodyValidator>();
         services.AddExceptionHandler<PersonAnonymisationExceptionHandler>();
         services.AddSingleton<FluentValidation.IValidator<ApproveAnonymisationBody>, ApproveAnonymisationBodyValidator>();
+        services.AddExceptionHandler<PersonLinkExceptionHandler>();
+        services.AddSingleton<FluentValidation.IValidator<ProposePersonLinkBody>, ProposePersonLinkBodyValidator>();
         return services;
     }
 
@@ -49,6 +51,9 @@ public static class IdentityModule
 
         // DL-113: anonymising a person, decided by a second person.
         PersonAnonymisationEndpoints.Map(endpoints, group);
+
+        // DL-116: linking a person to a sign-in id, decided by a second person.
+        PersonLinkEndpoints.Map(endpoints, group);
 
         return endpoints;
     }
