@@ -178,7 +178,7 @@ public sealed class ProvisioningRulesTests
     {
         using (var host = ProvisioningWorkerHost.Build([], Complete))
         {
-            host.Services.GetServices<IHostedService>().Count().ShouldBe(2, "the consumer and the runner");
+            host.Services.GetServices<IHostedService>().Count().ShouldBe(3, "the consumer, the runner and the birthright intake (DL-115)");
             host.Services.GetRequiredService<IOperationLedger>().ShouldBeOfType<DurableOperationLedger>();
         }
 
@@ -189,7 +189,7 @@ public sealed class ProvisioningRulesTests
             settings.ShouldSatisfyAllConditions(s => s.UndoMaxAttempts.ShouldBe(3), s => s.MaxPostponements.ShouldBe(7));
         }
 
-        foreach (var schema in new[] { "provisioning", "workflow", "audit", "request", "catalog", "account" })
+        foreach (var schema in new[] { "provisioning", "workflow", "audit", "request", "catalog", "account", "identity", "lifecycle", "policy" })
         {
             Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => s.Key != $"ConnectionStrings:{schema}")), schema)
                 .Message.ShouldContain(schema);
@@ -286,6 +286,9 @@ public sealed class ProvisioningRulesTests
         new("ConnectionStrings:request", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("ConnectionStrings:catalog", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("ConnectionStrings:account", "Host=localhost;Database=iam;Username=u;Password=p"),
+        new("ConnectionStrings:identity", "Host=localhost;Database=iam;Username=u;Password=p"),
+        new("ConnectionStrings:lifecycle", "Host=localhost;Database=iam;Username=u;Password=p"),
+        new("ConnectionStrings:policy", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("Messaging:RabbitMq:Host", "localhost"),
         new("Messaging:RabbitMq:VirtualHost", "iam"),
         new("Messaging:RabbitMq:UserName", "iam-provisioning"),

@@ -1,5 +1,6 @@
 using IAM.BuildingBlocks.Persistence;
 using IAM.Modules.Provisioning.Domain.Items;
+using IAM.Modules.Provisioning.Infrastructure.Items;
 using Microsoft.EntityFrameworkCore;
 
 namespace IAM.Modules.Provisioning.Infrastructure.Persistence;
@@ -26,13 +27,22 @@ public sealed class ProvisioningDbContext(DbContextOptions<ProvisioningDbContext
 
     public DbSet<GrantLock> GrantLocks => Set<GrantLock>();
 
+    public DbSet<BirthrightBasisRow> BirthrightBases => Set<BirthrightBasisRow>();
+
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
         var item = modelBuilder.Entity<ProvisioningItem>();
-        item.ToTable("ProvisioningItem", t => t.HasTrigger("TR_ProvisioningItem_Guarded"));
+        item.ToTable("ProvisioningItem", t =>
+        {
+            t.HasTrigger("TR_ProvisioningItem_Guarded");
+
+            // DL-115: the basis never changes.
+            t.HasTrigger("TR_ProvisioningItem_Basis");
+        });
         item.HasKey(x => x.Id);
         item.Property(x => x.Id).ValueGeneratedNever();
         item.Property(x => x.State).HasConversion<string>().IsRequired().IsCode(16);
+        item.Property(x => x.Basis).HasConversion<string>().IsRequired().IsCode(16).HasDefaultValue(ProvisioningBasis.Approval).HasSentinel((ProvisioningBasis)0);
         item.Property(x => x.Problem).IsCode(32);
         item.Property(x => x.IntegrityProblem).IsCode(32);
         item.Property(x => x.Beneficiary).IsCode(AuditColumns.ActorMaxLength);
@@ -43,6 +53,19 @@ public sealed class ProvisioningDbContext(DbContextOptions<ProvisioningDbContext
         item.Property(x => x.UndoReason).IsCode(32);
         item.HasIndex(x => new { x.State, x.ReceivedAtUtc });
         item.HasIndex(x => new { x.AccountId, x.EntitlementId });
+
+        // DL-115: a birthright item's evidence, one row per item, written with it and never changed.
+        var basis = modelBuilder.Entity<BirthrightBasisRow>();
+        basis.ToTable("BirthrightBasis", t => t.HasTrigger("TR_BirthrightBasis_AppendOnly"));
+        basis.IsAppendOnly();
+        basis.HasKey(x => x.ItemId);
+        basis.Property(x => x.ItemId).ValueGeneratedNever();
+        basis.Property(x => x.PolicyContentHash).IsRequired().IsCode(64).IsFixedLength();
+        basis.Property(x => x.PolicyCompiledHash).IsRequired().IsCode(64).IsFixedLength();
+        basis.Property(x => x.EntitlementContentHash).IsRequired().IsCode(64).IsFixedLength();
+        basis.Property(x => x.Evidence).IsRequired();
+        basis.HasOne<ProvisioningItem>().WithOne().HasForeignKey<BirthrightBasisRow>(x => x.ItemId).OnDelete(DeleteBehavior.Restrict);
+        basis.HasIndex(x => x.PersonId);
 
         var operation = modelBuilder.Entity<ProvisioningOperation>();
         operation.ToTable("ProvisioningOperation", t =>

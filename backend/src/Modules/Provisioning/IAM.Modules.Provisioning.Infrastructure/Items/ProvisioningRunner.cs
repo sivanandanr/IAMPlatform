@@ -237,7 +237,10 @@ public sealed partial class ProvisioningRunner(
         ProvisioningPlan? fresh;
         try
         {
-            fresh = await decider.DecideAsync(item.Id, item.ApprovalActions ?? 1, Now(), cancellationToken).ConfigureAwait(false);
+            // An approved item from its verified approval; a birthright item from its plan item, classified again now (DL-115).
+            fresh = item.Basis == ProvisioningBasis.Birthright
+                ? await decider.DecideBirthrightAsync(item.Id, Now(), cancellationToken).ConfigureAwait(false)
+                : await decider.DecideAsync(item.Id, item.ApprovalActions ?? 1, Now(), cancellationToken).ConfigureAwait(false);
         }
         catch (ApprovalChangingException)
         {
@@ -489,7 +492,8 @@ public sealed partial class ProvisioningRunner(
     {
         ArgumentNullException.ThrowIfNull(stored);
         ArgumentNullException.ThrowIfNull(fresh);
-        return string.Equals(stored.Beneficiary, fresh.Beneficiary, StringComparison.Ordinal)
+        return stored.Basis == fresh.Basis
+            && string.Equals(stored.Beneficiary, fresh.Beneficiary, StringComparison.Ordinal)
             && stored.ApplicationId == fresh.ApplicationId
             && stored.EntitlementId == fresh.EntitlementId
             && stored.EntitlementVersionId == fresh.EntitlementVersionId
@@ -791,7 +795,10 @@ public sealed partial class ProvisioningRunner(
                 return false;
             }
 
-            if (!string.Equals(await decider.RecordedAccountNameAsync(item.Id, cancellationToken).ConfigureAwait(false), item.AccountName, StringComparison.Ordinal)
+            var recordedName = item.Basis == ProvisioningBasis.Birthright
+                ? await decider.RecordedBirthrightAccountNameAsync(item.Id, Now(), cancellationToken).ConfigureAwait(false)
+                : await decider.RecordedAccountNameAsync(item.Id, cancellationToken).ConfigureAwait(false);
+            if (!string.Equals(recordedName, item.AccountName, StringComparison.Ordinal)
                 || await accountDirectory.IsTargetRecordedAsync(applicationId, create[0].TargetId, cancellationToken).ConfigureAwait(false))
             {
                 return false;

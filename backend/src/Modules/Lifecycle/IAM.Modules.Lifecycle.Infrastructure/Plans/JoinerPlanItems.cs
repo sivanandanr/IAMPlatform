@@ -1,0 +1,34 @@
+using IAM.Modules.Lifecycle.Contracts;
+using IAM.Modules.Lifecycle.Domain.Plans;
+using IAM.Modules.Lifecycle.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace IAM.Modules.Lifecycle.Infrastructure.Plans;
+
+/// <summary>The BIRTHRIGHT_AUTO grants of joiner plans, for provisioning (DL-115). Read-only.</summary>
+public sealed class JoinerPlanItems(LifecycleDbContext db) : IJoinerPlanItems
+{
+    public async Task<JoinerPlanGrant?> FindAsync(Guid planItemId, CancellationToken cancellationToken) =>
+        (await Query().Where(x => x.Item.Id == planItemId).ToListAsync(cancellationToken).ConfigureAwait(false)).Select(Map).SingleOrDefault();
+
+    public async Task<IReadOnlyList<JoinerPlanGrant>> ListDueAsync(DateOnly firstDate, DateOnly lastDate, int skip, int limit, CancellationToken cancellationToken)
+    {
+        var take = Math.Clamp(limit, 0, IJoinerPlanItems.MaxPage);
+        return [.. (await Query().Where(x => x.Item.ProvisionFrom >= firstDate && x.Item.ProvisionFrom <= lastDate)
+            .OrderBy(x => x.Item.ProvisionFrom).ThenBy(x => x.Item.Id).Skip(Math.Max(skip, 0)).Take(take)
+            .ToListAsync(cancellationToken).ConfigureAwait(false)).Select(Map)];
+    }
+
+    private IQueryable<Row> Query() =>
+        from item in db.JoinerPlanItems.AsNoTracking()
+        join plan in db.JoinerPlans.AsNoTracking() on item.PlanId equals plan.Id
+        where item.Classification == JoinerPlanRules.BirthrightAuto && item.EntitlementId != null && item.ProvisionFrom != null && plan.Outcome == JoinerPlanRules.Planned
+        select new Row(item, plan);
+
+    private static JoinerPlanGrant Map(Row row) => new(
+        row.Item.Id, row.Plan.Id, row.Plan.HrEventId, row.Plan.PersonId, row.Plan.Source, row.Plan.CorrelationId,
+        row.Item.PolicyId, row.Item.PolicyKey, row.Item.PolicyVersionId, row.Item.PolicyVersionNumber, row.Item.PolicyContentHash, row.Item.PolicyCompiledHash,
+        row.Item.EntitlementId!.Value, row.Item.EntitlementVersion!.Value, row.Item.EntitlementContentHash!, row.Item.Classification, row.Item.ProvisionFrom!.Value);
+
+    private sealed record Row(JoinerPlanItem Item, JoinerPlan Plan);
+}

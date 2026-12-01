@@ -1,5 +1,5 @@
 # ADR-0030: Lifecycle events and birthright authorisation
-Status: Proposed (decisions taken by the owner as DL-111, 2026-11-29, and DL-112, 2026-11-30) — part 1 (HR source boundary and person record) implemented in stage 10 slice 1; part 2 (birthright policies and SoD rules) in slice 2; part 3 (joiner impact plan, DL-114) in slice 3; part 4 not built; human sign-off pending | Date: 2026-11-30 | Decision owners: IAM Domain lead, Security Architect, Lead Solution Architect (named approvers TBD)
+Status: Proposed (decisions taken by the owner as DL-111, 2026-11-29, and DL-112, 2026-11-30) — part 1 (HR source boundary and person record) implemented in stage 10 slice 1; part 2 (birthright policies and SoD rules) in slice 2; part 3 (joiner impact plan, DL-114) in slice 3; part 4 (birthright into provisioning, DL-115) in slice 4; human sign-off pending | Date: 2026-11-30 | Decision owners: IAM Domain lead, Security Architect, Lead Solution Architect (named approvers TBD)
 
 Source: Spec v3.2 §1.2 (identity attributes and history), §1.3 (employee events), §1.4 (HR event policy), IAM-FR-001 and IAM-FR-001A to G (birthright and mover policy), IAM-FR-006 (authoritative attribute mapping), IAM-FR-007 (identity correlation), IAM-FR-008 (extended JML events), FR-BR-101 to 105, DEC-001 (sections H, J, K, L.6); Blueprint §14 P0-018; CLAUDE.md rules 1, 3, 9, 10 and 11; DL-025, DL-030, DL-059d, DL-084a, DL-111.
 
@@ -38,7 +38,13 @@ The spec contradicts itself on DEC-001 (DL-025): its Appendix A register says bi
 - A draft policy can be previewed against recorded people before approval; only counts come back.
 - The HR worker holds the Policy and Catalog module logins to do this (R-045).
 
-**Part 4 (planned, not built):** a second authorisation basis for provisioning, a birthright decision checked against the audit trail and the published policy version as approvals are today (slice 4). Each part amends this ADR before it is built.
+**Part 4 (built, stage 10 slice 4, DL-115): birthright into provisioning.**
+- A provisioning item is authorised by an approval or by a birthright plan item; the basis never changes, and a birthright item is its plan item (taken once, no approval count, no request item or workflow).
+- The provisioning worker takes due BIRTHRIGHT_AUTO items and checks them, when taken and again before every run, against the plan, the person (not anonymised) and the Policy module's classification now (same policy version, still automatic), then the catalog, account and connector rules as for approvals; anything else blocks or stops the item.
+- The account is the person's live Primary account in the application, or a new one named by the naming rule from current HR data and owned by `person:<HR person id>` until DL-059d. The same connector, ledger, verification and undo as approved items.
+- A `BirthrightBasis` row keeps the evidence (plan, HR event, person, policy and entitlement versions and hashes, re-check evidence without values).
+
+Each part amends this ADR before it is built.
 
 ## Security and privacy impact
 - The mock file is the HR authority: whoever can write it can create people. It must hold synthetic data only and be writable only by the operator (R-042). A real source needs its own threat model.
@@ -58,7 +64,7 @@ The HR sync worker runs inside the IAM deployment. A real HR source will be reac
 Migrations are forward-only (DL-020). If the HR sync worker isn't deployed or configured, nothing runs and nothing else changes. Runbook: `docs/runbooks/HR_SYNC_OPERATIONS.md`.
 
 ## Tests / evidence
-Part 3: `JoinerPlanTests` and `JoinerPlanParityTests` (each classification and reason, processed once, provision dates, no values, anonymised and unknown people, the preview, guards). Part 2: `BirthrightAndSodTests` (strict documents, condition rules, publication, retirement, pairs, damaged records) and `BirthrightAndSodParityTests` (refusals, second-person publication, read back and held, retirement, SoD conflicts and affected policies, forged publications and changes by SQL); runbook `docs/runbooks/BIRTHRIGHT_POLICY_ADMINISTRATION.md`. Part 1: `LifecycleRulesTests` (file format and limits, event state rules, ordering, attribute checks, content hash, nothing printed, worker start-up checks) and `LifecycleParityTests` (a joiner recorded under one correlation id with no value in audit or outbox, later and older events, every refusal code, an event left received and content changed under its id, the database guards). SQL Server locally; PostgreSQL in CI (owner decision 2026-11-28).
+Part 4: `BirthrightItemTests` and `BirthrightProvisioningParityTests` (taken once, provisioned through the mock connector into the HR person's new account, every block reason, stopped before a run, basis and evidence guards). Part 3: `JoinerPlanTests` and `JoinerPlanParityTests` (each classification and reason, processed once, provision dates, no values, anonymised and unknown people, the preview, guards). Part 2: `BirthrightAndSodTests` (strict documents, condition rules, publication, retirement, pairs, damaged records) and `BirthrightAndSodParityTests` (refusals, second-person publication, read back and held, retirement, SoD conflicts and affected policies, forged publications and changes by SQL); runbook `docs/runbooks/BIRTHRIGHT_POLICY_ADMINISTRATION.md`. Part 1: `LifecycleRulesTests` (file format and limits, event state rules, ordering, attribute checks, content hash, nothing printed, worker start-up checks) and `LifecycleParityTests` (a joiner recorded under one correlation id with no value in audit or outbox, later and older events, every refusal code, an event left received and content changed under its id, the database guards). SQL Server locally; PostgreSQL in CI (owner decision 2026-11-28).
 
 ## Open questions and approvals
 - DL-025: the spec owner to issue one corrected DEC-001 register.

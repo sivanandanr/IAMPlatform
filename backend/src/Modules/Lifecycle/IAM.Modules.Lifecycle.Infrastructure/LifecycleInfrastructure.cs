@@ -22,6 +22,7 @@ public static class LifecycleInfrastructure
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IHrEventProcessor, HrEventProcessor>();
         services.TryAddScoped<JoinerPlanner>();
+        services.TryAddScoped<IAM.Modules.Lifecycle.Contracts.IJoinerPlanItems, JoinerPlanItems>();
         foreach (var action in HrEventAuditActions.All.Concat(JoinerPlanAuditActions.All))
         {
             services.AddSingleton(new AuditActionRegistration(action));

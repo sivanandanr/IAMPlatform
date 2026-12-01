@@ -40,6 +40,20 @@ public static class ProvisioningInfrastructure
         return services;
     }
 
+    /// <summary>
+    /// The birthright intake and decider (DL-115). The host also needs the Lifecycle plan reader, Identity's person directory, the Policy
+    /// evaluator, the Catalog entitlement directory and the Account naming and directory, each through its contract.
+    /// </summary>
+    public static IServiceCollection AddBirthrightProvisioning(this IServiceCollection services, BirthrightIntakeSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(settings);
+        services.TryAddSingleton(settings);
+        services.TryAddScoped<BirthrightDecider>();
+        services.TryAddScoped<BirthrightIntake>();
+        return services;
+    }
+
     /// <summary>The read of items for the IAM team (DL-094), behind <c>provisioning.items.read</c>.</summary>
     public static IServiceCollection AddProvisioningQueries(this IServiceCollection services)
     {
