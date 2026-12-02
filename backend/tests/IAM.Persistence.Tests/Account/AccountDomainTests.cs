@@ -171,6 +171,40 @@ public sealed class AccountDomainTests
     }
 
     [Fact]
+    public void EveryRefusalHasADeliberateApiOutcome()
+    {
+        // Every refusal's outcome, decided on purpose: a new refusal fails here until it is added (Classify's fallback is Invalid).
+        // A stale link to an HR person or a worker is a state problem (409), never a bad field or an outage (DL-116j).
+        var expected = new Dictionary<AccountRefusal, AccountFailureKind>
+        {
+            [AccountRefusal.NotAllowed] = AccountFailureKind.Forbidden,
+            [AccountRefusal.MakerCannotDecide] = AccountFailureKind.Forbidden,
+            [AccountRefusal.OwnerCannotDecide] = AccountFailureKind.Forbidden,
+            [AccountRefusal.NotMaker] = AccountFailureKind.Forbidden,
+            [AccountRefusal.MakerNoLongerAllowed] = AccountFailureKind.Forbidden,
+            [AccountRefusal.NotProposed] = AccountFailureKind.WrongState,
+            [AccountRefusal.AlreadyPending] = AccountFailureKind.WrongState,
+            [AccountRefusal.NoDraft] = AccountFailureKind.WrongState,
+            [AccountRefusal.DraftChanged] = AccountFailureKind.WrongState,
+            [AccountRefusal.ApplicationNotActive] = AccountFailureKind.WrongState,
+            [AccountRefusal.PrimaryExists] = AccountFailureKind.WrongState,
+            [AccountRefusal.NameInUse] = AccountFailureKind.WrongState,
+            [AccountRefusal.TargetInUse] = AccountFailureKind.WrongState,
+            [AccountRefusal.OwnerNotSignInId] = AccountFailureKind.WrongState,
+            [AccountRefusal.InvalidRecord] = AccountFailureKind.Unavailable,
+            [AccountRefusal.InvalidReason] = AccountFailureKind.Invalid,
+            [AccountRefusal.NoNamingRuleForType] = AccountFailureKind.Invalid,
+            [AccountRefusal.UnknownAttribute] = AccountFailureKind.Invalid,
+        };
+        expected.Keys.Order().ShouldBe(Enum.GetValues<AccountRefusal>().Order(), "every refusal has a decided outcome");
+        foreach (var (refusal, kind) in expected)
+        {
+            AccountApi.Classify(new AccountRefusedException(refusal), out var code, out _, out _).ShouldBe(kind, refusal.ToString());
+            code.ShouldBe(refusal.ToString());
+        }
+    }
+
+    [Fact]
     public void AStoredLinkDecidedByTheOwnerIsDamaged() =>
         Should.Throw<AccountRefusedException>(() => AccountLinkRequest.Restore(
             Guid.CreateVersion7(), App, AccountType.Primary, "ana.lim", "CN=x", "ana", "admin", "r", Now, SecondPersonState.Approved, "ana", null, Now))

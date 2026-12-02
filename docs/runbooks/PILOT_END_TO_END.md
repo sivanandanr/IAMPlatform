@@ -20,7 +20,7 @@ Each step names the permission it needs. Maker and checker must be **different p
 | An approval matrix that routes the second entitlement on `department` to the entitlement owner | `policy.matrix.manage`, then `.approve` | `LOCAL_ENVIRONMENT.md` |
 | The API, and the Lifecycle, Request, Workflow, Notification and Provisioning workers running | | `LOCAL_ENVIRONMENT.md`, `HR_SYNC_OPERATIONS.md` |
 
-Since DL-116 the API also needs `ConnectionStrings:lifecycle` (its own **read-only** Lifecycle login, `iam_app_lifecycle_reader`, created by `infra/db/{sqlserver,postgresql}/grant-lifecycle-reader.sql` after the Lifecycle migrations; never the Lifecycle module's login, which the script refuses: joiner plans for the SoD check and the trace). and `ConnectionStrings:audit` (the audit **reader** login, `iam_audit_reader` only, for the trace).
+Since DL-116 the API also needs `ConnectionStrings:lifecycle`, for reading joiner plans for the SoD check and the trace (its own **read-only** Lifecycle login, `iam_app_lifecycle_reader`, created by `infra/db/{sqlserver,postgresql}/grant-lifecycle-reader.sql` after the Lifecycle migrations; never the Lifecycle module's login, which the script refuses), and `ConnectionStrings:audit` (the audit **reader** login, `iam_audit_reader` only, for the trace).
 
 The API ignores the caller's `traceparent`, so its traces no longer join the BFF's. The DL-116 migrations were changed before merge: recreate any local database that applied them earlier.
 
