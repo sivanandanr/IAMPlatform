@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Abstractions.SecondPerson;
 
 namespace IAM.Modules.Account.Domain.Accounts;
@@ -347,11 +348,27 @@ public static partial class AccountRules
         }
     }
 
+    /// <summary>
+    /// An account's owner: a person's sign-in id, or an HR person's own owner id (<c>person:&lt;id&gt;</c>) for an account provisioning
+    /// created for an unlinked joiner (DL-115). Never a worker's actor (<c>system:</c>, DL-116).
+    /// </summary>
     public static void ValidateOwner(string? owner)
     {
-        if (!SecondPersonText.IsPerson(owner))
+        if (!SecondPersonText.IsPerson(owner) || owner!.StartsWith("system:", StringComparison.OrdinalIgnoreCase))
         {
             throw new AccountRejectedException("Owner", "must be one person's id");
+        }
+    }
+
+    /// <summary>
+    /// The owner a person links an existing account to (DL-116, owner decision 2026-12-02): a sign-in id only. Only provisioning makes
+    /// accounts owned by an HR person (<c>person:&lt;id&gt;</c>), so a link can never put an account in front of someone's birthright.
+    /// </summary>
+    public static void ValidateLinkOwner(string? owner)
+    {
+        if (!SignInIds.IsSignInId(owner))
+        {
+            throw new AccountRejectedException("Owner", "must be one person's sign-in id");
         }
     }
 

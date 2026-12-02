@@ -5,7 +5,7 @@
 --
 -- Inputs, bound as parameters by the caller and never concatenated into SQL text:
 --   @ReaderLogin     the login name, lower-case letters, digits and _ (for example iam_app_lifecycle_reader)
---   @ReaderPassword  at least 16 characters; keep it in the API's secret configuration only
+--   @ReaderPassword  16 to 128 characters (QUOTENAME's limit); keep it in the API's secret configuration only
 --
 -- Grants SELECT on HrEvent, JoinerPlan and JoinerPlanItem only: no INSERT, UPDATE or DELETE anywhere, no audit role, nothing on
 -- AnonymisedEmployee.
@@ -14,10 +14,14 @@ SET XACT_ABORT ON;
 
 IF @ReaderLogin IS NULL OR LEN(@ReaderLogin) > 63 OR @ReaderLogin COLLATE Latin1_General_100_BIN2 NOT LIKE '[a-z]%' OR @ReaderLogin COLLATE Latin1_General_100_BIN2 LIKE '%[^a-z0-9_]%'
     THROW 50311, 'Invalid Lifecycle reader login name.', 1;
-IF @ReaderPassword IS NULL OR LEN(@ReaderPassword) < 16
-    THROW 50312, 'The Lifecycle reader login password must be at least 16 characters.', 1;
+IF @ReaderPassword IS NULL OR LEN(@ReaderPassword) < 16 OR LEN(@ReaderPassword) > 128
+    THROW 50312, 'The Lifecycle reader login password must be 16 to 128 characters.', 1;
 IF OBJECT_ID(N'[lifecycle].[JoinerPlanItem]') IS NULL
     THROW 50313, 'The lifecycle schema is not migrated to DL-114 yet; run the Lifecycle migrations first.', 1;
+-- Never a module or writer login: one that appends audit or owns a schema would keep its write rights here.
+IF USER_ID(@ReaderLogin) IS NOT NULL AND (IS_ROLEMEMBER(N'iam_audit_writer', @ReaderLogin) = 1
+    OR EXISTS (SELECT 1 FROM sys.schemas WHERE principal_id = USER_ID(@ReaderLogin)))
+    THROW 50314, 'That login writes or owns a schema; choose a dedicated reader login.', 1;
 
 DECLARE @sql nvarchar(max);
 

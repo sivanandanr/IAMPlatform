@@ -120,6 +120,22 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     }
 
     [Fact]
+    public async Task TheRunnerStopsABirthrightItemThatNowBreaksAnSoDRuleBeforeTouchingTheTarget()
+    {
+        var world = new World();
+        var grant = world.Grant();
+        (await IntakeAsync(world)).ShouldBe(1);
+        (await ItemAsync(grant.PlanItemId)).Item.State.ShouldBe(ProvisioningState.Planned);
+
+        // Access held elsewhere and a rule published after intake: checked again before the run, the item stops (DL-116).
+        world.Conflict(grant.EntitlementId);
+        (await RunAsync(world, grant.PlanItemId)).ShouldBeTrue();
+        (await ItemAsync(grant.PlanItemId)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Failed), i => i.Problem.ShouldBe(nameof(BlockReason.SodConflict)));
+        (await new ConnectorTarget(world.Mock).ExistsAsync(ProvisioningPlanner.AccountObject, ProvisioningPlanner.NewAccountTarget(world.AccountName, world.Binding), Ct))
+            .ShouldBe(false, "nothing reached the target");
+    }
+
+    [Fact]
     public async Task TheRunnerStopsABirthrightItemThatIsNoLongerAutomaticBeforeTouchingTheTarget()
     {
         var world = new World();
@@ -383,7 +399,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         public Task<ApprovalIntegrityReport> CheckAsync(Guid instanceId, CancellationToken cancellationToken) => throw new InvalidOperationException("A birthright item is never checked as an approval.");
     }
 
-    /// <summary>No SoD conflicts: birthright items are classified with SoD by their policy, not this check (DL-116).</summary>
+    /// <summary>No SoD conflicts for approved items: these tests run birthright items only, whose SoD check is the world's (DL-116).</summary>
     private sealed class NoConflicts : IAccessConflicts
     {
         public Task<AccessConflictCheck> CheckAsync(string beneficiary, Guid entitlementId, IReadOnlyCollection<Guid> alsoPending, Guid? excludingItemId, CancellationToken cancellationToken) =>

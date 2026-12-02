@@ -157,7 +157,7 @@ public sealed class AccountLinkRequest
         AccountRules.ValidateType(type);
         AccountRules.ValidateName(name);
         AccountRules.ValidateTargetId(targetId);
-        AccountRules.ValidateOwner(owner);
+        AccountRules.ValidateLinkOwner(owner);
         var decision = AccountSecondPerson.Shared(() => SecondPersonDecision.Propose(maker, reason, now));
         return new AccountLinkRequest(id, applicationId, type, name, targetId, owner, decision);
     }

@@ -18,7 +18,8 @@ public sealed class TraceContextTests
     [Fact]
     public async Task ACallersTraceparentNeverBecomesTheRequestsTraceId()
     {
-        // Listen to ASP.NET Core's activities so every request has one, as with OpenTelemetry on.
+        // Listen to ASP.NET Core's activities so every request has one. This is not the OpenTelemetry instrumentation, which reads
+        // inbound headers itself: when it is added, this test must run with it on (R-046).
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "Microsoft.AspNetCore",

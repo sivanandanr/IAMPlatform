@@ -350,6 +350,20 @@ public sealed partial class RequestItemParityTests
         {
             (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.LifecycleReaderConnectionString, sql, Ct), sql)).Message.ShouldMatch("(?i)(permission|denied)", sql);
         }
+
+        // The script never turns a writing login into the API's reader (it would keep its write rights).
+        (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToModuleLoginAsync(Ct))).Message.ShouldContain("dedicated reader login");
+    }
+
+    [Fact]
+    public async Task AMalformedHrOwnerIdIsTooMuchToJudge()
+    {
+        var conflicts = Conflicts();
+        foreach (var owner in new[] { "person:not-a-guid", "person:" + Guid.CreateVersion7().ToString("N") })
+        {
+            var check = await conflicts.CheckAsync(owner, Guid.CreateVersion7(), [], null, Ct);
+            check.ShouldSatisfyAllConditions(c => c.TooMuchToJudge.ShouldBeTrue(owner), c => c.Conflicts.ShouldBeTrue("fails closed"));
+        }
     }
 
     // ---- Pilot helpers -----------------------------------------------------------------------------------------------------

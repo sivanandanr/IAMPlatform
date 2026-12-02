@@ -20,7 +20,7 @@ public interface IAccessConflicts
     /// <summary>The most other pending entitlements a caller may name.</summary>
     const int MaxAlsoPending = 200;
 
-    /// <param name="beneficiary">The sign-in id the access is for.</param>
+    /// <param name="beneficiary">The sign-in id the access is for, or an HR person's own owner id (<c>person:&lt;id&gt;</c>) for a birthright item.</param>
     /// <param name="entitlementId">The entitlement being requested or provisioned.</param>
     /// <param name="alsoPending">Other entitlements waiting for the same person (at most <see cref="MaxAlsoPending"/>).</param>
     /// <param name="excludingItemId">A provisioning item not to count (the one being re-checked), or null.</param>

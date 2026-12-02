@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Abstractions.SecondPerson;
 
 namespace IAM.Modules.Request.Domain.Items;
@@ -223,7 +224,7 @@ public sealed partial class RequestItem
     {
         var valid = (correlationId is null || IsTraceId(correlationId)) && id != Guid.Empty && applicationId != Guid.Empty && entitlementId != Guid.Empty && entitlementVersionId != Guid.Empty
             && matrixVersionId != Guid.Empty && matchedRuleId != Guid.Empty
-            && SecondPersonText.IsPerson(requester) && SecondPersonText.IsPerson(beneficiary) && SecondPersonText.IsPerson(policyMaker)
+            && SecondPersonText.IsPerson(requester) && SignInIds.IsSignInId(beneficiary) && SecondPersonText.IsPerson(policyMaker)
             && IsHash(entitlementContentHash) && IsHash(matrixContentHash)
             && (accountId is null) == (newAccount is not null) && accountId != Guid.Empty
             && (newAccount is null || (IsAccountType(newAccount.Type) && (newAccount.Name is null || IsAccountName(newAccount.Name))))

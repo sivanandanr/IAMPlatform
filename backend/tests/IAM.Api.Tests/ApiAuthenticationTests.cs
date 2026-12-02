@@ -34,6 +34,17 @@ public sealed class ApiAuthenticationTests : IDisposable
         body["subject"].ShouldBe("subject-123");
     }
 
+    [Theory]
+    [InlineData("system:provisioning")]
+    [InlineData("SYSTEM:hr-sync")]
+    [InlineData("person:0196a0b4-0000-7000-8000-000000000001")]
+    public async Task ATokenWhoseSubjectIsAPlatformPrincipalIsRejected(string subject)
+    {
+        using var response = await SendAsync(SecuredPath, _host.CreateValidToken(subject));
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.ToString().ShouldNotContain("error_description");
+    }
+
     [Fact]
     public async Task MissingTokenIsRejectedWithoutErrorDetails()
     {

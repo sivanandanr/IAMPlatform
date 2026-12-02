@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Persistence;
 using IAM.Persistence.PostgreSql;
 using IAM.Persistence.SqlServer;
@@ -59,7 +60,8 @@ internal static class ApiPersistence
             get
             {
                 var user = accessor.HttpContext?.User;
-                return user?.Identity?.IsAuthenticated == true ? user.FindFirstValue("sub") : null;
+                // A reserved subject (DL-116) never acts: authentication refuses it, and this never names it either.
+                return user?.Identity?.IsAuthenticated == true && user.FindFirstValue("sub") is { } subject && !SignInIds.IsReserved(subject) ? subject : null;
             }
         }
     }

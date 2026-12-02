@@ -86,7 +86,7 @@ public sealed class BirthrightDecider(
         var decisions = await evaluator.EvaluateJoinerAsync(facts, now, cancellationToken).ConfigureAwait(false);
         // The same policy granting the same entitlement: a decision for another entitlement of that policy never stands in for it.
         var match = decisions.FirstOrDefault(d => d.PolicyId == grant.PolicyId && d.EntitlementId == grant.EntitlementId);
-        if (match is null || match.EntitlementId != grant.EntitlementId || match.PolicyVersionId != grant.PolicyVersionId
+        if (match is null || match.PolicyVersionId != grant.PolicyVersionId
             || !string.Equals(match.PolicyContentHash, grant.PolicyContentHash, StringComparison.Ordinal)
             || !string.Equals(match.PolicyCompiledHash, grant.PolicyCompiledHash, StringComparison.Ordinal))
         {
@@ -133,6 +133,7 @@ public sealed class BirthrightDecider(
         {
             return Blocked(BlockReason.SodConflict, details, match.EvidenceJson);
         }
+
         if (bindings.For(entitlement.ApplicationId) is not { } binding)
         {
             return Blocked(BlockReason.ManualWork, details, match.EvidenceJson);

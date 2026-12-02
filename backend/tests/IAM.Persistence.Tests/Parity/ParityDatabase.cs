@@ -524,6 +524,10 @@ public sealed class ParityDatabase : IAsyncLifetime
     public Task GrantLifecycleReaderLoginAsync(CancellationToken ct) =>
         RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", LifecycleReaderLogin), ("@ReaderPassword", "iam_bootstrap.reader_password", _lifecycleReaderPassword)], ct);
 
+    /// <summary>Runs grant-lifecycle-reader.sql for the Lifecycle module's own login with its own password: the script must refuse it.</summary>
+    public Task GrantLifecycleReaderToModuleLoginAsync(CancellationToken ct) =>
+        RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", LifecycleAppLogin), ("@ReaderPassword", "iam_bootstrap.reader_password", _lifecycleAppPassword)], ct);
+
     /// <summary>Runs the reviewed revoke-access-bootstrap.sql as administrator (DL-063a).</summary>
     public Task RevokeAccessBootstrapLoginAsync(string login, CancellationToken ct) =>
         RunAdminScriptAsync("revoke-access-bootstrap.sql", [("@BootstrapLogin", "iam_bootstrap.login", login)], ct);

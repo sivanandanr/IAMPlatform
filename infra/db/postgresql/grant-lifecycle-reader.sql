@@ -16,11 +16,16 @@ BEGIN
     IF v_login !~ '^[a-z][a-z0-9_]{0,62}$' THEN
         RAISE EXCEPTION 'Invalid Lifecycle reader login name.';
     END IF;
-    IF v_password IS NULL OR length(v_password) < 16 THEN
-        RAISE EXCEPTION 'The Lifecycle reader login password must be at least 16 characters.';
+    IF v_password IS NULL OR length(v_password) < 16 OR length(v_password) > 128 THEN
+        RAISE EXCEPTION 'The Lifecycle reader login password must be 16 to 128 characters.';
     END IF;
     IF to_regclass('lifecycle.joiner_plan_item') IS NULL THEN
         RAISE EXCEPTION 'The lifecycle schema is not migrated to DL-114 yet; run the Lifecycle migrations first.';
+    END IF;
+    -- Never a module or writer login: one that is a member of any role or owns a schema would keep its write rights here.
+    IF EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = v_login)
+        OR EXISTS (SELECT FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE r.rolname = v_login) THEN
+        RAISE EXCEPTION 'That login writes or owns a schema; choose a dedicated reader login.';
     END IF;
 
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = v_login) THEN
