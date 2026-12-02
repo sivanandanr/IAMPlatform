@@ -188,6 +188,77 @@ public sealed partial class RequestItemParityTests
     }
 
     [Fact]
+    public async Task EveryTraceReadIsAuditedWithIdsAndCountsAndAReadWithoutItsRecordIsRefused()
+    {
+        var correlation = Guid.NewGuid().ToString("N");
+        await using (var traces = Traces(Auditor))
+        {
+            (await traces.Service.ForCorrelationAsync(correlation, null, 10, Ct)).Entries.ShouldBeEmpty();
+        }
+
+        await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
+        {
+            var reads = await audit.Events.AsNoTracking()
+                .Where(e => e.Action == IAuditTraceReadRecorder.Action && e.ActorId == Auditor && e.PayloadCanonical.Contains(correlation))
+                .ToListAsync(Ct);
+            var read = reads.ShouldHaveSingleItem("one read, one record");
+            read.ShouldSatisfyAllConditions(r => r.TargetType.ShouldBe(IAuditTraceReadRecorder.TargetType), r => r.TargetId.ShouldBe("correlation"));
+            // Ids and counts only: the stored payload names exactly these fields.
+            foreach (var field in new[] { "afterSeq", "correlationCount", "pageSize", "returnedCount", "rootsTruncated", "traceCorrelationId" })
+            {
+                read.PayloadCanonical.ShouldContain($"\"{field}\"", Case.Sensitive, field);
+            }
+
+            read.PayloadCanonical.ShouldNotContain("personId");
+        }
+
+        // When the read can't be recorded, it is refused: no trace leaves without its record.
+        await using (var traces = Traces(Auditor, new FailingRecorder()))
+        {
+            await Should.ThrowAsync<InvalidOperationException>(() => traces.Service.ForCorrelationAsync(correlation, null, 10, Ct));
+            await Should.ThrowAsync<InvalidOperationException>(() => traces.Service.ForPersonAsync(Guid.CreateVersion7(), null, 10, Ct));
+        }
+    }
+
+    [Fact]
+    public async Task APersonsTraceFollowsTheirNewestRootsWhenThereAreTooMany()
+    {
+        // 55 audit events about one person, each under its own correlation id, oldest first.
+        var person = Guid.CreateVersion7();
+        var correlations = Enumerable.Range(0, IAuditTraces.MaxRoots + 5).Select(_ => Guid.NewGuid().ToString("N")).ToList();
+        const string action = "test.trace.root";
+        await using (var administration = TestSupport.CreateAdministration(db.Provider, db.AdministrationAppConnectionString))
+        {
+            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:test"), new AuditActionCatalog([new AuditActionRegistration(action)]));
+            foreach (var correlation in correlations)
+            {
+                await using var tx = await administration.Database.BeginTransactionAsync(Ct);
+                await writer.AppendAsync(Microsoft.EntityFrameworkCore.Storage.DbContextTransactionExtensions.GetDbTransaction(tx), new AuditEventRecord
+                {
+                    Action = action,
+                    TargetType = AuditTraceService.PersonTarget,
+                    TargetId = person.ToString(),
+                    Outcome = AuditOutcome.Succeeded,
+                    OccurredAtUtc = UtcMicrosecondConverter.TruncateToMicroseconds(DateTimeOffset.UtcNow),
+                    CorrelationId = correlation,
+                    Payload = [],
+                }, Ct);
+                await tx.CommitAsync(Ct);
+            }
+        }
+
+        AuditTracePage trace;
+        await using (var traces = Traces(Auditor))
+        {
+            trace = await traces.Service.ForPersonAsync(person, null, IAuditTraces.MaxPageSize, Ct);
+        }
+
+        trace.ShouldSatisfyAllConditions(t => t.RootsTruncated.ShouldBeTrue(), t => t.CorrelationCount.ShouldBe(IAuditTraces.MaxRoots));
+        trace.Entries.Where(e => e.Action == action).Select(e => e.CorrelationId).Order(StringComparer.Ordinal)
+            .ShouldBe(correlations.Skip(5).Order(StringComparer.Ordinal), "the newest 50 roots, never the oldest");
+    }
+
+    [Fact]
     public async Task ALinkIsMadeByTwoOtherPeopleNeverChangesAndIsGuardedByTheDatabase()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -616,9 +687,16 @@ public sealed partial class RequestItemParityTests
         }
     }
 
-    /// <summary>The audit traces read with the audit reader login, following each module's records of the person.</summary>
-    private Scoped<AuditTraceService> Traces(string actor)
+    /// <summary>
+    /// The audit traces read with the audit reader login, following each module's records of the person; each read is recorded through
+    /// the Administration login (DL-117) unless the test gives its own recorder.
+    /// </summary>
+    private Scoped<AuditTraceService> Traces(string actor, IAuditTraceReadRecorder? recorder = null)
     {
+        var administration = TestSupport.CreateAdministration(db.Provider, db.AdministrationAppConnectionString);
+        recorder ??= new IAM.Modules.Administration.Infrastructure.Access.AuditTraceReadRecorder(administration,
+            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog([new AuditActionRegistration(IAuditTraceReadRecorder.Action)])),
+            TimeProvider.System);
         var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString);
         var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
@@ -626,7 +704,12 @@ public sealed partial class RequestItemParityTests
         var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
         var links = new PersonLinks(identity);
         IPersonTraceRoots[] roots = [new LifecycleTraceRoots(lifecycle), new RequestTraceRoots(request, links), new ProvisioningTraceRoots(provisioning, links)];
-        return new(new AuditTraceService(audit, roots, new FixedActor(actor), new Grants((Auditor, AccessActions.AuditTraceRead))), [audit, lifecycle, request, provisioning, identity]);
+        return new(new AuditTraceService(audit, roots, new FixedActor(actor), new Grants((Auditor, AccessActions.AuditTraceRead)), recorder), [audit, lifecycle, request, provisioning, identity, administration]);
+    }
+
+    private sealed class FailingRecorder : IAuditTraceReadRecorder
+    {
+        public Task RecordAsync(AuditTraceRead read, CancellationToken cancellationToken) => throw new InvalidOperationException("The audit store is not available.");
     }
 
     private sealed class Scoped<T>(T service, IAsyncDisposable[] contexts) : IAsyncDisposable

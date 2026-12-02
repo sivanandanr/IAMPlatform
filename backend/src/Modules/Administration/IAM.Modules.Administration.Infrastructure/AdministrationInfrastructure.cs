@@ -25,6 +25,8 @@ public static class AdministrationInfrastructure
         services.TryAddSingleton<AccessIntegrityAuditThrottle>();
         services.TryAddSingleton<AccessDenialAuditThrottle>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IPermissionDenialRecorder, AccessDenialRecorder>());
+        services.TryAddScoped<IAuditTraceReadRecorder, AuditTraceReadRecorder>();
+        services.AddSingleton(new AuditActionRegistration(IAuditTraceReadRecorder.Action));
         foreach (var action in AccessAuditActions.All)
         {
             services.AddSingleton(new AuditActionRegistration(action));

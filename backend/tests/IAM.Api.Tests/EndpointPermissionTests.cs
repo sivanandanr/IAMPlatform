@@ -302,6 +302,24 @@ public sealed class EndpointPermissionTests
         other.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    /// <summary>DL-117: reading audit traces has the per-person administration limit on top of the general one.</summary>
+    [Fact]
+    public async Task AuditTraceReadsHaveThePerPersonAdministrationLimit()
+    {
+        using var host = new ApiTestHost(
+            configureServices: services =>
+            {
+                services.RemoveAll<IPermissionEvaluator>();
+                services.AddSingleton<IPermissionEvaluator>(new FakeEvaluator(allow: false));
+            },
+            settings: new Dictionary<string, string> { [IamRateLimits.AdministrationWritesPerMinuteKey] = "1" });
+        var path = "/api/audit/trace?correlationId=" + new string('a', 32);
+        using var first = await GetAsync(host, path, host.CreateValidToken("auditor-1"));
+        using var second = await GetAsync(host, path, host.CreateValidToken("auditor-1"));
+        using var other = await GetAsync(host, path, host.CreateValidToken("auditor-2"));
+        new[] { first.StatusCode, second.StatusCode, other.StatusCode }.ShouldBe([HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests, HttpStatusCode.Forbidden]);
+    }
+
     [Fact]
     public async Task ADenialIsRecordedWithThePersonActionAndRouteOnly()
     {

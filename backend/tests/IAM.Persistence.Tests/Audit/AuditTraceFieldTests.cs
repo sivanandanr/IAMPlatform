@@ -40,6 +40,19 @@ public sealed class AuditTraceFieldTests
     }
 
     [Fact]
+    public void AFieldThatNamesAPersonIsNeverShownEvenWhenItLooksLikeAnId()
+    {
+        // Sign-in ids from the identity provider are often UUIDs (DL-117).
+        var uuid = Guid.NewGuid().ToString();
+        foreach (var name in new[] { "signInId", "SignInId", "employeeId", "beneficiaryId", "requesterId", "makerId", "checkerId", "ownerId", "subjectId", "actorId", "approverId" })
+        {
+            AuditTraceFields.Shows(name, uuid).ShouldBeFalse(name);
+        }
+
+        AuditTraceFields.Shows("personId", uuid).ShouldBeTrue("an HR person's id is the trace's own key");
+    }
+
+    [Fact]
     public void ACorrelationIdIs32LowerCaseHexDigitsAndTheReadActionIsTheCatalogs()
     {
         AuditTraceFields.IsCorrelationId(Guid.NewGuid().ToString("N")).ShouldBeTrue();
