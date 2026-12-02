@@ -58,6 +58,9 @@ public sealed class ParityDatabase : IAsyncLifetime
     /// <summary>The HR sync worker's narrow Identity login (DL-113, M4), granted by infra/db/*/grant-identity-hr.sql.</summary>
     public const string IdentityHrLogin = "iam_app_identity_hr";
 
+    /// <summary>The API's read-only Lifecycle login (DL-116), granted by infra/db/*/grant-lifecycle-reader.sql.</summary>
+    public const string LifecycleReaderLogin = "iam_app_lifecycle_reader";
+
     private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04@sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718";
     private const string PostgreSqlImage = "postgres:17.11-alpine3.24@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac";
     private const string DatabaseName = "iam";
@@ -77,6 +80,7 @@ public sealed class ParityDatabase : IAsyncLifetime
     private readonly string _provisioningAppPassword = NewPassword();
     private readonly string _lifecycleAppPassword = NewPassword();
     private readonly string _identityHrPassword = NewPassword();
+    private readonly string _lifecycleReaderPassword = NewPassword();
     private IDatabaseContainer? _container;
     private string _adminConnectionString = string.Empty;
 
@@ -137,6 +141,8 @@ public sealed class ParityDatabase : IAsyncLifetime
     public string LifecycleAppConnectionString => WithLogin(LifecycleAppLogin, _lifecycleAppPassword);
 
     public string IdentityHrConnectionString => WithLogin(IdentityHrLogin, _identityHrPassword);
+
+    public string LifecycleReaderConnectionString => WithLogin(LifecycleReaderLogin, _lifecycleReaderPassword);
 
     public IReadOnlyList<string> RequestFirstRunApplied { get; private set; } = [];
 
@@ -368,6 +374,10 @@ public sealed class ParityDatabase : IAsyncLifetime
             await lifecycle.Database.MigrateAsync(ct);
         }
 
+        // The API's read-only Lifecycle login, after the Lifecycle migrations (DL-116); twice, as it is idempotent.
+        await GrantLifecycleReaderLoginAsync(ct);
+        await GrantLifecycleReaderLoginAsync(ct);
+
         await using (var notification = TestSupport.CreateNotification(Provider, MigratorConnectionString))
         {
             var pending = (await notification.Database.GetPendingMigrationsAsync(ct)).ToList();
@@ -509,6 +519,42 @@ public sealed class ParityDatabase : IAsyncLifetime
     /// <summary>Runs the reviewed grant-identity-hr.sql as administrator (DL-113, M4).</summary>
     public Task GrantIdentityHrLoginAsync(CancellationToken ct) =>
         RunAdminScriptAsync("grant-identity-hr.sql", [("@HrLogin", "iam_bootstrap.hr_login", IdentityHrLogin), ("@HrPassword", "iam_bootstrap.hr_password", _identityHrPassword)], ct);
+
+    /// <summary>Runs the reviewed grant-lifecycle-reader.sql as administrator (DL-116).</summary>
+    public Task GrantLifecycleReaderLoginAsync(CancellationToken ct) =>
+        RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", LifecycleReaderLogin), ("@ReaderPassword", "iam_bootstrap.reader_password", _lifecycleReaderPassword)], ct);
+
+    /// <summary>Runs grant-lifecycle-reader.sql for the Lifecycle module's own login with its own password: the script must refuse it.</summary>
+    public Task GrantLifecycleReaderToModuleLoginAsync(CancellationToken ct) =>
+        RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", LifecycleAppLogin), ("@ReaderPassword", "iam_bootstrap.reader_password", _lifecycleAppPassword)], ct);
+
+    /// <summary>
+    /// Makes a login that can write to Lifecycle without being a module login (DL-116i): on SQL Server under a different user name in
+    /// db_datawriter, or with a direct INSERT grant; on PostgreSQL with a direct INSERT grant. Returns its name and a connection string
+    /// with its own password, so a test can prove the reader script refused it and left its password alone.
+    /// </summary>
+    [SuppressMessage("Security", "CA2100", Justification = "Test helper: names and the password are generated here; no user input.")]
+    public async Task<(string Login, string ConnectionString)> CreateWritingLoginAsync(bool otherUserName, CancellationToken ct, bool writes = true)
+    {
+        var login = "iam_test_writer_" + RandomNumberGenerator.GetString("abcdefghijkmnopqrstuvwxyz", 8);
+        var password = NewPassword();
+        string[] statements = Provider == DatabaseProvider.SqlServer
+            ? otherUserName
+                ? [$"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'", $"CREATE USER [{login}_u] FOR LOGIN [{login}]", writes ? $"ALTER ROLE [db_datawriter] ADD MEMBER [{login}_u]" : "SELECT 1"]
+                : [$"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'", $"CREATE USER [{login}] FOR LOGIN [{login}]", $"GRANT INSERT ON [lifecycle].[HrEvent] TO [{login}]"]
+            : [$"CREATE ROLE {login} LOGIN PASSWORD '{password}'", $"GRANT CONNECT ON DATABASE \"{new NpgsqlConnectionStringBuilder(_adminConnectionString).Database}\" TO {login}",
+                $"GRANT USAGE ON SCHEMA lifecycle TO {login}", $"GRANT INSERT ON lifecycle.hr_event TO {login}"];
+        foreach (var sql in statements)
+        {
+            await ExecuteAsync(_adminConnectionString, sql, ct);
+        }
+
+        return (login, WithLogin(login, password));
+    }
+
+    /// <summary>Runs grant-lifecycle-reader.sql for the given login with a new password: the script must refuse a login that writes.</summary>
+    public Task GrantLifecycleReaderToAsync(string login, CancellationToken ct) =>
+        RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", login), ("@ReaderPassword", "iam_bootstrap.reader_password", NewPassword())], ct);
 
     /// <summary>Runs the reviewed revoke-access-bootstrap.sql as administrator (DL-063a).</summary>
     public Task RevokeAccessBootstrapLoginAsync(string login, CancellationToken ct) =>

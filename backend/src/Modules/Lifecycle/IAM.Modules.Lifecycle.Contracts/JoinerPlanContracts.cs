@@ -43,4 +43,10 @@ public interface IJoinerPlanItems
     /// <see cref="MaxPage"/>).
     /// </summary>
     Task<IReadOnlyList<JoinerPlanGrant>> ListDueAsync(DateOnly firstDate, DateOnly lastDate, int skip, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The person's BIRTHRIGHT_AUTO grants, taken or not (DL-116: what a request's SoD check counts as planned for them), ordered by plan
+    /// item id, at most <see cref="MaxPage"/> plus one so a caller can tell there are too many to judge.
+    /// </summary>
+    Task<IReadOnlyList<JoinerPlanGrant>> ListForPersonAsync(Guid personId, CancellationToken cancellationToken);
 }

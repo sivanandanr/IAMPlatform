@@ -29,8 +29,8 @@ public sealed class RequestItemDomainTests
     [Fact]
     public void AnItemNamesExactlyOneTargetAndIsCompleteWhenFrozen()
     {
-        RequestItem Freeze(Guid? account, NewAccount? newAccount, string requester = "ann", int? days = 30) => RequestItem.Freeze(
-            Guid.CreateVersion7(), requester, "ann", Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Hash, account, newAccount, days,
+        RequestItem Freeze(Guid? account, NewAccount? newAccount, string requester = "ann", int? days = 30, string beneficiary = "ann") => RequestItem.Freeze(
+            Guid.CreateVersion7(), requester, beneficiary, Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Hash, account, newAccount, days,
             Guid.CreateVersion7(), Hash, Guid.CreateVersion7(), "matrix-author", "{}", "[]", Now);
 
         Freeze(Guid.CreateVersion7(), null).State.ShouldBe(RequestItemState.Submitted);
@@ -44,6 +44,8 @@ public sealed class RequestItemDomainTests
             () => Freeze(null, new NewAccount("Service", "bad name")),
             () => Freeze(Guid.CreateVersion7(), null, requester: " ann"),
             () => Freeze(Guid.CreateVersion7(), null, days: 0),
+            () => Freeze(Guid.CreateVersion7(), null, beneficiary: "person:" + Guid.CreateVersion7().ToString("D")),
+            () => Freeze(Guid.CreateVersion7(), null, beneficiary: "System:provisioning"),
         })
         {
             Should.Throw<RequestRefusedException>(bad).Refusal.ShouldBe(RequestRefusal.InvalidRecord);

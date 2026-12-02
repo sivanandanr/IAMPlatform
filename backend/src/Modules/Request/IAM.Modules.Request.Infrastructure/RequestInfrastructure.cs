@@ -19,6 +19,7 @@ public static class RequestInfrastructure
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IRequestItems, RequestItemService>();
         services.TryAddScoped<IRequestItemSource, RequestItemSource>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IAM.Modules.Audit.Contracts.IPersonTraceRoots, Items.RequestTraceRoots>());
         foreach (var action in RequestAuditActions.All)
         {
             services.AddSingleton(new AuditActionRegistration(action));

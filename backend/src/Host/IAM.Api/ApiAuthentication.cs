@@ -1,3 +1,4 @@
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -56,6 +57,21 @@ internal static class ApiAuthentication
                     ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
                     ClockSkew = TimeSpan.FromSeconds(30),
                     NameClaimType = "sub",
+                };
+
+                // DL-116: person: and system: name the platform's own principals; a token claiming one is refused, so no caller
+                // acts or is audited as a worker or as an HR person's own owner id.
+                options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        if (SignInIds.IsReserved(context.Principal?.FindFirst("sub")?.Value))
+                        {
+                            context.Fail("The subject is reserved.");
+                        }
+
+                        return Task.CompletedTask;
+                    },
                 };
             });
 

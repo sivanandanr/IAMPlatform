@@ -138,10 +138,36 @@ public sealed class AccountDomainTests
         Should.Throw<AccountRejectedException>(() => Propose(target: " CN=x")).Field.ShouldBe("TargetId");
         Should.Throw<AccountRejectedException>(() => Propose(target: "CN=x\n")).Field.ShouldBe("TargetId");
         Should.Throw<AccountRejectedException>(() => Propose(owner: " ana")).Field.ShouldBe("Owner");
+        foreach (var owner in new[] { "person:" + Guid.CreateVersion7().ToString("D"), "Person:x", "system:provisioning", "SYSTEM:hr-sync" })
+        {
+            Should.Throw<AccountRejectedException>(() => Propose(owner: owner), owner).Field.ShouldBe("Owner", "a link names a sign-in id only (DL-116)");
+        }
+
+        // Provisioning still records accounts for an unlinked joiner's HR person, never for a worker's actor.
+        Should.NotThrow(() => AccountRules.ValidateOwner("person:" + Guid.CreateVersion7().ToString("D")));
+        Should.Throw<AccountRejectedException>(() => AccountRules.ValidateOwner("System:provisioning")).Field.ShouldBe("Owner");
         Should.Throw<AccountRejectedException>(() => Propose(type: (AccountType)9)).Field.ShouldBe("Type");
         Should.Throw<AccountRejectedException>(() => AccountApi.ParseType("NHI")).Field.ShouldBe("Type");
         Should.Throw<AccountRejectedException>(() => AccountApi.ParseType("User")).Field.ShouldBe("Type");
         Should.Throw<AccountRejectedException>(() => AccountApi.ParseType("primary")).Field.ShouldBe("Type");
+    }
+
+    [Fact]
+    public void AStoredWaitingLinkToAnHrPersonOrAWorkerIsNeverApprovedButCanBeClosed()
+    {
+        foreach (var owner in new[] { "person:" + Guid.CreateVersion7().ToString("D"), "system:provisioning" })
+        {
+            AccountLinkRequest Stored() => AccountLinkRequest.Restore(
+                Guid.CreateVersion7(), App, AccountType.Primary, "ana.lim", "CN=x", owner, "admin", "r", Now, SecondPersonState.Proposed, null, null, null);
+
+            Should.Throw<AccountRefusedException>(() => Stored().Approve("checker", null, Now)).Refusal.ShouldBe(AccountRefusal.OwnerNotSignInId, owner);
+            var rejected = Stored();
+            rejected.Reject("checker", "Not a sign-in id", Now);
+            rejected.State.ShouldBe(SecondPersonState.Rejected, owner);
+            var withdrawn = Stored();
+            withdrawn.Withdraw("admin", null, Now);
+            withdrawn.State.ShouldBe(SecondPersonState.Withdrawn, owner);
+        }
     }
 
     [Fact]

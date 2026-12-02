@@ -1,0 +1,29 @@
+using IAM.Modules.Audit.Contracts;
+using IAM.Modules.Identity.Contracts;
+using IAM.Modules.Request.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace IAM.Modules.Request.Infrastructure.Items;
+
+/// <summary>
+/// The correlation ids of the requests made for a person's linked sign-in id (DL-116), for their audit trace. A person with no link has
+/// none. Read-only.
+/// </summary>
+public sealed class RequestTraceRoots(RequestDbContext db, IPersonLinks links) : IPersonTraceRoots
+{
+    public async Task<IReadOnlyList<string>> CorrelationIdsAsync(Guid personId, int max, CancellationToken cancellationToken)
+    {
+        if (await links.FindSignInAsync(personId, cancellationToken).ConfigureAwait(false) is not { } signIn)
+        {
+            return [];
+        }
+
+        var found = await db.Items.AsNoTracking()
+            .Where(i => i.Beneficiary == signIn && i.CorrelationId != null)
+            .OrderByDescending(i => i.SubmittedAtUtc)
+            .Select(i => i.CorrelationId!)
+            .Take(Math.Clamp(max, 0, 1000))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return [.. found.Distinct(StringComparer.Ordinal)];
+    }
+}

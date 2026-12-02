@@ -467,7 +467,8 @@ public sealed partial class RequestItemParityTests
             new EntitlementDirectory(catalog),
             new AccountDirectory(accounts),
             AccountRecorder(accounts, clock),
-            new ConnectorBindings(bindings));
+            new ConnectorBindings(bindings),
+            Conflicts());
         return (decider, [workflow, audit, request, catalog, accounts]);
     }
 

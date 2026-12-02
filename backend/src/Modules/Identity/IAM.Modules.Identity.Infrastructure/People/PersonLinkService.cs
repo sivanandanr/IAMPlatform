@@ -1,0 +1,275 @@
+using System.Diagnostics;
+using IAM.BuildingBlocks.Abstractions.People;
+using IAM.BuildingBlocks.Abstractions.SecondPerson;
+using IAM.BuildingBlocks.Persistence;
+using IAM.BuildingBlocks.Security;
+using IAM.Modules.Administration.Contracts;
+using IAM.Modules.Audit.Contracts;
+using IAM.Modules.Identity.Application.People;
+using IAM.Modules.Identity.Contracts;
+using IAM.Modules.Identity.Domain.People;
+using IAM.Modules.Identity.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+
+namespace IAM.Modules.Identity.Infrastructure.People;
+
+/// <summary>Audit action codes of person links (DL-116).</summary>
+public static class PersonLinkAuditActions
+{
+    public const string Proposed = "identity.person.link_proposed";
+    public const string Approved = "identity.person.linked";
+    public const string Rejected = "identity.person.link_rejected";
+    public const string Withdrawn = "identity.person.link_withdrawn";
+    public const string Refused = "identity.person.link_refused";
+
+    public static IReadOnlyList<string> All { get; } = [Proposed, Approved, Rejected, Withdrawn, Refused];
+}
+
+/// <summary>
+/// Linking a person recorded from HR to a sign-in id (DL-116). Each step and its audit event are saved in one transaction; every
+/// refusal, including a missing permission, is audited as denied with its code. The audit trail holds ids, codes and who decided:
+/// never a value or employee id.
+/// </summary>
+public sealed class PersonLinkService(
+    IdentityDbContext db,
+    IAuditWriter audit,
+    TimeProvider clock,
+    IIamDatabaseProvider databaseProvider,
+    IAuditActorAccessor actorAccessor,
+    IPermissionEvaluator permissions) : IPersonLinkAdministration
+{
+    private const string ProposedState = nameof(SecondPersonState.Proposed);
+    private const string ApprovedState = nameof(SecondPersonState.Approved);
+
+    public async Task<PersonLinkView> ProposeAsync(Guid personId, string signInId, string reason, CancellationToken cancellationToken)
+    {
+        var actor = Actor();
+        var person = await db.People.AsNoTracking().SingleOrDefaultAsync(p => p.Id == personId, cancellationToken).ConfigureAwait(false) ?? throw new PersonLinkNotFoundException();
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        PersonLinkRequest request;
+        try
+        {
+            await RequireAsync(actor, AccessActions.PeopleLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            request = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, signInId, actor, reason, Now());
+            await RequireFreeAsync(request, cancellationToken).ConfigureAwait(false);
+            if (await db.PersonLinkRequests.AnyAsync(r => (r.PersonId == personId || r.SignInId == request.SignInId) && r.State == ProposedState, cancellationToken).ConfigureAwait(false))
+            {
+                throw new PersonLinkRefusedException(PersonLinkRefusal.AlreadyPending);
+            }
+        }
+        catch (PersonLinkRefusedException refusal)
+        {
+            await RefuseAsync(tx, personId, "propose", refusal, null, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        db.PersonLinkRequests.Add(new PersonLinkRequestRow
+        {
+            Id = request.Id,
+            PersonId = request.PersonId,
+            SignInId = request.SignInId,
+            Maker = request.Maker,
+            Reason = request.Reason,
+            ProposedAtUtc = request.ProposedAtUtc,
+            State = request.State.ToString(),
+        });
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
+        await audit.AppendAsync(tx.GetDbTransaction(), Event(PersonLinkAuditActions.Proposed, request, request.Reason), cancellationToken).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return View(request);
+    }
+
+    public async Task<PersonLinkView?> FindAsync(Guid requestId, CancellationToken cancellationToken)
+    {
+        await RequireAsync(Actor(), AccessActions.PeopleApproveLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+        var row = await db.PersonLinkRequests.AsNoTracking().SingleOrDefaultAsync(r => r.Id == requestId, cancellationToken).ConfigureAwait(false);
+        return row is null ? null : View(Restore(row));
+    }
+
+    public Task<PersonLinkView> ApproveAsync(Guid requestId, string? reason, CancellationToken cancellationToken) =>
+        DecideAsync(requestId, "approve", PersonLinkAuditActions.Approved, async (request, actor) =>
+        {
+            request.RequireDecider(actor);
+            await RequireAsync(actor, AccessActions.PeopleApproveLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            await RequireAsync(request.Maker, AccessActions.PeopleLink, PersonLinkRefusal.MakerNoLongerAllowed, cancellationToken).ConfigureAwait(false);
+            var person = await db.People.AsNoTracking().SingleOrDefaultAsync(p => p.Id == request.PersonId, cancellationToken).ConfigureAwait(false)
+                ?? throw new PersonLinkRefusedException(PersonLinkRefusal.InvalidRecord);
+            await RequireFreeAsync(request, cancellationToken).ConfigureAwait(false);
+            request.Approve(actor, reason, person, Now());
+        }, cancellationToken);
+
+    public Task<PersonLinkView> RejectAsync(Guid requestId, string reason, CancellationToken cancellationToken) =>
+        DecideAsync(requestId, "reject", PersonLinkAuditActions.Rejected, async (request, actor) =>
+        {
+            request.RequireDecider(actor);
+            await RequireAsync(actor, AccessActions.PeopleApproveLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            request.Reject(actor, reason, Now());
+        }, cancellationToken);
+
+    public Task<PersonLinkView> WithdrawAsync(Guid requestId, string? reason, CancellationToken cancellationToken) =>
+        DecideAsync(requestId, "withdraw", PersonLinkAuditActions.Withdrawn, async (request, actor) =>
+        {
+            await RequireAsync(actor, AccessActions.PeopleLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            request.Withdraw(actor, reason, Now());
+        }, cancellationToken);
+
+    private async Task<PersonLinkView> DecideAsync(Guid requestId, string step, string action, Func<PersonLinkRequest, string, Task> decide, CancellationToken cancellationToken)
+    {
+        var actor = Actor();
+        var row = await db.PersonLinkRequests.SingleOrDefaultAsync(r => r.Id == requestId, cancellationToken).ConfigureAwait(false) ?? throw new PersonLinkNotFoundException();
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        PersonLinkRequest request;
+        try
+        {
+            request = Restore(row);
+            await decide(request, actor).ConfigureAwait(false);
+        }
+        catch (PersonLinkRefusedException refusal)
+        {
+            await RefuseAsync(tx, row.PersonId, step, refusal, requestId, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        row.State = request.State.ToString();
+        row.Checker = request.Checker;
+        row.DecisionReason = request.DecisionReason;
+        row.DecidedAtUtc = request.DecidedAtUtc;
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
+        await audit.AppendAsync(tx.GetDbTransaction(), Event(action, request, request.DecisionReason), cancellationToken).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return View(request);
+    }
+
+    /// <summary>Neither the person nor the sign-in id may already be linked: a link never changes (the database also refuses it).</summary>
+    private async Task RequireFreeAsync(PersonLinkRequest request, CancellationToken cancellationToken)
+    {
+        var linked = await db.PersonLinkRequests.AsNoTracking()
+            .Where(r => r.State == ApprovedState && (r.PersonId == request.PersonId || r.SignInId == request.SignInId))
+            .Select(r => new { r.PersonId, r.SignInId })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (linked.Any(l => l.PersonId == request.PersonId))
+        {
+            throw new PersonLinkRefusedException(PersonLinkRefusal.PersonAlreadyLinked);
+        }
+
+        if (linked.Count > 0)
+        {
+            throw new PersonLinkRefusedException(PersonLinkRefusal.SignInAlreadyLinked);
+        }
+    }
+
+    private static PersonLinkRequest Restore(PersonLinkRequestRow row) => PersonLinkRequest.Restore(
+        row.Id, row.PersonId, row.SignInId, row.Maker, row.Reason, row.ProposedAtUtc,
+        row.State switch
+        {
+            nameof(SecondPersonState.Proposed) => SecondPersonState.Proposed,
+            nameof(SecondPersonState.Approved) => SecondPersonState.Approved,
+            nameof(SecondPersonState.Rejected) => SecondPersonState.Rejected,
+            nameof(SecondPersonState.Withdrawn) => SecondPersonState.Withdrawn,
+            _ => 0,
+        },
+        row.Checker, row.DecisionReason, row.DecidedAtUtc);
+
+    private async Task RequireAsync(string person, string action, PersonLinkRefusal refusal, CancellationToken cancellationToken)
+    {
+        if (!await permissions.CanAsync(person, action, cancellationToken).ConfigureAwait(false))
+        {
+            throw new PersonLinkRefusedException(refusal);
+        }
+    }
+
+    private string Actor() =>
+        actorAccessor.CurrentActor is { Length: > 0 } actor ? actor : throw new PersonLinkRefusedException(PersonLinkRefusal.NotAllowed);
+
+    private DateTimeOffset Now() => UtcMicrosecondConverter.TruncateToMicroseconds(clock.GetUtcNow());
+
+    private async Task SaveAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || databaseProvider.IsUniqueViolation(ex) || databaseProvider.IsConcurrencyFailure(ex))
+        {
+            throw new PersonLinkConflictException("The person, the sign-in id or the request was changed by someone else; reload and try again.", ex);
+        }
+    }
+
+    private async Task RefuseAsync(IDbContextTransaction tx, Guid personId, string step, PersonLinkRefusedException refusal, Guid? requestId, CancellationToken cancellationToken)
+    {
+        db.ChangeTracker.Clear();
+        List<AuditPayloadField> payload = [Field("step", step), Field("refusal", (refusal.Refusal ?? PersonLinkRefusal.InvalidRecord).ToString())];
+        if (requestId is { } id)
+        {
+            payload.Add(Field("requestId", id.ToString()));
+        }
+
+        await audit.AppendAsync(tx.GetDbTransaction(), new AuditEventRecord
+        {
+            Action = PersonLinkAuditActions.Refused,
+            TargetType = PersonAuditActions.Target,
+            TargetId = personId.ToString(),
+            Outcome = AuditOutcome.Denied,
+            OccurredAtUtc = Now(),
+            CorrelationId = Activity.Current?.TraceId.ToHexString() ?? Guid.NewGuid().ToString("N"),
+            Payload = [.. payload],
+        }, cancellationToken).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private AuditEventRecord Event(string action, PersonLinkRequest request, string? reason) => new()
+    {
+        Action = action,
+        TargetType = PersonAuditActions.Target,
+        TargetId = request.PersonId.ToString(),
+        Outcome = AuditOutcome.Succeeded,
+        OccurredAtUtc = Now(),
+        CorrelationId = Activity.Current?.TraceId.ToHexString() ?? Guid.NewGuid().ToString("N"),
+        Reason = reason,
+        Payload =
+        [
+            Field("requestId", request.Id.ToString()),
+            Field("signInId", request.SignInId),
+            Field("maker", request.Maker),
+            Field("state", request.State.ToString()),
+        ],
+    };
+
+    private static AuditPayloadField Field(string name, string value) => new(name, value, AuditFieldClass.Plain);
+
+    private static PersonLinkView View(PersonLinkRequest r) => new(
+        r.Id, r.PersonId, r.SignInId, r.Maker, r.Reason, r.ProposedAtUtc, r.State.ToString(), r.Checker, r.DecisionReason, r.DecidedAtUtc);
+}
+
+/// <summary>
+/// Reads approved links (DL-116). A link whose person was anonymised is never answered, and a damaged store (two links for one person
+/// or one sign-in id, which the database refuses) answers nothing rather than guess.
+/// </summary>
+public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
+{
+    private const string ApprovedState = nameof(SecondPersonState.Approved);
+
+    public async Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken)
+    {
+        if (!SignInIds.IsSignInId(signInId))
+        {
+            return null;
+        }
+
+        var found = await Linked().Where(l => l.SignInId == signInId).Select(l => l.PersonId).Take(2).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return found.Count == 1 ? found[0] : null;
+    }
+
+    public async Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken)
+    {
+        var found = await Linked().Where(l => l.PersonId == personId).Select(l => l.SignInId).Take(2).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return found.Count == 1 && SignInIds.IsSignInId(found[0]) ? found[0] : null;
+    }
+
+    private IQueryable<PersonLinkRequestRow> Linked() =>
+        from link in db.PersonLinkRequests.AsNoTracking()
+        join person in db.People.AsNoTracking() on link.PersonId equals person.Id
+        where link.State == ApprovedState && person.AnonymisedByRequestId == null
+        select link;
+}

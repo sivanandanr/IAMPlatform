@@ -15,9 +15,14 @@ using IAM.Modules.Catalog.Infrastructure.Applications;
 using IAM.Modules.Catalog.Infrastructure.Entitlements;
 using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Identity.Infrastructure.Attributes;
+using IAM.Modules.Identity.Infrastructure.People;
+using IAM.Modules.Lifecycle.Infrastructure.Plans;
 using IAM.Modules.Organization.Contracts;
 using IAM.Modules.Organization.Infrastructure.Workgroups;
 using IAM.Modules.Policy.Contracts;
+using IAM.Modules.Policy.Infrastructure.Birthright;
+using IAM.Modules.Policy.Infrastructure.Sod;
+using IAM.Modules.Provisioning.Infrastructure.Items;
 using IAM.Modules.Request.Application.Items;
 using IAM.Modules.Request.Contracts;
 using IAM.Modules.Request.Domain.Items;
@@ -414,7 +419,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
 
     // ---- Services ------------------------------------------------------------------------------------------------------
 
-    private RequestScope Service(string actor, IApprovalMatrix matrix)
+    private RequestScope Service(string actor, IApprovalMatrix matrix, IPersonAttributeSource? people = null)
     {
         var context = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
@@ -424,9 +429,25 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var service = new RequestItemService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
             new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount)),
-            new EntitlementDirectory(catalog), new AccountDirectory(accounts), new AccountNaming(accounts), new UnavailablePersonAttributeSource(), matrix,
-            new ApprovalStageChecks(workflow));
+            new EntitlementDirectory(catalog), new AccountDirectory(accounts), new AccountNaming(accounts), people ?? new UnavailablePersonAttributeSource(), matrix,
+            new ApprovalStageChecks(workflow), Conflicts());
         return new RequestScope(service, context, catalog, accounts, workflowContext);
+    }
+
+    /// <summary>
+    /// The real SoD check (DL-116), each module read with its own login: provisioning items, approved person links, joiner plans and the
+    /// active SoD rules. Its contexts are disposed with the test.
+    /// </summary>
+    private AccessConflicts Conflicts()
+    {
+        var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString);
+        var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
+        var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString);
+        var policy = TestSupport.CreatePolicy(db.Provider, db.PolicyAppConnectionString);
+        var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
+        _disposables.AddRange([provisioning, identity, lifecycle, policy, catalog]);
+        return new AccessConflicts(provisioning, new PersonLinks(identity), new JoinerPlanItems(lifecycle),
+            new SodRuleDirectory(new BirthrightChecks(new EntitlementDirectory(catalog), new AnyWorkgroup(), policy)));
     }
 
     private CatalogScope Catalog(string actor, Grants permissions)

@@ -34,7 +34,7 @@ public sealed class AuditTrail(AuditDbContext db) : IAuditTrail
         return [.. rows.Select(r => new AuditTrailEntry(r.Id, r.Seq, r.Action, r.Outcome, Payload(r.PayloadCanonical, out var parsed), parsed && Intact(r)))];
     }
 
-    private static bool Intact(AuditEventRow r) =>
+    internal static bool Intact(AuditEventRow r) =>
         string.Equals(
             r.RowHash,
             AuditEventValidator.ComputeRowHash(new ValidatedAuditEvent(
@@ -43,7 +43,7 @@ public sealed class AuditTrail(AuditDbContext db) : IAuditTrail
             StringComparison.Ordinal);
 
     /// <summary>The payload's fields, or none (and <paramref name="parsed"/> false) if it isn't a flat object of strings.</summary>
-    private static Dictionary<string, string?> Payload(string canonical, out bool parsed)
+    internal static Dictionary<string, string?> Payload(string canonical, out bool parsed)
     {
         var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
         parsed = false;

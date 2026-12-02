@@ -37,6 +37,15 @@
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )"
         }
       },
+      "iam.buildingblocks.security": {
+        "type": "Project"
+      },
+      "iam.modules.administration.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "IAM.BuildingBlocks.Abstractions": "[1.0.0, )"
+        }
+      },
       "iam.modules.audit.application": {
         "type": "Project",
         "dependencies": {
@@ -62,6 +71,7 @@
         "dependencies": {
           "IAM.BuildingBlocks.Abstractions": "[1.0.0, )",
           "IAM.BuildingBlocks.Persistence": "[1.0.0, )",
+          "IAM.BuildingBlocks.Security": "[1.0.0, )",
           "IAM.Modules.Audit.Application": "[1.0.0, )",
           "IAM.Modules.Audit.Contracts": "[1.0.0, )",
           "IAM.Modules.Audit.Domain": "[1.0.0, )"

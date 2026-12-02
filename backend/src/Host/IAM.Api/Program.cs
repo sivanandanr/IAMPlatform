@@ -23,6 +23,8 @@ using IAM.Modules.Workflow.Endpoints;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 1 * 1024 * 1024);
+// DL-116: a caller's traceparent never becomes the correlation id the audit records and the audit trace follow.
+builder.Services.AddSingleton<System.Diagnostics.DistributedContextPropagator, IAM.Api.ServerTraceContext>();
 builder.Services.AddIamApiAuthentication(builder.Configuration, builder.Environment);
 builder.Services.AddIamPermissionAuthorization();
 builder.Services.AddIamRateLimits(builder.Configuration);

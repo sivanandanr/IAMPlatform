@@ -151,6 +151,12 @@
           "IAM.BuildingBlocks.Abstractions": "[1.0.0, )"
         }
       },
+      "iam.modules.provisioning.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "IAM.BuildingBlocks.Abstractions": "[1.0.0, )"
+        }
+      },
       "iam.modules.request.application": {
         "type": "Project",
         "dependencies": {

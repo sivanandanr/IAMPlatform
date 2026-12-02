@@ -142,7 +142,7 @@ public static class AccountApi
                         or AccountRefusal.MakerNoLongerAllowed => AccountFailureKind.Forbidden,
                     AccountRefusal.NotProposed or AccountRefusal.AlreadyPending or AccountRefusal.NoDraft or AccountRefusal.DraftChanged
                         or AccountRefusal.ApplicationNotActive or AccountRefusal.PrimaryExists or AccountRefusal.NameInUse
-                        or AccountRefusal.TargetInUse => AccountFailureKind.WrongState,
+                        or AccountRefusal.TargetInUse or AccountRefusal.OwnerNotSignInId => AccountFailureKind.WrongState,
                     AccountRefusal.InvalidRecord or null => AccountFailureKind.Unavailable,
                     _ => AccountFailureKind.Invalid,
                 };

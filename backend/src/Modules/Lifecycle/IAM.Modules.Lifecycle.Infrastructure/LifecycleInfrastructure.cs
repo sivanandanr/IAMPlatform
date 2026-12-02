@@ -31,6 +31,19 @@ public static class LifecycleInfrastructure
         return services;
     }
 
+    /// <summary>
+    /// The read-only view of joiner plans for the API (DL-116): the plan items a request's SoD check counts, and a person's correlation ids
+    /// for their audit trace. The host then needs <c>ConnectionStrings:lifecycle</c>.
+    /// </summary>
+    public static IServiceCollection AddLifecycleQueries(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddIamDbContext<LifecycleDbContext>(LifecycleDbContext.SchemaName);
+        services.TryAddScoped<IAM.Modules.Lifecycle.Contracts.IJoinerPlanItems, JoinerPlanItems>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IPersonTraceRoots, LifecycleTraceRoots>());
+        return services;
+    }
+
     /// <summary>The mock HR source (not production-ready, rule 10) and the sync pass over it.</summary>
     public static IServiceCollection AddMockHrSync(this IServiceCollection services, MockHrSettings source, HrSyncSettings sync)
     {

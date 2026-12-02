@@ -3,6 +3,7 @@ using IAM.Modules.Catalog.Contracts;
 using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Lifecycle.Contracts;
 using IAM.Modules.Policy.Contracts;
+using IAM.Modules.Provisioning.Contracts;
 using IAM.Modules.Provisioning.Domain.Items;
 
 namespace IAM.Modules.Provisioning.Infrastructure.Items;
@@ -19,10 +20,13 @@ public sealed record BirthrightDecision(ProvisioningPlan Plan, JoinerPlanGrant? 
 /// <item>Classified again now from the person's current values, the same grant must still be BIRTHRIGHT_AUTO under the same policy
 /// version and hashes (stale data, a new SoD rule, a changed entitlement or a retired policy all stop it).</item>
 /// <item>The entitlement version, the connector, the group container, and the account rules hold as for an approved item.</item>
+/// <item>No active SoD rule is broken with what the person holds or is getting, under either owner (DL-116).</item>
 /// </list>
 /// The account is the person's live Primary account in the application if there is one; otherwise a new Primary account named by the
-/// application's naming rule from the person's current HR data, owned by the HR person (<c>person:&lt;id&gt;</c>) until people are linked
-/// to sign-in identities (DL-059d). It grants nothing itself.
+/// application's naming rule from the person's current HR data. Its owner is the sign-in id a second person linked the person to
+/// (DL-116), so requested access later finds the same account; a person with no link is owned by the HR person (<c>person:&lt;id&gt;</c>).
+/// An account made before the link keeps its owner, and an item keeps the owner it was taken with, since a link only ever appears and
+/// never changes. It grants nothing itself.
 /// </summary>
 public sealed class BirthrightDecider(
     IJoinerPlanItems plans,
@@ -32,16 +36,21 @@ public sealed class BirthrightDecider(
     IAccountDirectory accounts,
     IAccountProvisioning accountRules,
     IAccountNaming naming,
-    ConnectorBindings bindings)
+    ConnectorBindings bindings,
+    IPersonLinks links,
+    IAccessConflicts conflicts)
 {
     public const string OwnerPrefix = "person:";
     public const string PrimaryAccount = "Primary";
 
-    /// <summary>Who owns a joiner's account until DL-059d links people to sign-in identities.</summary>
+    /// <summary>Who owns the account of a joiner who isn't linked to a sign-in id (DL-115, DL-116).</summary>
     public static string Owner(Guid personId) => OwnerPrefix + personId.ToString("D");
 
-    /// <summary>The plan or block for the plan item, or null when it isn't due yet.</summary>
-    public async Task<BirthrightDecision?> DecideAsync(Guid planItemId, DateTimeOffset now, CancellationToken cancellationToken)
+    /// <summary>
+    /// The plan or block for the plan item, or null when it isn't due yet. <paramref name="heldOwner"/> is the owner a stored item was
+    /// taken with (null when taking it): it is kept as long as it is still one of the person's owners.
+    /// </summary>
+    public async Task<BirthrightDecision?> DecideAsync(Guid planItemId, DateTimeOffset now, CancellationToken cancellationToken, string? heldOwner = null)
     {
         var grant = await plans.FindAsync(planItemId, cancellationToken).ConfigureAwait(false);
         if (grant is null)
@@ -75,9 +84,9 @@ public sealed class BirthrightDecider(
         // Classified again now, from current values only (DL-113): the grant must still be automatic under the same policy version.
         var facts = person.Values.Where(v => v.Current).Select(v => new JoinerFact(v.AttributeId, v.Value, v.SynchronizedAtUtc)).ToList();
         var decisions = await evaluator.EvaluateJoinerAsync(facts, now, cancellationToken).ConfigureAwait(false);
-        var match = decisions.FirstOrDefault(d => d.PolicyId == grant.PolicyId && d.EntitlementId == grant.EntitlementId)
-            ?? decisions.FirstOrDefault(d => d.PolicyId == grant.PolicyId);
-        if (match is null || match.EntitlementId is null || match.PolicyVersionId != grant.PolicyVersionId
+        // The same policy granting the same entitlement: a decision for another entitlement of that policy never stands in for it.
+        var match = decisions.FirstOrDefault(d => d.PolicyId == grant.PolicyId && d.EntitlementId == grant.EntitlementId);
+        if (match is null || match.PolicyVersionId != grant.PolicyVersionId
             || !string.Equals(match.PolicyContentHash, grant.PolicyContentHash, StringComparison.Ordinal)
             || !string.Equals(match.PolicyCompiledHash, grant.PolicyCompiledHash, StringComparison.Ordinal))
         {
@@ -95,8 +104,36 @@ public sealed class BirthrightDecider(
             return Blocked(BlockReason.EntitlementChanged, null, match.EvidenceJson);
         }
 
-        var owner = Owner(person.PersonId);
+        // The linked sign-in id first, then the HR person (DL-116): a live Primary account under either is the account.
+        List<string> owners = [Owner(person.PersonId)];
+        if (await links.FindSignInAsync(person.PersonId, cancellationToken).ConfigureAwait(false) is { } signIn)
+        {
+            owners.Insert(0, signIn);
+        }
+
+        AccountRecord? existing = null;
+        foreach (var candidate in owners)
+        {
+            existing = (await accounts.ForOwnerAsync(entitlement.ApplicationId, candidate, cancellationToken).ConfigureAwait(false))
+                .Where(a => a.Type == PrimaryAccount && a.Status == "Active" && !string.IsNullOrEmpty(a.TargetId))
+                .OrderBy(a => a.Id)
+                .FirstOrDefault();
+            if (existing is not null)
+            {
+                break;
+            }
+        }
+
+        var owner = existing?.Owner ?? (heldOwner is not null && owners.Contains(heldOwner, StringComparer.Ordinal) ? heldOwner : owners[0]);
         var details = new ItemDetails(owner, entitlement.ApplicationId, entitlement.EntitlementId, entitlement.VersionId, null, null, null);
+
+        // SoD against everything the person holds or is getting under either owner (DL-116, CLAUDE.md rule 1): access requested before
+        // the link, or a rule published after it was granted, stops the birthright item; too much to judge stops it too.
+        if ((await conflicts.CheckAsync(Owner(person.PersonId), entitlement.EntitlementId, [], planItemId, cancellationToken).ConfigureAwait(false)).Conflicts)
+        {
+            return Blocked(BlockReason.SodConflict, details, match.EvidenceJson);
+        }
+
         if (bindings.For(entitlement.ApplicationId) is not { } binding)
         {
             return Blocked(BlockReason.ManualWork, details, match.EvidenceJson);
@@ -113,10 +150,6 @@ public sealed class BirthrightDecider(
         }
 
         ProvisioningPlan plan;
-        var existing = (await accounts.ForOwnerAsync(entitlement.ApplicationId, owner, cancellationToken).ConfigureAwait(false))
-            .Where(a => a.Type == PrimaryAccount && a.Status == "Active" && !string.IsNullOrEmpty(a.TargetId))
-            .OrderBy(a => a.Id)
-            .FirstOrDefault();
         if (existing is not null)
         {
             plan = ProvisioningPlanner.ForExistingAccount(planItemId, null, details with { AccountId = existing.Id }, existing.TargetId!, entitlement.TechnicalName, binding, now, ProvisioningBasis.Birthright);
@@ -147,8 +180,8 @@ public sealed class BirthrightDecider(
     }
 
     /// <summary>The new account's name the birthright basis stands behind now, or null (the runner's undo trusts only that, DL-101).</summary>
-    public async Task<string?> RecordedAccountNameAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken) =>
-        await DecideAsync(itemId, now, cancellationToken).ConfigureAwait(false) is { Plan.Item: { State: ProvisioningState.Planned, NewAccountType: not null, AccountName: { } name } } ? name : null;
+    public async Task<string?> RecordedAccountNameAsync(Guid itemId, DateTimeOffset now, CancellationToken cancellationToken, string? heldOwner = null) =>
+        await DecideAsync(itemId, now, cancellationToken, heldOwner).ConfigureAwait(false) is { Plan.Item: { State: ProvisioningState.Planned, NewAccountType: not null, AccountName: { } name } } ? name : null;
 
     private static ProvisioningPlan Block(Guid itemId, BlockReason reason, ItemDetails? details, DateTimeOffset now) =>
         new(ProvisioningItem.Block(itemId, null, reason, null, details, now, ProvisioningBasis.Birthright), []);

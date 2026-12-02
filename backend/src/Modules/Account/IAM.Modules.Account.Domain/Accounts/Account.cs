@@ -1,3 +1,4 @@
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Abstractions.SecondPerson;
 
 namespace IAM.Modules.Account.Domain.Accounts;
@@ -157,7 +158,7 @@ public sealed class AccountLinkRequest
         AccountRules.ValidateType(type);
         AccountRules.ValidateName(name);
         AccountRules.ValidateTargetId(targetId);
-        AccountRules.ValidateOwner(owner);
+        AccountRules.ValidateLinkOwner(owner);
         var decision = AccountSecondPerson.Shared(() => SecondPersonDecision.Propose(maker, reason, now));
         return new AccountLinkRequest(id, applicationId, type, name, targetId, owner, decision);
     }
@@ -183,7 +184,13 @@ public sealed class AccountLinkRequest
             AccountRules.ValidateType(type);
             AccountRules.ValidateName(name);
             AccountRules.ValidateTargetId(targetId);
-            AccountRules.ValidateOwner(owner);
+
+            // As stored: a request proposed before DL-116(i) may name a reserved owner; it is still read, so it can be rejected or
+            // withdrawn, and Approve refuses it.
+            if (!SecondPersonText.IsPerson(owner))
+            {
+                throw new AccountRejectedException("Owner", "must be one person's id");
+            }
         }
         catch (AccountRejectedException ex)
         {
@@ -223,6 +230,11 @@ public sealed class AccountLinkRequest
     public Account Approve(string checker, string? reason, DateTimeOffset now)
     {
         RequireDecider(checker);
+        if (!SignInIds.IsSignInId(Owner))
+        {
+            throw new AccountRefusedException(AccountRefusal.OwnerNotSignInId);
+        }
+
         AccountSecondPerson.Shared(() => SecondPersonDecision.RequireOptionalReason(reason));
         AccountSecondPerson.Shared(() => _decision.Approve(checker, reason, now));
         return Account.FromLink(this);

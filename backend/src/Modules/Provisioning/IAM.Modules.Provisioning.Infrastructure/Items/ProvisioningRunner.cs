@@ -239,7 +239,7 @@ public sealed partial class ProvisioningRunner(
         {
             // An approved item from its verified approval; a birthright item from its plan item, classified again now (DL-115).
             fresh = item.Basis == ProvisioningBasis.Birthright
-                ? await decider.DecideBirthrightAsync(item.Id, Now(), cancellationToken).ConfigureAwait(false)
+                ? await decider.DecideBirthrightAsync(item.Id, Now(), cancellationToken, item.Beneficiary).ConfigureAwait(false)
                 : await decider.DecideAsync(item.Id, item.ApprovalActions ?? 1, Now(), cancellationToken).ConfigureAwait(false);
         }
         catch (ApprovalChangingException)
@@ -796,7 +796,7 @@ public sealed partial class ProvisioningRunner(
             }
 
             var recordedName = item.Basis == ProvisioningBasis.Birthright
-                ? await decider.RecordedBirthrightAccountNameAsync(item.Id, Now(), cancellationToken).ConfigureAwait(false)
+                ? await decider.RecordedBirthrightAccountNameAsync(item.Id, Now(), cancellationToken, item.Beneficiary).ConfigureAwait(false)
                 : await decider.RecordedAccountNameAsync(item.Id, cancellationToken).ConfigureAwait(false);
             if (!string.Equals(recordedName, item.AccountName, StringComparison.Ordinal)
                 || await accountDirectory.IsTargetRecordedAsync(applicationId, create[0].TargetId, cancellationToken).ConfigureAwait(false))

@@ -60,6 +60,7 @@ public static class ProvisioningInfrastructure
         ArgumentNullException.ThrowIfNull(services);
         AddCore(services);
         services.TryAddScoped<IProvisioningItems, ProvisioningItemQueries>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IPersonTraceRoots, ProvisioningTraceRoots>());
         return services;
     }
 
@@ -73,6 +74,7 @@ public static class ProvisioningInfrastructure
         services.AddSingleton<ProvisioningCoreMarker>();
         services.AddIamDbContext<ProvisioningDbContext>(ProvisioningDbContext.SchemaName);
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped<IAM.Modules.Provisioning.Contracts.IAccessConflicts, AccessConflicts>();
         foreach (var action in ProvisioningAuditActions.All)
         {
             services.AddSingleton(new AuditActionRegistration(action));

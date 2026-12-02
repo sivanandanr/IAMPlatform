@@ -32,4 +32,16 @@ public static class AuditInfrastructure
         services.TryAddScoped<IAuditTrail, AuditTrail>();
         return services;
     }
+
+    /// <summary>
+    /// Registers the audit traces for auditors (DL-116). Like <see cref="AddAuditTrail"/>, the host then needs
+    /// <c>ConnectionStrings:audit</c>, the audit reader login; each module adds its own <see cref="IPersonTraceRoots"/>.
+    /// </summary>
+    public static IServiceCollection AddAuditTraces(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddAuditTrail();
+        services.TryAddScoped<IAM.Modules.Audit.Application.IAuditTraces, AuditTraceService>();
+        return services;
+    }
 }

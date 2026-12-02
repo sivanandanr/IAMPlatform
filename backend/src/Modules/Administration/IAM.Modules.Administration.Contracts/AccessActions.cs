@@ -23,6 +23,8 @@ public static class AccessActions
     public const string AttributesApprove = "identity.attributes.approve";
     public const string PeopleAnonymise = "identity.people.anonymise";
     public const string PeopleApproveAnonymisation = "identity.people.approve-anonymisation";
+    public const string PeopleLink = "identity.people.link";
+    public const string PeopleApproveLink = "identity.people.approve-link";
     public const string ApplicationsRead = "catalog.applications.read";
     public const string ApplicationsManage = "catalog.applications.manage";
     public const string ApplicationsApprove = "catalog.applications.approve";
@@ -50,4 +52,5 @@ public static class AccessActions
     public const string RequestItemsRead = "request.items.read";
     public const string RequestItemsNameAccount = "request.items.name-account";
     public const string ProvisioningItemsRead = "provisioning.items.read";
+    public const string AuditTraceRead = "audit.trace.read";
 }
