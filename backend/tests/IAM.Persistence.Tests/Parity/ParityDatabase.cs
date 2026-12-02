@@ -528,6 +528,34 @@ public sealed class ParityDatabase : IAsyncLifetime
     public Task GrantLifecycleReaderToModuleLoginAsync(CancellationToken ct) =>
         RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", LifecycleAppLogin), ("@ReaderPassword", "iam_bootstrap.reader_password", _lifecycleAppPassword)], ct);
 
+    /// <summary>
+    /// Makes a login that can write to Lifecycle without being a module login (DL-116i): on SQL Server under a different user name in
+    /// db_datawriter, or with a direct INSERT grant; on PostgreSQL with a direct INSERT grant. Returns its name and a connection string
+    /// with its own password, so a test can prove the reader script refused it and left its password alone.
+    /// </summary>
+    [SuppressMessage("Security", "CA2100", Justification = "Test helper: names and the password are generated here; no user input.")]
+    public async Task<(string Login, string ConnectionString)> CreateWritingLoginAsync(bool otherUserName, CancellationToken ct, bool writes = true)
+    {
+        var login = "iam_test_writer_" + RandomNumberGenerator.GetString("abcdefghijkmnopqrstuvwxyz", 8);
+        var password = NewPassword();
+        string[] statements = Provider == DatabaseProvider.SqlServer
+            ? otherUserName
+                ? [$"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'", $"CREATE USER [{login}_u] FOR LOGIN [{login}]", writes ? $"ALTER ROLE [db_datawriter] ADD MEMBER [{login}_u]" : "SELECT 1"]
+                : [$"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'", $"CREATE USER [{login}] FOR LOGIN [{login}]", $"GRANT INSERT ON [lifecycle].[HrEvent] TO [{login}]"]
+            : [$"CREATE ROLE {login} LOGIN PASSWORD '{password}'", $"GRANT CONNECT ON DATABASE \"{new NpgsqlConnectionStringBuilder(_adminConnectionString).Database}\" TO {login}",
+                $"GRANT USAGE ON SCHEMA lifecycle TO {login}", $"GRANT INSERT ON lifecycle.hr_event TO {login}"];
+        foreach (var sql in statements)
+        {
+            await ExecuteAsync(_adminConnectionString, sql, ct);
+        }
+
+        return (login, WithLogin(login, password));
+    }
+
+    /// <summary>Runs grant-lifecycle-reader.sql for the given login with a new password: the script must refuse a login that writes.</summary>
+    public Task GrantLifecycleReaderToAsync(string login, CancellationToken ct) =>
+        RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", login), ("@ReaderPassword", "iam_bootstrap.reader_password", NewPassword())], ct);
+
     /// <summary>Runs the reviewed revoke-access-bootstrap.sql as administrator (DL-063a).</summary>
     public Task RevokeAccessBootstrapLoginAsync(string login, CancellationToken ct) =>
         RunAdminScriptAsync("revoke-access-bootstrap.sql", [("@BootstrapLogin", "iam_bootstrap.login", login)], ct);

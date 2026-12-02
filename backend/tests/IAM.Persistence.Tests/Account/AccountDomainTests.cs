@@ -153,6 +153,24 @@ public sealed class AccountDomainTests
     }
 
     [Fact]
+    public void AStoredWaitingLinkToAnHrPersonOrAWorkerIsNeverApprovedButCanBeClosed()
+    {
+        foreach (var owner in new[] { "person:" + Guid.CreateVersion7().ToString("D"), "system:provisioning" })
+        {
+            AccountLinkRequest Stored() => AccountLinkRequest.Restore(
+                Guid.CreateVersion7(), App, AccountType.Primary, "ana.lim", "CN=x", owner, "admin", "r", Now, SecondPersonState.Proposed, null, null, null);
+
+            Should.Throw<AccountRefusedException>(() => Stored().Approve("checker", null, Now)).Refusal.ShouldBe(AccountRefusal.OwnerNotSignInId, owner);
+            var rejected = Stored();
+            rejected.Reject("checker", "Not a sign-in id", Now);
+            rejected.State.ShouldBe(SecondPersonState.Rejected, owner);
+            var withdrawn = Stored();
+            withdrawn.Withdraw("admin", null, Now);
+            withdrawn.State.ShouldBe(SecondPersonState.Withdrawn, owner);
+        }
+    }
+
+    [Fact]
     public void AStoredLinkDecidedByTheOwnerIsDamaged() =>
         Should.Throw<AccountRefusedException>(() => AccountLinkRequest.Restore(
             Guid.CreateVersion7(), App, AccountType.Primary, "ana.lim", "CN=x", "ana", "admin", "r", Now, SecondPersonState.Approved, "ana", null, Now))

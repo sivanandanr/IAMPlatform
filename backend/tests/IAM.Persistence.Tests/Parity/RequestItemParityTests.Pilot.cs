@@ -353,6 +353,22 @@ public sealed partial class RequestItemParityTests
 
         // The script never turns a writing login into the API's reader (it would keep its write rights).
         (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToModuleLoginAsync(Ct))).Message.ShouldContain("dedicated reader login");
+
+        // Nor a login that writes another way (a writer role under another user name, or a direct grant), and its password is untouched.
+        foreach (var otherUserName in IsSqlServer ? new[] { true, false } : [false])
+        {
+            var (login, connection) = await db.CreateWritingLoginAsync(otherUserName, Ct);
+            (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(login, Ct))).Message.ShouldContain("dedicated reader login", Case.Sensitive, $"other user name: {otherUserName}");
+            (await db.ScalarAsync(connection, "SELECT 1", Ct)).ShouldNotBeNull("the refused login keeps its password");
+        }
+
+        if (IsSqlServer)
+        {
+            // A login mapped under another user name (as the database owner is, to dbo) is refused before its password is reset.
+            var (login, connection) = await db.CreateWritingLoginAsync(otherUserName: true, Ct, writes: false);
+            (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(login, Ct))).Message.ShouldContain("dedicated reader login");
+            (await db.ScalarAsync(connection, "SELECT 1", Ct)).ShouldNotBeNull("the refused login keeps its password");
+        }
     }
 
     [Fact]

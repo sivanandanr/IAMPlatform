@@ -75,6 +75,12 @@ public enum AccountRefusal
 
     /// <summary>A naming rule names an attribute that isn't published in the attribute catalog.</summary>
     UnknownAttribute = 17,
+
+    /// <summary>
+    /// A link request proposed before DL-116(i) names an owner that is not a sign-in id (<c>person:</c> or <c>system:</c>): it can't be
+    /// approved now, only rejected or withdrawn (owner decision 2026-12-02).
+    /// </summary>
+    OwnerNotSignInId = 18,
 }
 
 /// <summary>An account change was refused by a rule (see <see cref="AccountRefusal"/>).</summary>
