@@ -351,24 +351,70 @@ public sealed partial class RequestItemParityTests
             (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.LifecycleReaderConnectionString, sql, Ct), sql)).Message.ShouldMatch("(?i)(permission|denied)", sql);
         }
 
-        // The script never turns a writing login into the API's reader (it would keep its write rights).
+        // The script never turns a writing login into the API's reader (it would keep its write rights), and refuses before it changes
+        // anything: the module login still signs in with its own password afterwards.
         (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToModuleLoginAsync(Ct))).Message.ShouldContain("dedicated reader login");
+        (await db.ScalarAsync(db.LifecycleAppConnectionString, "SELECT 1", Ct)).ShouldNotBeNull("the module login keeps its password");
 
-        // Nor a login that writes another way (a writer role under another user name, or a direct grant), and its password is untouched.
-        foreach (var otherUserName in IsSqlServer ? new[] { true, false } : [false])
+        // Nor any other login that can do more than read (DL-116i, DL-116k); each keeps its password.
+        string[][] cases = IsSqlServer
+            ? [
+                ["CREATE LOGIN [{L}] WITH PASSWORD = '{P}'", "CREATE USER [{L}_u] FOR LOGIN [{L}]", "ALTER ROLE [db_datawriter] ADD MEMBER [{L}_u]"],
+                ["CREATE LOGIN [{L}] WITH PASSWORD = '{P}'", "CREATE USER [{L}_u] FOR LOGIN [{L}]"],
+                ["CREATE LOGIN [{L}] WITH PASSWORD = '{P}'", "CREATE USER [{L}] FOR LOGIN [{L}]", "ALTER ROLE [db_datawriter] ADD MEMBER [{L}]"],
+                ["CREATE LOGIN [{L}] WITH PASSWORD = '{P}'", "CREATE USER [{L}] FOR LOGIN [{L}]", "GRANT INSERT ON [lifecycle].[HrEvent] TO [{L}]"],
+                ["CREATE LOGIN [{L}] WITH PASSWORD = '{P}'", "CREATE USER [{L}] FOR LOGIN [{L}]", "CREATE ROLE [{L}_r] AUTHORIZATION [{L}]"],
+                ["CREATE LOGIN [{L}] WITH PASSWORD = '{P}'", "EXEC master.sys.sp_executesql N'GRANT VIEW SERVER STATE TO [{L}]'"],
+                ["CREATE LOGIN [{L}] WITH PASSWORD = '{P}'", "CREATE USER [{L}] FOR LOGIN [{L}]", "GRANT CONNECT TO [{L}] WITH GRANT OPTION"],
+            ]
+            : [
+                ["CREATE ROLE {L} LOGIN PASSWORD '{P}'", "GRANT CONNECT ON DATABASE \"{D}\" TO {L}", "GRANT USAGE ON SCHEMA lifecycle TO {L}", "GRANT INSERT ON lifecycle.hr_event TO {L}"],
+                ["CREATE ROLE {L} LOGIN CREATEROLE PASSWORD '{P}'", "GRANT CONNECT ON DATABASE \"{D}\" TO {L}"],
+                ["CREATE ROLE {L} LOGIN PASSWORD '{P}'", "GRANT CONNECT ON DATABASE \"{D}\" TO {L}", "GRANT pg_write_all_data TO {L}"],
+                ["CREATE ROLE {L} LOGIN PASSWORD '{P}'", "GRANT CONNECT ON DATABASE \"{D}\" TO {L}", "GRANT UPDATE (id) ON lifecycle.hr_event TO {L}"],
+                ["CREATE ROLE {L} LOGIN PASSWORD '{P}'", "GRANT CONNECT ON DATABASE \"{D}\" TO {L}", "GRANT SELECT ON lifecycle.hr_event TO {L} WITH GRANT OPTION"],
+                ["CREATE ROLE {L} LOGIN PASSWORD '{P}'", "GRANT CONNECT ON DATABASE \"{D}\" TO {L}", "ALTER DEFAULT PRIVILEGES IN SCHEMA lifecycle GRANT INSERT ON TABLES TO {L}"],
+            ];
+        foreach (var statements in cases)
         {
-            var (login, connection) = await db.CreateWritingLoginAsync(otherUserName, Ct);
-            (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(login, Ct))).Message.ShouldContain("dedicated reader login", Case.Sensitive, $"other user name: {otherUserName}");
-            (await db.ScalarAsync(connection, "SELECT 1", Ct)).ShouldNotBeNull("the refused login keeps its password");
+            var (login, connection) = await db.CreateTestLoginAsync(statements, Ct);
+            try
+            {
+                var because = string.Join("; ", statements);
+                (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(login, Ct), because)).Message.ShouldContain("dedicated reader login", Case.Sensitive, because);
+                // Signing in proves the password; on SQL Server through master, since some of these logins have no user in this database.
+                var signIn = IsSqlServer ? new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection) { InitialCatalog = "master" }.ConnectionString : connection;
+                (await db.ScalarAsync(signIn, "SELECT 1", Ct)).ShouldNotBeNull($"the refused login keeps its password: {because}");
+            }
+            finally
+            {
+                await db.DropTestLoginAsync(login, Ct);
+            }
         }
 
         if (IsSqlServer)
         {
-            // A login mapped under another user name (as the database owner is, to dbo) is refused before its password is reset.
-            var (login, connection) = await db.CreateWritingLoginAsync(otherUserName: true, Ct, writes: false);
-            (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(login, Ct))).Message.ShouldContain("dedicated reader login");
-            (await db.ScalarAsync(connection, "SELECT 1", Ct)).ShouldNotBeNull("the refused login keeps its password");
+            // A database principal that only shares the name (here a user without a login) never receives the grants, and no login is made.
+            var (named, _) = await db.CreateTestLoginAsync(["CREATE USER [{L}] WITHOUT LOGIN"], Ct);
+            try
+            {
+                (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(named, Ct))).Message.ShouldContain("dedicated reader login");
+                (await db.ScalarAsync(db.LifecycleReaderConnectionString, $"SELECT COUNT(*) FROM sys.server_principals WHERE name = N'{named}'", Ct)).ShouldBe(0);
+            }
+            finally
+            {
+                await db.DropTestLoginAsync(named, Ct);
+            }
         }
+
+        // Passwords of 16 to 128 characters only, trailing spaces counted; a refused run leaves the reader's own password alone.
+        foreach (var password in new[] { new string('a', 15), new string('a', 129), new string('a', 128) + " " })
+        {
+            (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(ParityDatabase.LifecycleReaderLogin, Ct, password), $"length {password.Length}"))
+                .Message.ShouldContain("16 to 128 characters", Case.Sensitive, $"length {password.Length}");
+        }
+
+        (await db.ScalarAsync(db.LifecycleReaderConnectionString, "SELECT 1", Ct)).ShouldNotBeNull("the reader keeps its password");
     }
 
     [Fact]

@@ -171,6 +171,20 @@ public sealed class AccountDomainTests
     }
 
     [Fact]
+    public void EveryRefusalHasADeliberateApiOutcome()
+    {
+        foreach (var refusal in Enum.GetValues<AccountRefusal>())
+        {
+            var kind = AccountApi.Classify(new AccountRefusedException(refusal), out var code, out _, out _);
+            code.ShouldBe(refusal.ToString());
+            kind.ShouldNotBe(AccountFailureKind.None, refusal.ToString());
+        }
+
+        // A stale link to an HR person or a worker is a state problem (409), never a bad field or an outage (DL-116j).
+        AccountApi.Classify(new AccountRefusedException(AccountRefusal.OwnerNotSignInId), out _, out _, out _).ShouldBe(AccountFailureKind.WrongState);
+    }
+
+    [Fact]
     public void AStoredLinkDecidedByTheOwnerIsDamaged() =>
         Should.Throw<AccountRefusedException>(() => AccountLinkRequest.Restore(
             Guid.CreateVersion7(), App, AccountType.Primary, "ana.lim", "CN=x", "ana", "admin", "r", Now, SecondPersonState.Approved, "ana", null, Now))
