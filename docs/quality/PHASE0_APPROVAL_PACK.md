@@ -4,9 +4,9 @@ Status: Draft for human sign-off | Date: 2026-12-02 (stage 10 added; first writt
 
 This pack lists what is waiting for a named person's approval before the Phase 0 exit review (Blueprint P0-020). Agent reviews (the security-architect and code-reviewer agents) are inputs, never approvals (REVIEW_POLICY §1 and §5). Nothing here is approved until a named person records their name, date and decision in the table at the end and in the ADR or decision itself.
 
-## 1. Prerequisites: owner actions on GitHub (checked 2026-11-29; partly re-checked 2026-12-02)
+## 1. Prerequisites: owner actions on GitHub (checked 2026-11-29; re-checked 2026-12-02)
 
-Approvals mean little while these are open: a merge needs no review today. On 2026-12-02, PR #66 (the P0-018 pilot) was merged before its independent review had finished, which O-2 would have prevented. The GitHub API could not be reached on 2026-12-02, so O-2 and O-4 were not re-checked; O-3 and O-5 were checked in the working copy.
+Approvals mean little while these are open: a merge needs no review today. On 2026-12-02, PR #66 (the P0-018 pilot) was merged before its independent review had finished, which O-2 would have prevented. Re-checked on 2026-12-02: `main` is still not protected (GitHub API: "Branch not protected") and the repository is still public; O-3 and O-5 were checked in the working copy.
 
 | # | Action | Current state (checked) | Reference |
 |---|---|---|---|
