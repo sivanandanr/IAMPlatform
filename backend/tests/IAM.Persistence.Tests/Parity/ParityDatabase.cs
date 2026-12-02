@@ -542,9 +542,18 @@ public sealed class ParityDatabase : IAsyncLifetime
         var database = Provider == DatabaseProvider.SqlServer
             ? new SqlConnectionStringBuilder(_adminConnectionString).InitialCatalog
             : new NpgsqlConnectionStringBuilder(_adminConnectionString).Database;
-        foreach (var sql in statements)
+        try
         {
-            await ExecuteAsync(_adminConnectionString, sql.Replace("{L}", login, StringComparison.Ordinal).Replace("{P}", password, StringComparison.Ordinal).Replace("{D}", database, StringComparison.Ordinal), ct);
+            foreach (var sql in statements)
+            {
+                await ExecuteAsync(_adminConnectionString, sql.Replace("{L}", login, StringComparison.Ordinal).Replace("{P}", password, StringComparison.Ordinal).Replace("{D}", database, StringComparison.Ordinal), ct);
+            }
+        }
+        catch
+        {
+            // A setup statement failed: drop what was made so nothing leaks into the shared database, then report the failure.
+            await DropTestLoginAsync(login, ct);
+            throw;
         }
 
         return (login, WithLogin(login, password));
@@ -555,8 +564,8 @@ public sealed class ParityDatabase : IAsyncLifetime
     public Task DropTestLoginAsync(string login, CancellationToken ct) => ExecuteAsync(_adminConnectionString, Provider == DatabaseProvider.SqlServer
         ? $"""
             DECLARE @s nvarchar(max) = N'';
-            SELECT @s += N'DROP ROLE ' + QUOTENAME(name) + N';' FROM sys.database_principals WHERE type = 'R' AND name LIKE N'{login}%';
-            SELECT @s += N'DROP USER ' + QUOTENAME(name) + N';' FROM sys.database_principals WHERE type IN ('S', 'U') AND name LIKE N'{login}%';
+            SELECT @s += N'DROP ROLE ' + QUOTENAME(name) + N';' FROM sys.database_principals WHERE type = 'R' AND name LIKE N'{login.Replace("_", "[_]", StringComparison.Ordinal)}%';
+            SELECT @s += N'DROP USER ' + QUOTENAME(name) + N';' FROM sys.database_principals WHERE type IN ('S', 'U') AND name LIKE N'{login.Replace("_", "[_]", StringComparison.Ordinal)}%';
             IF SUSER_ID(N'{login}') IS NOT NULL SET @s += N'DROP LOGIN ' + QUOTENAME(N'{login}') + N';';
             EXEC (@s);
             """

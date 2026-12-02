@@ -34,7 +34,7 @@ IF @sid IS NOT NULL AND (
        IS_SRVROLEMEMBER(N'sysadmin', @ReaderLogin) = 1
     OR EXISTS (SELECT 1 FROM sys.server_role_members m JOIN sys.server_principals p ON p.principal_id = m.member_principal_id WHERE p.sid = @sid)
     OR EXISTS (SELECT 1 FROM sys.server_permissions sp JOIN sys.server_principals p ON p.principal_id = sp.grantee_principal_id
-               WHERE p.sid = @sid AND sp.permission_name <> N'CONNECT SQL')
+               WHERE p.sid = @sid AND NOT (sp.permission_name = N'CONNECT SQL' AND sp.state = 'G'))
     OR EXISTS (SELECT 1 FROM sys.database_principals WHERE sid = @sid AND name <> @ReaderLogin)
     OR EXISTS (SELECT 1 FROM sys.databases WHERE owner_sid = @sid)
     OR EXISTS (SELECT 1 FROM sys.server_principals o JOIN sys.server_principals p ON p.principal_id = o.owning_principal_id WHERE p.sid = @sid))

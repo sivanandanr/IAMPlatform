@@ -1,10 +1,12 @@
 -- DL-116: the API's own Lifecycle login on PostgreSQL, read-only, narrower than the Lifecycle module login (which writes HR events and
 -- joiner plans and appends audit). The API reads joiner plans for the SoD check and HR events and plans for the audit trace, nothing
--- more. Run as a superuser or the database owner, connected to the IAM database, after the Lifecycle migrations. Re-run after any later
+-- more. Run as a superuser (the migrator owns the lifecycle schema and tables, so a database owner can't grant on them), connected to
+-- the IAM database, after the Lifecycle migrations; the script checks its grants took effect and fails otherwise. Re-run after any later
 -- Lifecycle migration that changes these tables. Idempotent. Runbook: docs/runbooks/LOCAL_ENVIRONMENT.md.
 --
 -- Inputs, passed as session settings bound as parameters by the caller (never concatenated), for example
 --   SELECT set_config('iam_bootstrap.reader_login', $1, false), set_config('iam_bootstrap.reader_password', $2, false)
+-- Use a fresh session and close it afterwards (the settings stay for the session), with statement, parameter and pgaudit role logging off.
 --
 -- Grants SELECT on hr_event, joiner_plan and joiner_plan_item only: no INSERT, UPDATE or DELETE anywhere, no audit role, nothing on
 -- anonymised_employee.
@@ -19,13 +21,17 @@ BEGIN
     IF v_password IS NULL OR length(v_password) < 16 OR length(v_password) > 128 THEN
         RAISE EXCEPTION 'The Lifecycle reader login password must be 16 to 128 characters.';
     END IF;
+    -- PostgreSQL stores a value shaped like an md5 or SCRAM hash as that hash, and nobody could then sign in with it.
+    IF v_password ~ '^md5[0-9a-f]{32}$' OR v_password LIKE 'SCRAM-SHA-256$%' THEN
+        RAISE EXCEPTION 'The Lifecycle reader login password must not look like a password hash.';
+    END IF;
     IF to_regclass('lifecycle.joiner_plan_item') IS NULL THEN
         RAISE EXCEPTION 'The lifecycle schema is not migrated to DL-114 yet; run the Lifecycle migrations first.';
     END IF;
     -- Never a role that can do more than read (DL-116i), checked before anything changes: refused when it has any privileged
     -- attribute, belongs to any role, owns a schema, table, function or database, or holds any table privilege other than SELECT on the
     -- three tables, any schema privilege other than USAGE on lifecycle, or any database privilege other than CONNECT; and (DL-116k) any
-    -- column privilege, any privilege with grant option, or any default privilege naming it (future tables).
+    -- column privilege, any privilege with grant option, any EXECUTE granted on a function, or any default privilege naming it.
     IF EXISTS (SELECT FROM pg_roles r WHERE r.rolname = v_login AND (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls))
         OR EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = v_login)
         OR EXISTS (SELECT FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE r.rolname = v_login)
@@ -39,6 +45,8 @@ BEGIN
                    WHERE r.rolname = v_login AND (a.is_grantable OR NOT (a.privilege_type = 'USAGE' AND n.nspname = 'lifecycle')))
         OR EXISTS (SELECT FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee
                    WHERE r.rolname = v_login AND (a.is_grantable OR a.privilege_type <> 'CONNECT'))
+        OR EXISTS (SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a JOIN pg_roles r ON r.oid = a.grantee
+                   WHERE r.rolname = v_login)
         OR EXISTS (SELECT FROM pg_attribute at CROSS JOIN LATERAL aclexplode(at.attacl) a JOIN pg_roles r ON r.oid = a.grantee
                    WHERE r.rolname = v_login)
         OR EXISTS (SELECT FROM pg_default_acl d JOIN pg_roles r ON r.oid = d.defaclrole WHERE r.rolname = v_login)
@@ -63,5 +71,14 @@ BEGIN
     EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), v_login);
     EXECUTE format('GRANT USAGE ON SCHEMA lifecycle TO %I', v_login);
     EXECUTE format('GRANT SELECT ON lifecycle.hr_event, lifecycle.joiner_plan, lifecycle.joiner_plan_item TO %I', v_login);
+
+    -- A GRANT by someone without the right only warns: check the reader can actually read, or fail (and roll everything back).
+    IF NOT has_database_privilege(v_login, current_database(), 'CONNECT')
+        OR NOT has_schema_privilege(v_login, 'lifecycle', 'USAGE')
+        OR NOT has_table_privilege(v_login, 'lifecycle.hr_event', 'SELECT')
+        OR NOT has_table_privilege(v_login, 'lifecycle.joiner_plan', 'SELECT')
+        OR NOT has_table_privilege(v_login, 'lifecycle.joiner_plan_item', 'SELECT') THEN
+        RAISE EXCEPTION 'The Lifecycle reader grants did not take effect; run this as a superuser.';
+    END IF;
 END
 $grant$;

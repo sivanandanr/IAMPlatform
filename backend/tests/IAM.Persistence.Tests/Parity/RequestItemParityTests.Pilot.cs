@@ -399,7 +399,7 @@ public sealed partial class RequestItemParityTests
             try
             {
                 (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(named, Ct))).Message.ShouldContain("dedicated reader login");
-                (await db.ScalarAsync(db.LifecycleReaderConnectionString, $"SELECT COUNT(*) FROM sys.server_principals WHERE name = N'{named}'", Ct)).ShouldBe(0);
+                (await db.ScalarAsync(db.AdminConnectionString, $"SELECT COUNT(*) FROM sys.server_principals WHERE name = N'{named}'", Ct)).ShouldBe(0, "read as administrator: a login sees only itself");
             }
             finally
             {
@@ -412,6 +412,14 @@ public sealed partial class RequestItemParityTests
         {
             (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(ParityDatabase.LifecycleReaderLogin, Ct, password), $"length {password.Length}"))
                 .Message.ShouldContain("16 to 128 characters", Case.Sensitive, $"length {password.Length}");
+        }
+
+        if (!IsSqlServer)
+        {
+            // PostgreSQL only: a reserved pg_ name, and a password PostgreSQL would store as a hash nobody can sign in with.
+            (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync("pg_lifecycle_reader", Ct))).Message.ShouldContain("Invalid Lifecycle reader login name");
+            (await Should.ThrowAsync<Exception>(() => db.GrantLifecycleReaderToAsync(ParityDatabase.LifecycleReaderLogin, Ct, "md5" + new string('0', 32))))
+                .Message.ShouldContain("must not look like a password hash");
         }
 
         (await db.ScalarAsync(db.LifecycleReaderConnectionString, "SELECT 1", Ct)).ShouldNotBeNull("the reader keeps its password");
