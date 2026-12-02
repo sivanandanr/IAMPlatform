@@ -1,3 +1,4 @@
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Abstractions.SecondPerson;
 
 namespace IAM.Modules.Identity.Domain.People;
@@ -105,7 +106,7 @@ public sealed class PersonLinkRequest
             throw new PersonLinkRefusedException(PersonLinkRefusal.InvalidRecord);
         }
 
-        if (!SecondPersonText.IsPerson(signInId))
+        if (!SignInIds.IsSignInId(signInId))
         {
             throw new PersonLinkRefusedException(PersonLinkRefusal.InvalidSignInId);
         }
@@ -126,7 +127,7 @@ public sealed class PersonLinkRequest
     public static PersonLinkRequest Restore(
         Guid id, Guid personId, string signInId, string maker, string reason, DateTimeOffset proposedAtUtc, SecondPersonState state, string? checker, string? decisionReason, DateTimeOffset? decidedAtUtc)
     {
-        if (id == Guid.Empty || personId == Guid.Empty || !SecondPersonText.IsPerson(signInId) || string.Equals(signInId, maker, StringComparison.Ordinal)
+        if (id == Guid.Empty || personId == Guid.Empty || !SignInIds.IsSignInId(signInId) || string.Equals(signInId, maker, StringComparison.Ordinal)
             || (checker is not null && string.Equals(signInId, checker, StringComparison.Ordinal)))
         {
             throw new PersonLinkRefusedException(PersonLinkRefusal.InvalidRecord);

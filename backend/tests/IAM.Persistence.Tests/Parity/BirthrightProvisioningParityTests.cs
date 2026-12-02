@@ -97,8 +97,12 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         var unnamed = world.Grant();
         world.Unnamed(unnamed.PersonId);
         var manual = world.Grant(entitlement: world.Entitlement(world.Unbound));
+        var conflicting = world.Grant(entitlement: world.SecondEntitlement());
+        world.Conflict(conflicting.EntitlementId);
+        var mismatched = world.Grant(entitlement: world.SecondEntitlement());
+        world.GrantsOnlyAnother(mismatched, world.First);
 
-        (await IntakeAsync(world)).ShouldBe(6, "everything but the grant not yet due");
+        (await IntakeAsync(world)).ShouldBe(8, "everything but the grant not yet due");
         (await CountAsync($"SELECT COUNT(*) FROM {P("ProvisioningItem")} WHERE {Col("Id")} = '{later.PlanItemId}'")).ShouldBe(0);
         (await TakeAsync(world, later.PlanItemId)).ShouldBeFalse("taken directly, a grant not yet due is still left alone");
         (await CountAsync($"SELECT COUNT(*) FROM {P("ProvisioningItem")} WHERE {Col("Id")} = '{later.PlanItemId}'")).ShouldBe(0);
@@ -106,6 +110,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         {
             (anonymised, BlockReason.PersonAnonymised), (stale, BlockReason.NoLongerAutomatic), (republished, BlockReason.PolicyChanged),
             (changed, BlockReason.EntitlementChanged), (unnamed, BlockReason.AccountNameUnavailable), (manual, BlockReason.ManualWork),
+            (conflicting, BlockReason.SodConflict), (mismatched, BlockReason.PolicyChanged),
         })
         {
             var blocked = (await ItemAsync(grant.PlanItemId)).Item;
@@ -191,7 +196,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private BirthrightDecider Decider(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => Birthright(world, accounts);
 
     private BirthrightDecider Birthright(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
-        new(world, world, world, world, new AccountDirectory(accounts), Recorder(accounts), world, new ConnectorBindings([world.Binding]), world);
+        new(world, world, world, world, new AccountDirectory(accounts), Recorder(accounts), world, new ConnectorBindings([world.Binding]), world, world);
 
     private AccountProvisioningService Recorder(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
         new(accounts, new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
@@ -233,9 +238,10 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     /// The plan, the people, the classification, the catalog and the naming a birthright item is checked against: one application bound
     /// to the mock AD connector (and one not bound), its entitlements, and a mock directory with the containers and groups.
     /// </summary>
-    private sealed class World : IJoinerPlanItems, IPersonDirectory, IBirthrightEvaluator, IEntitlementDirectory, IAccountNaming, IPersonLinks
+    private sealed class World : IJoinerPlanItems, IPersonDirectory, IBirthrightEvaluator, IEntitlementDirectory, IAccountNaming, IPersonLinks, IAccessConflicts
     {
         private readonly Dictionary<Guid, string> _links = [];
+        private readonly HashSet<Guid> _conflicting = [];
         private readonly Dictionary<Guid, JoinerPlanGrant> _grants = [];
         private readonly Dictionary<Guid, PersonRecord> _people = [];
         private readonly Dictionary<Guid, RequestableEntitlement> _entitlements = [];
@@ -305,6 +311,20 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
                 reason == BirthrightReasons.SodConflict ? Guid.CreateVersion7() : null, reason == BirthrightReasons.SodConflict ? new string('c', 64) : null, "{}");
 
         public void Anonymise(Guid person) => _people[person] = _people[person] with { Anonymised = true };
+
+        /// <summary>The policy now grants another entitlement, not this grant's: a decision for that one must never stand in for it.</summary>
+        public void GrantsOnlyAnother(JoinerPlanGrant grant, Guid other)
+        {
+            var decision = _classified[(grant.PolicyId, grant.EntitlementId)];
+            _classified.Remove((grant.PolicyId, grant.EntitlementId));
+            _classified[(grant.PolicyId, other)] = decision with { EntitlementId = other };
+        }
+
+        /// <summary>The entitlement breaks an active SoD rule with what the person holds (DL-116).</summary>
+        public void Conflict(Guid entitlement) => _conflicting.Add(entitlement);
+
+        public Task<AccessConflictCheck> CheckAsync(string beneficiary, Guid entitlementId, IReadOnlyCollection<Guid> alsoPending, Guid? excludingItemId, CancellationToken cancellationToken) =>
+            Task.FromResult(new AccessConflictCheck(_conflicting.Contains(entitlementId) ? [Guid.CreateVersion7()] : [], false));
 
         public void ChangeEntitlement(Guid id) => _entitlements[id] = _entitlements[id] with { VersionNumber = 2 };
 

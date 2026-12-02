@@ -3,6 +3,7 @@ using IAM.Modules.Catalog.Contracts;
 using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Lifecycle.Contracts;
 using IAM.Modules.Policy.Contracts;
+using IAM.Modules.Provisioning.Contracts;
 using IAM.Modules.Provisioning.Domain.Items;
 
 namespace IAM.Modules.Provisioning.Infrastructure.Items;
@@ -19,6 +20,7 @@ public sealed record BirthrightDecision(ProvisioningPlan Plan, JoinerPlanGrant? 
 /// <item>Classified again now from the person's current values, the same grant must still be BIRTHRIGHT_AUTO under the same policy
 /// version and hashes (stale data, a new SoD rule, a changed entitlement or a retired policy all stop it).</item>
 /// <item>The entitlement version, the connector, the group container, and the account rules hold as for an approved item.</item>
+/// <item>No active SoD rule is broken with what the person holds or is getting, under either owner (DL-116).</item>
 /// </list>
 /// The account is the person's live Primary account in the application if there is one; otherwise a new Primary account named by the
 /// application's naming rule from the person's current HR data. Its owner is the sign-in id a second person linked the person to
@@ -35,7 +37,8 @@ public sealed class BirthrightDecider(
     IAccountProvisioning accountRules,
     IAccountNaming naming,
     ConnectorBindings bindings,
-    IPersonLinks links)
+    IPersonLinks links,
+    IAccessConflicts conflicts)
 {
     public const string OwnerPrefix = "person:";
     public const string PrimaryAccount = "Primary";
@@ -81,9 +84,9 @@ public sealed class BirthrightDecider(
         // Classified again now, from current values only (DL-113): the grant must still be automatic under the same policy version.
         var facts = person.Values.Where(v => v.Current).Select(v => new JoinerFact(v.AttributeId, v.Value, v.SynchronizedAtUtc)).ToList();
         var decisions = await evaluator.EvaluateJoinerAsync(facts, now, cancellationToken).ConfigureAwait(false);
-        var match = decisions.FirstOrDefault(d => d.PolicyId == grant.PolicyId && d.EntitlementId == grant.EntitlementId)
-            ?? decisions.FirstOrDefault(d => d.PolicyId == grant.PolicyId);
-        if (match is null || match.EntitlementId is null || match.PolicyVersionId != grant.PolicyVersionId
+        // The same policy granting the same entitlement: a decision for another entitlement of that policy never stands in for it.
+        var match = decisions.FirstOrDefault(d => d.PolicyId == grant.PolicyId && d.EntitlementId == grant.EntitlementId);
+        if (match is null || match.EntitlementId != grant.EntitlementId || match.PolicyVersionId != grant.PolicyVersionId
             || !string.Equals(match.PolicyContentHash, grant.PolicyContentHash, StringComparison.Ordinal)
             || !string.Equals(match.PolicyCompiledHash, grant.PolicyCompiledHash, StringComparison.Ordinal))
         {
@@ -123,6 +126,13 @@ public sealed class BirthrightDecider(
 
         var owner = existing?.Owner ?? (heldOwner is not null && owners.Contains(heldOwner, StringComparer.Ordinal) ? heldOwner : owners[0]);
         var details = new ItemDetails(owner, entitlement.ApplicationId, entitlement.EntitlementId, entitlement.VersionId, null, null, null);
+
+        // SoD against everything the person holds or is getting under either owner (DL-116, CLAUDE.md rule 1): access requested before
+        // the link, or a rule published after it was granted, stops the birthright item; too much to judge stops it too.
+        if ((await conflicts.CheckAsync(Owner(person.PersonId), entitlement.EntitlementId, [], planItemId, cancellationToken).ConfigureAwait(false)).Conflicts)
+        {
+            return Blocked(BlockReason.SodConflict, details, match.EvidenceJson);
+        }
         if (bindings.For(entitlement.ApplicationId) is not { } binding)
         {
             return Blocked(BlockReason.ManualWork, details, match.EvidenceJson);

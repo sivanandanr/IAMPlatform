@@ -60,10 +60,10 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                 table: "PersonLinkRequest",
                 columns: new[] { "SignInId", "State" });
 
-            // Hand-written guards (DL-116): the decision's shape, no self-link, one link per person and per sign-in id, one waiting
+            // Hand-written guards (DL-116): the decision's shape, no self-link, no reserved principal as a sign-in id (person:, system:), one link per person and per sign-in id, one waiting
             // request per person and per sign-in id; decided rows never change and no row is deleted.
             migrationBuilder.Sql(@"ALTER TABLE [identity].[PersonLinkRequest] ADD CONSTRAINT [CK_PersonLinkRequest_State] CHECK (
-    [SignInId] <> [Maker] AND ([Checker] IS NULL OR [Checker] <> [SignInId])
+    [SignInId] <> [Maker] AND ([Checker] IS NULL OR [Checker] <> [SignInId]) AND LOWER(LEFT([SignInId], 7)) NOT IN (N'person:', N'system:')
     AND (([State] = N'Proposed' AND [Checker] IS NULL AND [DecisionReason] IS NULL AND [DecidedAtUtc] IS NULL)
     OR ([State] = N'Withdrawn' AND [Checker] IS NOT NULL AND [Checker] = [Maker] AND [DecidedAtUtc] IS NOT NULL)
     OR ([State] = N'Rejected' AND [Checker] IS NOT NULL AND [Checker] <> [Maker] AND [DecisionReason] IS NOT NULL AND [DecidedAtUtc] IS NOT NULL)

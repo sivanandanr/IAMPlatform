@@ -47,8 +47,9 @@ The spec contradicts itself on DEC-001 (DL-025): its Appendix A register says bi
 **Part 5 (built, stage 10 slice 5, DL-116): the pilot end to end.**
 - A person recorded from HR is linked to one sign-in id by two people, neither of them the person; a link never changes. Requests for a linked sign-in id read the person's current HR values; anything else still has none.
 - A linked joiner's new birthright account is owned by their sign-in id, so their requested access finds it; an unlinked one stays `person:<id>`.
-- A request is refused, and an approved item blocked before provisioning, when it would break an active SoD rule with what the person holds, has planned by birthright or is waiting for.
-- Auditors read the trace of a person or a correlation id: events in order with ids, versions, hashes and codes only.
+- A request is refused, and an approved item blocked before provisioning, when it would break an active SoD rule with what the person holds, has planned by birthright or is waiting for. A birthright item is checked the same way when it is taken and before each run, so access granted before the link, or a rule published later, stops it.
+- `person:` and `system:` are the platform's own principals: no link and no request may name them as a sign-in id.
+- Auditors read the trace of a person or a correlation id: events in order with ids, versions, hashes and codes only. The API starts its own trace for every request and ignores the caller's `traceparent`, so nobody chooses the correlation id a trace follows. The API reads Lifecycle with a read-only login.
 
 Each part amends this ADR before it is built.
 

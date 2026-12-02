@@ -10,12 +10,12 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // DL-116: an approved item may be blocked for an SoD conflict found when it is checked again before provisioning.
+            // DL-116: an approved or birthright item may be blocked for an SoD conflict found when it is checked before provisioning.
             migrationBuilder.Sql(@"ALTER TABLE provisioning.provisioning_item DROP CONSTRAINT ck_provisioning_item_shape;");
             migrationBuilder.Sql(@"ALTER TABLE provisioning.provisioning_item ADD CONSTRAINT ck_provisioning_item_shape CHECK (basis IN ('Approval', 'Birthright') AND (
     (state = 'Blocked' AND problem IS NOT NULL AND connector_key IS NULL AND (
         (basis = 'Approval' AND problem IN ('Integrity', 'NotAuthorized', 'ItemMissing', 'ItemMismatch', 'EntitlementChanged', 'AccountChanged', 'NoAccountName', 'NameInUse', 'ManualWork', 'AccountTaken', 'EntitlementOutOfScope', 'NameNotApproved', 'SodConflict') AND ((problem = 'Integrity' AND integrity_problem IS NOT NULL AND approval_actions IS NULL) OR (problem <> 'Integrity' AND integrity_problem IS NULL AND approval_actions IS NOT NULL AND approval_actions >= 1)))
-        OR (basis = 'Birthright' AND problem IN ('PlanChanged', 'PersonAnonymised', 'NoLongerAutomatic', 'PolicyChanged', 'AccountNameUnavailable', 'EntitlementChanged', 'AccountChanged', 'NameInUse', 'ManualWork', 'AccountTaken', 'EntitlementOutOfScope') AND integrity_problem IS NULL AND approval_actions IS NULL)))
+        OR (basis = 'Birthright' AND problem IN ('PlanChanged', 'PersonAnonymised', 'NoLongerAutomatic', 'PolicyChanged', 'AccountNameUnavailable', 'EntitlementChanged', 'AccountChanged', 'NameInUse', 'ManualWork', 'AccountTaken', 'EntitlementOutOfScope', 'SodConflict') AND integrity_problem IS NULL AND approval_actions IS NULL)))
     OR (state IN ('Planned', 'Running', 'Succeeded', 'Failed')
         AND ((basis = 'Approval' AND approval_actions IS NOT NULL AND approval_actions >= 1) OR (basis = 'Birthright' AND approval_actions IS NULL))
         AND integrity_problem IS NULL AND connector_key IS NOT NULL AND beneficiary IS NOT NULL AND application_id IS NOT NULL AND entitlement_id IS NOT NULL AND entitlement_version_id IS NOT NULL

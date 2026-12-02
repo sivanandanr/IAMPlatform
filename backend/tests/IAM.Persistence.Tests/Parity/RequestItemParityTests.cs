@@ -442,7 +442,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     {
         var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString);
         var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
-        var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleAppConnectionString);
+        var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString);
         var policy = TestSupport.CreatePolicy(db.Provider, db.PolicyAppConnectionString);
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         _disposables.AddRange([provisioning, identity, lifecycle, policy, catalog]);

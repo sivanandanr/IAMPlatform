@@ -333,7 +333,7 @@ internal sealed class ApiParityHost : IDisposable
             builder.UseSetting("ConnectionStrings:policy", db.PolicyAppConnectionString);
             builder.UseSetting("ConnectionStrings:request", db.RequestAppConnectionString);
             builder.UseSetting("ConnectionStrings:provisioning", db.ProvisioningAppConnectionString);
-            builder.UseSetting("ConnectionStrings:lifecycle", db.LifecycleAppConnectionString);
+            builder.UseSetting("ConnectionStrings:lifecycle", db.LifecycleReaderConnectionString);
             builder.UseSetting("ConnectionStrings:audit", db.AuditAppConnectionString);
             builder.UseSetting(IamRateLimits.AdministrationWritesPerMinuteKey, writesPerMinute.ToString(CultureInfo.InvariantCulture));
             builder.ConfigureTestServices(services =>

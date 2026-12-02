@@ -240,6 +240,8 @@ public sealed partial class RequestItemParityTests
         {
             (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, $"other-{tag}", "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.PersonAlreadyLinked);
             (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, signIn, "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.SignInAlreadyLinked);
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, IAM.Modules.Provisioning.Infrastructure.Items.BirthrightDecider.Owner(first), "x", Ct))).Refusal
+                .ShouldBe(PersonLinkRefusal.InvalidSignInId, "an HR person's own owner id is never a sign-in id");
         }
 
         (await AuditCountAsync(first.ToString(), PersonLinkAuditActions.Refused, "Denied")).ShouldBeGreaterThanOrEqualTo(4);
@@ -260,6 +262,8 @@ public sealed partial class RequestItemParityTests
             Insert(second, "Proposed", "same", "same", null),
             Insert(second, "Approved", $"self-{tag}", "a", $"self-{tag}"),
             Insert(second, "Approved", $"one-{tag}", "a", "a"),
+            Insert(second, "Approved", $"PERSON:{first}", "a", "b"),
+            Insert(second, "Proposed", "system:provisioning", "a", null),
         })
         {
             (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldMatch(
@@ -291,6 +295,61 @@ public sealed partial class RequestItemParityTests
         await SodRuleAsync(world.Standard, world.ServiceAllowed);
         (await HandleAsync(world, await WorkflowEnvelopeAsync(readers, ApprovalAuthorized.MessageType))).ShouldBe(IAM.BuildingBlocks.Messaging.MessageOutcome.Processed);
         (await PlannedAsync(readers)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.SodConflict)));
+    }
+
+    [Fact]
+    public async Task ABirthrightItemIsBlockedByAccessTheSignInIdGotBeforeTheLink()
+    {
+        var world = await WorldAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var correlation = Guid.NewGuid().ToString("N");
+
+        // Requested and approved while the sign-in id was linked to nobody: the reports access is planned, so held from then on.
+        var reports = await ApprovedAsync(world, new SubmitItem(world.Beneficiary, world.ServiceAllowed, null, "Service", $"svc-{tag}", null));
+        (await HandleAsync(world, await WorkflowEnvelopeAsync(reports, ApprovalAuthorized.MessageType))).ShouldBe(IAM.BuildingBlocks.Messaging.MessageOutcome.Processed);
+        (await PlannedAsync(reports)).Item.State.ShouldBe(ProvisioningState.Planned);
+
+        // Then the HR joiner is linked to that sign-in id, a rule makes readers and reports a conflict, and the readers birthright is due.
+        var (_, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", EmployeeId, key, Department, correlation);
+        await LinkAsync(person, world.Beneficiary);
+        await SodRuleAsync(world.Standard, world.ServiceAllowed);
+        var plans = new PilotPlans();
+        var grant = await plans.GrantAsync(db.Provider, db.CatalogAppConnectionString, person, source, world.Standard, correlation);
+
+        // Nobody requests for an HR person's own owner id: it is never a sign-in id (DL-116).
+        await using (var scope = Service(world.Beneficiary, new FixedMatrix(null)))
+        {
+            await Should.ThrowAsync<RequestRejectedException>(() => scope.Service.SubmitAsync(new SubmitItem(IAM.Modules.Provisioning.Infrastructure.Items.BirthrightDecider.Owner(person), world.Standard, null, null, null, null), Ct));
+        }
+
+        // Birthright needs no approval only after SoD (CLAUDE.md rule 1): the item is blocked for a person, never planned.
+        (await TakeBirthrightAsync(world, plans, grant.PlanItemId)).ShouldBeTrue();
+        (await PlannedAsync(grant.PlanItemId)).Item.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Basis.ShouldBe(ProvisioningBasis.Birthright), i => i.Problem.ShouldBe(nameof(BlockReason.SodConflict)));
+    }
+
+    [Fact]
+    public async Task TheApisLifecycleLoginReadsPlansAndEventsAndWritesNothing()
+    {
+        await using (var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString))
+        {
+            (await new JoinerPlanItems(lifecycle).ListForPersonAsync(Guid.CreateVersion7(), Ct)).ShouldBeEmpty();
+            (await new LifecycleTraceRoots(lifecycle).CorrelationIdsAsync(Guid.CreateVersion7(), 10, Ct)).ShouldBeEmpty();
+        }
+
+        string Table(string name) => IsSqlServer ? $"[lifecycle].[{name}]" : $"lifecycle.{IamModelConventions.ToSnakeCase(name)}";
+        foreach (var sql in new[]
+        {
+            $"DELETE FROM {Table("JoinerPlanItem")} WHERE 1 = 0",
+            $"UPDATE {Table("JoinerPlan")} SET {Col("CorrelationId")} = {Col("CorrelationId")} WHERE 1 = 0",
+            $"DELETE FROM {Table("HrEvent")} WHERE 1 = 0",
+            $"SELECT COUNT(*) FROM {Table("AnonymisedEmployee")}",
+        })
+        {
+            (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.LifecycleReaderConnectionString, sql, Ct), sql)).Message.ShouldMatch("(?i)(permission|denied)", sql);
+        }
     }
 
     // ---- Pilot helpers -----------------------------------------------------------------------------------------------------
@@ -419,7 +478,7 @@ public sealed partial class RequestItemParityTests
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning")));
         var decider = new BirthrightDecider(plans, Registry(identity), plans, new EntitlementDirectory(catalog), new AccountDirectory(accounts), AccountRecorder(accounts),
-            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity));
+            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity), Conflicts());
         return (decider, [identity, catalog, accounts]);
     }
 
@@ -477,7 +536,7 @@ public sealed partial class RequestItemParityTests
     private Scoped<AuditTraceService> Traces(string actor)
     {
         var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleAppConnectionString);
+        var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString);
         var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
         var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString);
         var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);

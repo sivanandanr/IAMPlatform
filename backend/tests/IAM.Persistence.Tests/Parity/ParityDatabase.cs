@@ -58,6 +58,9 @@ public sealed class ParityDatabase : IAsyncLifetime
     /// <summary>The HR sync worker's narrow Identity login (DL-113, M4), granted by infra/db/*/grant-identity-hr.sql.</summary>
     public const string IdentityHrLogin = "iam_app_identity_hr";
 
+    /// <summary>The API's read-only Lifecycle login (DL-116), granted by infra/db/*/grant-lifecycle-reader.sql.</summary>
+    public const string LifecycleReaderLogin = "iam_app_lifecycle_reader";
+
     private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04@sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718";
     private const string PostgreSqlImage = "postgres:17.11-alpine3.24@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac";
     private const string DatabaseName = "iam";
@@ -77,6 +80,7 @@ public sealed class ParityDatabase : IAsyncLifetime
     private readonly string _provisioningAppPassword = NewPassword();
     private readonly string _lifecycleAppPassword = NewPassword();
     private readonly string _identityHrPassword = NewPassword();
+    private readonly string _lifecycleReaderPassword = NewPassword();
     private IDatabaseContainer? _container;
     private string _adminConnectionString = string.Empty;
 
@@ -137,6 +141,8 @@ public sealed class ParityDatabase : IAsyncLifetime
     public string LifecycleAppConnectionString => WithLogin(LifecycleAppLogin, _lifecycleAppPassword);
 
     public string IdentityHrConnectionString => WithLogin(IdentityHrLogin, _identityHrPassword);
+
+    public string LifecycleReaderConnectionString => WithLogin(LifecycleReaderLogin, _lifecycleReaderPassword);
 
     public IReadOnlyList<string> RequestFirstRunApplied { get; private set; } = [];
 
@@ -368,6 +374,10 @@ public sealed class ParityDatabase : IAsyncLifetime
             await lifecycle.Database.MigrateAsync(ct);
         }
 
+        // The API's read-only Lifecycle login, after the Lifecycle migrations (DL-116); twice, as it is idempotent.
+        await GrantLifecycleReaderLoginAsync(ct);
+        await GrantLifecycleReaderLoginAsync(ct);
+
         await using (var notification = TestSupport.CreateNotification(Provider, MigratorConnectionString))
         {
             var pending = (await notification.Database.GetPendingMigrationsAsync(ct)).ToList();
@@ -509,6 +519,10 @@ public sealed class ParityDatabase : IAsyncLifetime
     /// <summary>Runs the reviewed grant-identity-hr.sql as administrator (DL-113, M4).</summary>
     public Task GrantIdentityHrLoginAsync(CancellationToken ct) =>
         RunAdminScriptAsync("grant-identity-hr.sql", [("@HrLogin", "iam_bootstrap.hr_login", IdentityHrLogin), ("@HrPassword", "iam_bootstrap.hr_password", _identityHrPassword)], ct);
+
+    /// <summary>Runs the reviewed grant-lifecycle-reader.sql as administrator (DL-116).</summary>
+    public Task GrantLifecycleReaderLoginAsync(CancellationToken ct) =>
+        RunAdminScriptAsync("grant-lifecycle-reader.sql", [("@ReaderLogin", "iam_bootstrap.reader_login", LifecycleReaderLogin), ("@ReaderPassword", "iam_bootstrap.reader_password", _lifecycleReaderPassword)], ct);
 
     /// <summary>Runs the reviewed revoke-access-bootstrap.sql as administrator (DL-063a).</summary>
     public Task RevokeAccessBootstrapLoginAsync(string login, CancellationToken ct) =>

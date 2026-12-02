@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using FluentValidation;
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Abstractions.SecondPerson;
 using IAM.BuildingBlocks.Security;
 using IAM.Modules.Administration.Contracts;
@@ -21,7 +22,7 @@ public sealed class ProposePersonLinkBodyValidator : AbstractValidator<ProposePe
 {
     public ProposePersonLinkBodyValidator()
     {
-        RuleFor(b => b.SignInId).NotEmpty().Must(SecondPersonText.IsPerson).WithMessage("must be one person's sign-in id");
+        RuleFor(b => b.SignInId).NotEmpty().Must(SignInIds.IsSignInId).WithMessage("must be one person's sign-in id");
         RuleFor(b => b.Reason).NotEmpty().MaximumLength(AttributeApiLimits.ReasonLength);
     }
 }

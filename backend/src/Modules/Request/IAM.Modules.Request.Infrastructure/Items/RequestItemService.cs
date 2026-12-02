@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Abstractions.SecondPerson;
 using IAM.BuildingBlocks.Messaging;
 using IAM.BuildingBlocks.Persistence;
@@ -74,7 +75,7 @@ public sealed class RequestItemService(
         try
         {
             await RequireAsync(requester, RequestAuditActions.SubmitAction, RequestRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
-            if (!SecondPersonText.IsPerson(item.Beneficiary))
+            if (!SignInIds.IsSignInId(item.Beneficiary))
             {
                 throw new RequestRejectedException("Beneficiary", "must be one person's id");
             }

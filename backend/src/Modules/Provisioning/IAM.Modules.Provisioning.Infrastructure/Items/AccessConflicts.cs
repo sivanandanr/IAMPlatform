@@ -11,7 +11,8 @@ namespace IAM.Modules.Provisioning.Infrastructure.Items;
 /// <summary>
 /// The SoD check of requested access (DL-116). What a person holds is read from provisioning items that are planned, running or
 /// succeeded (blocked and failed items gave nothing); a person linked to an HR person (DL-116) also counts what their HR person holds
-/// (<c>person:&lt;id&gt;</c>) and every BIRTHRIGHT_AUTO grant planned for them. More than the SoD check can take fails closed.
+/// (<c>person:&lt;id&gt;</c>) and every BIRTHRIGHT_AUTO grant planned for them. A birthright item asks with the HR person's owner id and
+/// counts the linked sign-in id's access the same way. More than the SoD check can take fails closed.
 /// </summary>
 public sealed class AccessConflicts(ProvisioningDbContext db, IPersonLinks links, IJoinerPlanItems plans, ISodRules sod) : IAccessConflicts
 {
@@ -24,11 +25,29 @@ public sealed class AccessConflicts(ProvisioningDbContext db, IPersonLinks links
             return new([], TooMuchToJudge: true);
         }
 
+        // The beneficiary is a sign-in id (a request) or an HR person's own owner id (a birthright item): either way, both owners count.
         List<string> owners = [beneficiary];
-        var person = await links.FindPersonAsync(beneficiary, cancellationToken).ConfigureAwait(false);
-        if (person is { } personId)
+        Guid? person;
+        if (beneficiary.StartsWith(BirthrightDecider.OwnerPrefix, StringComparison.Ordinal))
         {
-            owners.Add(BirthrightDecider.Owner(personId));
+            if (!Guid.TryParseExact(beneficiary[BirthrightDecider.OwnerPrefix.Length..], "D", out var owned))
+            {
+                return new([], TooMuchToJudge: true);
+            }
+
+            person = owned;
+            if (await links.FindSignInAsync(owned, cancellationToken).ConfigureAwait(false) is { } signIn)
+            {
+                owners.Add(signIn);
+            }
+        }
+        else
+        {
+            person = await links.FindPersonAsync(beneficiary, cancellationToken).ConfigureAwait(false);
+            if (person is { } personId)
+            {
+                owners.Add(BirthrightDecider.Owner(personId));
+            }
         }
 
         HashSet<Guid> entitlements = [entitlementId, .. alsoPending];

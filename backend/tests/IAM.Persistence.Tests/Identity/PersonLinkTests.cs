@@ -32,6 +32,15 @@ public sealed class PersonLinkTests
         Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "maker", "maker", "Me", Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
         Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), " jdoe", "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId);
         Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), string.Empty, "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId);
+        foreach (var reserved in new[] { "person:" + Guid.CreateVersion7().ToString("D"), "Person:x", "system:provisioning", "SYSTEM:hr-sync" })
+        {
+            Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), reserved, "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId, reserved);
+            Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Restore(
+                Guid.CreateVersion7(), Guid.CreateVersion7(), reserved, "maker", "r", Now, SecondPersonState.Approved, "checker", null, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidRecord, reserved);
+        }
+
+        new IAM.Modules.Identity.Endpoints.ProposePersonLinkBodyValidator().Validate(new IAM.Modules.Identity.Endpoints.ProposePersonLinkBody("person:" + Guid.CreateVersion7().ToString("D"), "x")).IsValid.ShouldBeFalse();
+        new IAM.Modules.Identity.Endpoints.ProposePersonLinkBodyValidator().Validate(new IAM.Modules.Identity.Endpoints.ProposePersonLinkBody("jdoe", "x")).IsValid.ShouldBeTrue();
         Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "jdoe", "maker", null, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidReason);
         Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.Empty, NewPerson(), "jdoe", "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidRecord);
 

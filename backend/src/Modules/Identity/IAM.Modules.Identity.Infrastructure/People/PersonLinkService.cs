@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Abstractions.SecondPerson;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
@@ -251,7 +252,7 @@ public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
 
     public async Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken)
     {
-        if (!SecondPersonText.IsPerson(signInId))
+        if (!SignInIds.IsSignInId(signInId))
         {
             return null;
         }
@@ -263,7 +264,7 @@ public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
     public async Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken)
     {
         var found = await Linked().Where(l => l.PersonId == personId).Select(l => l.SignInId).Take(2).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return found.Count == 1 && SecondPersonText.IsPerson(found[0]) ? found[0] : null;
+        return found.Count == 1 && SignInIds.IsSignInId(found[0]) ? found[0] : null;
     }
 
     private IQueryable<PersonLinkRequestRow> Linked() =>

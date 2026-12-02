@@ -4,7 +4,7 @@ Status: Draft, stage 10 slice 5 | Date: 2026-12-01 | Owner: IAM operations (name
 
 This runbook walks one synthetic joiner through the Phase 0 pilot (Blueprint §14 P0-018): an HR event, birthright access with no per-person approval, a request that SoD refuses, requested access routed by the joiner's HR data and approved, provisioning on the **mock** AD connector, and the audit trace. **Nothing here is production-ready** (CLAUDE.md rule 10): the HR source is a file of synthetic people and the only connector is the in-memory mock. Use synthetic data only.
 
-The same path runs automatically, on SQL Server and PostgreSQL, as `RequestItemParityTests.AJoinerIsLinkedGetsBirthrightAccessIsRefusedAConflictAndGetsRoutedAccessAllTraceable` (the joiner plan item and its classification are given there; Lifecycle and the policy evaluator have their own tests).
+The same path runs automatically in the database parity tests (CI runs them on SQL Server and PostgreSQL) as `RequestItemParityTests.AJoinerIsLinkedGetsBirthrightAccessIsRefusedAConflictAndGetsRoutedAccessAllTraceable` (the joiner plan item and its classification are given there; Lifecycle and the policy evaluator have their own tests).
 
 ## Before you start
 Each step names the permission it needs. Maker and checker must be **different people**, and nobody approves anything about themself.
@@ -20,7 +20,7 @@ Each step names the permission it needs. Maker and checker must be **different p
 | An approval matrix that routes the second entitlement on `department` to the entitlement owner | `policy.matrix.manage`, then `.approve` | `LOCAL_ENVIRONMENT.md` |
 | The API, and the Lifecycle, Request, Workflow, Notification and Provisioning workers running | | `LOCAL_ENVIRONMENT.md`, `HR_SYNC_OPERATIONS.md` |
 
-Since DL-116 the API also needs `ConnectionStrings:lifecycle` (the Lifecycle login, read here: joiner plans for the SoD check and the trace) and `ConnectionStrings:audit` (the audit **reader** login, `iam_audit_reader` only, for the trace).
+Since DL-116 the API also needs `ConnectionStrings:lifecycle` (its own **read-only** Lifecycle login, `iam_app_lifecycle_reader`, created by `infra/db/{sqlserver,postgresql}/grant-lifecycle-reader.sql` after the Lifecycle migrations; never the Lifecycle module's login: joiner plans for the SoD check and the trace) and `ConnectionStrings:audit` (the audit **reader** login, `iam_audit_reader` only, for the trace).
 
 ## 1. The joiner arrives from HR
 Put one synthetic joiner in the mock file (`Lifecycle:MockHr:Path`), with a start date a few days ahead:

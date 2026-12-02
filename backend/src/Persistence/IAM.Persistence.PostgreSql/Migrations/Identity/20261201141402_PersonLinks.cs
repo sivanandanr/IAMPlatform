@@ -60,10 +60,10 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                 table: "person_link_request",
                 columns: new[] { "sign_in_id", "state" });
 
-            // Hand-written guards (DL-116): the decision's shape, no self-link, one link per person and per sign-in id, one waiting
+            // Hand-written guards (DL-116): the decision's shape, no self-link, no reserved principal as a sign-in id (person:, system:), one link per person and per sign-in id, one waiting
             // request per person and per sign-in id; decided rows never change and no row is deleted or truncated.
             migrationBuilder.Sql(@"ALTER TABLE identity.person_link_request ADD CONSTRAINT ck_person_link_request_state CHECK (
-    sign_in_id <> maker AND (checker IS NULL OR checker <> sign_in_id)
+    sign_in_id <> maker AND (checker IS NULL OR checker <> sign_in_id) AND lower(left(sign_in_id, 7)) NOT IN ('person:', 'system:')
     AND ((state = 'Proposed' AND checker IS NULL AND decision_reason IS NULL AND decided_at_utc IS NULL)
     OR (state = 'Withdrawn' AND checker IS NOT NULL AND checker = maker AND decided_at_utc IS NOT NULL)
     OR (state = 'Rejected' AND checker IS NOT NULL AND checker <> maker AND decision_reason IS NOT NULL AND decided_at_utc IS NOT NULL)
