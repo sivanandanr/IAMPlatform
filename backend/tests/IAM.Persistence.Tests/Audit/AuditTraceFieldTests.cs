@@ -18,6 +18,7 @@ public sealed class AuditTraceFieldTests
             ["accountId"] = "none",
             ["policyContentHash"] = new string('a', 64),
             ["accountNameHash"] = "none",
+            ["proposedNameHash"] = new string('b', 64),
             ["policyVersionNumber"] = "3",
             ["entitlementVersion"] = "12",
             ["basis"] = "Birthright",
@@ -35,7 +36,7 @@ public sealed class AuditTraceFieldTests
             ["nothing"] = null,
         });
         shown.Keys.Order(StringComparer.Ordinal).ShouldBe(
-            ["accountId", "accountNameHash", "basis", "entitlementVersion", "operations", "personId", "policyContentHash", "policyVersionNumber", "refusal", "sodRules"]);
+            ["accountId", "basis", "entitlementVersion", "operations", "personId", "policyContentHash", "policyVersionNumber", "refusal", "sodRules"]);
         shown["personId"].ShouldBe(id);
     }
 
@@ -50,6 +51,15 @@ public sealed class AuditTraceFieldTests
         }
 
         AuditTraceFields.Shows("personId", uuid).ShouldBeTrue("an HR person's id is the trace's own key");
+
+        // An account name's hash is an unsalted SHA-256: a guess like "jsmith" can be tested against it, so it is never shown.
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("jsmith"u8));
+        foreach (var name in new[] { "accountNameHash", "nameHash", "proposedNameHash", "previousNameHash", "newAccountNameHash" })
+        {
+            AuditTraceFields.Shows(name, hash).ShouldBeFalse(name);
+        }
+
+        AuditTraceFields.Shows("policyContentHash", hash).ShouldBeTrue("a content hash names no person");
     }
 
     [Fact]

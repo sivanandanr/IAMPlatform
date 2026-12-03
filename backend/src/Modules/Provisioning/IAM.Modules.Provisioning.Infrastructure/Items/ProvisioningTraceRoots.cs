@@ -19,12 +19,15 @@ public sealed class ProvisioningTraceRoots(ProvisioningDbContext db, IPersonLink
             owners.Add(signIn);
         }
 
-        var found = await db.Items.AsNoTracking()
+        // One row per correlation id (many items share one, such as a birthright plan's), newest first, ties by the id (DL-117): taking
+        // rows first and removing duplicates after could hide older ids behind one busy one.
+        return await db.Items.AsNoTracking()
             .Where(i => i.Beneficiary != null && owners.Contains(i.Beneficiary) && i.CorrelationId != null)
-            .OrderByDescending(i => i.ReceivedAtUtc)
-            .Select(i => i.CorrelationId!)
+            .GroupBy(i => i.CorrelationId!)
+            .Select(g => new { CorrelationId = g.Key, Latest = g.Max(i => i.ReceivedAtUtc) })
+            .OrderByDescending(g => g.Latest).ThenBy(g => g.CorrelationId)
+            .Select(g => g.CorrelationId)
             .Take(Math.Clamp(max, 0, 1000))
             .ToListAsync(cancellationToken).ConfigureAwait(false);
-        return [.. found.Distinct(StringComparer.Ordinal)];
     }
 }

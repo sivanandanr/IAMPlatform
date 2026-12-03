@@ -259,6 +259,48 @@ public sealed partial class RequestItemParityTests
     }
 
     [Fact]
+    public async Task APersonsTraceRanksEverySourcesRootsTogetherByTheirNewestEvent()
+    {
+        // 30 roots about the person (older), then 30 roots a module gives (newer), and one module root with no audit event at all.
+        var person = Guid.CreateVersion7();
+        var personRoots = Enumerable.Range(0, 30).Select(_ => Guid.NewGuid().ToString("N")).ToList();
+        var moduleRoots = Enumerable.Range(0, 30).Select(_ => Guid.NewGuid().ToString("N")).ToList();
+        var silent = Guid.NewGuid().ToString("N");
+        const string action = "test.trace.mixed";
+        await using (var administration = TestSupport.CreateAdministration(db.Provider, db.AdministrationAppConnectionString))
+        {
+            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:test"), new AuditActionCatalog([new AuditActionRegistration(action)]));
+            foreach (var (correlation, aboutPerson) in personRoots.Select(c => (c, true)).Concat(moduleRoots.Select(c => (c, false))))
+            {
+                await using var tx = await administration.Database.BeginTransactionAsync(Ct);
+                await writer.AppendAsync(Microsoft.EntityFrameworkCore.Storage.DbContextTransactionExtensions.GetDbTransaction(tx), new AuditEventRecord
+                {
+                    Action = action,
+                    TargetType = aboutPerson ? AuditTraceService.PersonTarget : "test.module",
+                    TargetId = aboutPerson ? person.ToString() : "x",
+                    Outcome = AuditOutcome.Succeeded,
+                    OccurredAtUtc = UtcMicrosecondConverter.TruncateToMicroseconds(DateTimeOffset.UtcNow),
+                    CorrelationId = correlation,
+                    Payload = [],
+                }, Ct);
+                await tx.CommitAsync(Ct);
+            }
+        }
+
+        AuditTracePage trace;
+        await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
+        {
+            var service = new AuditTraceService(audit, [new FixedRoots([silent, .. moduleRoots])], new FixedActor(Auditor), new Grants((Auditor, AccessActions.AuditTraceRead)), new NoRecorder());
+            trace = await service.ForPersonAsync(person, null, IAuditTraces.MaxPageSize, Ct);
+        }
+
+        // The newest 50 of 61 across both sources: all 30 module roots and the 20 newest person roots; the silent root ranks last.
+        trace.ShouldSatisfyAllConditions(t => t.RootsTruncated.ShouldBeTrue(), t => t.CorrelationCount.ShouldBe(IAuditTraces.MaxRoots));
+        trace.Entries.Select(e => e.CorrelationId).Distinct().Order(StringComparer.Ordinal)
+            .ShouldBe(moduleRoots.Concat(personRoots.Skip(10)).Order(StringComparer.Ordinal), "ranked together by their newest event");
+    }
+
+    [Fact]
     public async Task ALinkIsMadeByTwoOtherPeopleNeverChangesAndIsGuardedByTheDatabase()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -705,6 +747,16 @@ public sealed partial class RequestItemParityTests
         var links = new PersonLinks(identity);
         IPersonTraceRoots[] roots = [new LifecycleTraceRoots(lifecycle), new RequestTraceRoots(request, links), new ProvisioningTraceRoots(provisioning, links)];
         return new(new AuditTraceService(audit, roots, new FixedActor(actor), new Grants((Auditor, AccessActions.AuditTraceRead)), recorder), [audit, lifecycle, request, provisioning, identity, administration]);
+    }
+
+    private sealed class FixedRoots(IReadOnlyList<string> ids) : IPersonTraceRoots
+    {
+        public Task<IReadOnlyList<string>> CorrelationIdsAsync(Guid personId, int max, CancellationToken cancellationToken) => Task.FromResult(ids);
+    }
+
+    private sealed class NoRecorder : IAuditTraceReadRecorder
+    {
+        public Task RecordAsync(AuditTraceRead read, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FailingRecorder : IAuditTraceReadRecorder

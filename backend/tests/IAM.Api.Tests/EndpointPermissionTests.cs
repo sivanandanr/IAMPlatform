@@ -302,6 +302,16 @@ public sealed class EndpointPermissionTests
         other.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    /// <summary>DL-117: the API builds the trace service with the real read recorder (written through the Administration login).</summary>
+    [Fact]
+    public void TheApiRecordsTraceReadsWithTheAdministrationRecorder()
+    {
+        using var host = new ApiTestHost();
+        using var scope = host.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Contracts.IAuditTraceReadRecorder>().GetType().Name.ShouldBe("AuditTraceReadRecorder");
+        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Application.IAuditTraces>().ShouldNotBeNull();
+    }
+
     /// <summary>DL-117: reading audit traces has the per-person administration limit on top of the general one.</summary>
     [Fact]
     public async Task AuditTraceReadsHaveThePerPersonAdministrationLimit()

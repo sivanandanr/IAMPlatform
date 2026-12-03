@@ -52,7 +52,7 @@ public sealed class AuditTraceService(
             .Where(e => e.TargetType == PersonTarget && e.TargetId == target)
             .GroupBy(e => e.CorrelationId)
             .Select(g => new { CorrelationId = g.Key, Latest = g.Max(e => e.Seq) })
-            .OrderByDescending(g => g.Latest)
+            .OrderByDescending(g => g.Latest).ThenBy(g => g.CorrelationId)
             .Select(g => g.CorrelationId)
             .Take(IAuditTraces.MaxRoots + 1)
             .ToListAsync(cancellationToken).ConfigureAwait(false));
@@ -61,8 +61,9 @@ public sealed class AuditTraceService(
             candidates.AddRange(await source.CorrelationIdsAsync(personId, IAuditTraces.MaxRoots + 1, cancellationToken).ConfigureAwait(false));
         }
 
-        // DL-117: keep the newest MaxRoots, ranked by each one's latest audit event (an id with no event yet ranks last), so a long
-        // history drops its oldest roots, never arbitrary ones, and every page of the same trace follows the same roots.
+        // DL-117: keep the newest MaxRoots, ranked by each one's latest audit event (an id with no event yet ranks last, ties by the id).
+        // Each source gives at most MaxRoots + 1 distinct ids, newest first by its own records' time, so more than MaxRoots in total
+        // means some were left out and the page says so. The roots are chosen again for each page: activity between pages can change them.
         var distinct = candidates.Where(AuditTraceFields.IsCorrelationId).Distinct(StringComparer.Ordinal).ToList();
         var latest = await db.Events.AsNoTracking()
             .Where(e => distinct.Contains(e.CorrelationId))

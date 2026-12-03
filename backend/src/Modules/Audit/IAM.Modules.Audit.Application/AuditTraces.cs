@@ -84,7 +84,8 @@ public static partial class AuditTraceFields
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
-        if (PersonFields.Contains(name))
+        // An account name's hash is a plain SHA-256 (DL-099): anyone can test guesses against it, so it is never shown (DL-117).
+        if (PersonFields.Contains(name) || name.EndsWith("NameHash", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
