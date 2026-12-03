@@ -25,11 +25,19 @@ public sealed class LifecycleTraceRoots(LifecycleDbContext db) : IPersonTraceRoo
             .Select(g => new { CorrelationId = g.Key, Latest = g.Max(p => p.PlannedAtUtc) })
             .OrderByDescending(g => g.Latest).ThenBy(g => g.CorrelationId)
             .Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return [.. events.Concat(plans)
+        return Merge(events.Select(e => (e.CorrelationId, e.Latest)), plans.Select(p => (p.CorrelationId, p.Latest)), take);
+    }
+
+    /// <summary>
+    /// Merges the newest HR-event and joiner-plan roots (each at most <paramref name="take"/>, one per correlation id) into the newest
+    /// <paramref name="take"/> overall: an id in both takes its later time; ties by the id. An id cut from one table's list is outranked
+    /// there by <paramref name="take"/> others, so it could never belong in the merged top <paramref name="take"/> either.
+    /// </summary>
+    public static IReadOnlyList<string> Merge(IEnumerable<(string CorrelationId, DateTimeOffset Latest)> events, IEnumerable<(string CorrelationId, DateTimeOffset Latest)> plans, int take) =>
+        [.. events.Concat(plans)
             .GroupBy(r => r.CorrelationId, StringComparer.Ordinal)
             .Select(g => (CorrelationId: g.Key, Latest: g.Max(r => r.Latest)))
             .OrderByDescending(r => r.Latest).ThenBy(r => r.CorrelationId, StringComparer.Ordinal)
             .Take(take)
             .Select(r => r.CorrelationId)];
-    }
 }

@@ -308,8 +308,14 @@ public sealed class EndpointPermissionTests
     {
         using var host = new ApiTestHost();
         using var scope = host.Services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Contracts.IAuditTraceReadRecorder>().GetType().Name.ShouldBe("AuditTraceReadRecorder");
-        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Application.IAuditTraces>().ShouldNotBeNull();
+        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Contracts.IAuditTraceReadRecorder>()
+            .ShouldBeOfType<IAM.Modules.Administration.Infrastructure.Access.AuditTraceReadRecorder>();
+        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Application.IAuditTraces>().ShouldBeOfType<IAM.Modules.Audit.Infrastructure.AuditTraceService>();
+
+        // Every module that holds a person's records gives its roots: none may drop out of person traces unnoticed.
+        scope.ServiceProvider.GetServices<IAM.Modules.Audit.Contracts.IPersonTraceRoots>().Select(r => r.GetType()).ShouldBe(
+            [typeof(IAM.Modules.Lifecycle.Infrastructure.Plans.LifecycleTraceRoots), typeof(IAM.Modules.Provisioning.Infrastructure.Items.ProvisioningTraceRoots), typeof(IAM.Modules.Request.Infrastructure.Items.RequestTraceRoots)],
+            ignoreOrder: true);
     }
 
     /// <summary>DL-117: reading audit traces has the per-person administration limit on top of the general one.</summary>

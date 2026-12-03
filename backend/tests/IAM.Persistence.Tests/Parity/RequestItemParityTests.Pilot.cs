@@ -301,6 +301,92 @@ public sealed partial class RequestItemParityTests
     }
 
     [Fact]
+    public async Task ProvisioningRootsAreOnePerCorrelationIdNewestFirstAndACutListMarksThePage()
+    {
+        // 60 items under one busy correlation id (a birthright plan's), newest; 52 older ids with one item each, two of them at the same
+        // moment where the list is cut, so the tie-break decides which is kept.
+        var person = Guid.CreateVersion7();
+        var start = UtcMicrosecondConverter.TruncateToMicroseconds(DateTimeOffset.UtcNow.AddDays(-1));
+        var busy = Guid.NewGuid().ToString("N");
+        var older = Enumerable.Range(0, 52).Select(_ => Guid.NewGuid().ToString("N")).ToList();
+        DateTimeOffset At(int i) => start.AddSeconds(i is 1 ? 2 : i);
+        await using (var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning"))))
+        {
+            ProvisioningItem Item(string correlation, DateTimeOffset at)
+            {
+                var item = ProvisioningItem.Block(Guid.CreateVersion7(), null, BlockReason.ManualWork, null,
+                    new ItemDetails(IAM.Modules.Provisioning.Infrastructure.Items.BirthrightDecider.Owner(person), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), null, null, null),
+                    at, ProvisioningBasis.Birthright);
+                item.Correlate(correlation);
+                return item;
+            }
+
+            provisioning.Items.AddRange(Enumerable.Range(0, 60).Select(_ => Item(busy, start.AddSeconds(100))));
+            provisioning.Items.AddRange(older.Select((c, i) => Item(c, At(i))));
+            await provisioning.SaveChangesAsync(Ct);
+        }
+
+        IReadOnlyList<string> roots;
+        await using (var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString))
+        {
+            roots = await new ProvisioningTraceRoots(provisioning, new NoLink()).CorrelationIdsAsync(person, IAuditTraces.MaxRoots + 1, Ct);
+        }
+
+        // One entry for the busy id, then the newest 50 others: ids 51 down to 3, and of 1 and 2 (same moment) the smaller id.
+        var tie = new[] { older[1], older[2] }.Min(StringComparer.Ordinal)!;
+        roots.ShouldBe([busy, .. Enumerable.Range(3, 49).Reverse().Select(i => older[i]), tie], "one per correlation id, newest first, ties by the id");
+
+        // More than 50 roots: the person's trace says it was cut.
+        await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
+        await using (var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString))
+        {
+            var service = new AuditTraceService(audit, [new ProvisioningTraceRoots(provisioning, new NoLink())], new FixedActor(Auditor), new Grants((Auditor, AccessActions.AuditTraceRead)), new NoRecorder());
+            (await service.ForPersonAsync(person, null, 10, Ct)).RootsTruncated.ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task RequestRootsAreOnePerCorrelationIdNewestFirst()
+    {
+        // Five items submitted under one correlation id (newest), three older ids: a list of four holds all four ids.
+        var person = Guid.CreateVersion7();
+        var signIn = $"roots-{Guid.NewGuid():N}"[..20];
+        var start = UtcMicrosecondConverter.TruncateToMicroseconds(DateTimeOffset.UtcNow.AddDays(-1));
+        var busy = Guid.NewGuid().ToString("N");
+        var older = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid().ToString("N")).ToList();
+        var hash = new string('a', 64);
+        RequestItem Item(string correlation, DateTimeOffset at) => RequestItem.Freeze(
+            Guid.CreateVersion7(), signIn, signIn, Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), hash, Guid.CreateVersion7(), null, null,
+            Guid.CreateVersion7(), hash, Guid.CreateVersion7(), "matrix-author", "{}", "[]", at, correlation);
+        await using (var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(signIn))))
+        {
+            request.Items.AddRange(Enumerable.Range(0, 5).Select(_ => Item(busy, start.AddSeconds(100))));
+            request.Items.AddRange(older.Select((c, i) => Item(c, start.AddSeconds(i))));
+            await request.SaveChangesAsync(Ct);
+        }
+
+        await using (var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString))
+        {
+            (await new RequestTraceRoots(request, new Linked(person, signIn)).CorrelationIdsAsync(person, 4, Ct))
+                .ShouldBe([busy, older[2], older[1], older[0]], "one per correlation id, newest first");
+        }
+    }
+
+    [Fact]
+    public void LifecycleRootsMergeEventsAndPlansOnePerIdNewestFirst()
+    {
+        var t = new DateTimeOffset(2026, 12, 3, 9, 0, 0, TimeSpan.Zero);
+        (string, DateTimeOffset)[] events = [("e1", t.AddMinutes(1)), ("shared", t.AddMinutes(2)), ("e3", t.AddMinutes(3))];
+        (string, DateTimeOffset)[] plans = [("p9", t.AddMinutes(9)), ("shared", t.AddMinutes(8)), ("p0", t)];
+
+        // The shared id appears once, at its later time; a newer plan is kept ahead of older HR events; the newest take overall.
+        LifecycleTraceRoots.Merge(events, plans, 3).ShouldBe(["p9", "shared", "e3"]);
+        LifecycleTraceRoots.Merge(events, plans, 4).ShouldBe(["p9", "shared", "e3", "e1"], "the shared id never takes a second place");
+        LifecycleTraceRoots.Merge(events, [], 5).ShouldBe(["e3", "shared", "e1"]);
+        LifecycleTraceRoots.Merge([("b", t), ("a", t)], [], 2).ShouldBe(["a", "b"], "ties by the id");
+    }
+
+    [Fact]
     public async Task ALinkIsMadeByTwoOtherPeopleNeverChangesAndIsGuardedByTheDatabase()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -747,6 +833,20 @@ public sealed partial class RequestItemParityTests
         var links = new PersonLinks(identity);
         IPersonTraceRoots[] roots = [new LifecycleTraceRoots(lifecycle), new RequestTraceRoots(request, links), new ProvisioningTraceRoots(provisioning, links)];
         return new(new AuditTraceService(audit, roots, new FixedActor(actor), new Grants((Auditor, AccessActions.AuditTraceRead)), recorder), [audit, lifecycle, request, provisioning, identity, administration]);
+    }
+
+    private sealed class NoLink : IPersonLinks
+    {
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+    }
+
+    private sealed class Linked(Guid person, string signIn) : IPersonLinks
+    {
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(signInId == signIn ? person : null);
+
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(personId == person ? signIn : null);
     }
 
     private sealed class FixedRoots(IReadOnlyList<string> ids) : IPersonTraceRoots
