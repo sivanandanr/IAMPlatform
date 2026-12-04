@@ -111,6 +111,13 @@ public sealed class BirthrightDecider(
             owners.Insert(0, signIn);
         }
 
+        // DL-118: an item taken for a sign-in id that is no longer the person's (its link was ended) is blocked for a person, never moved
+        // quietly to another owner, which could create a second account.
+        if (heldOwner is not null && !owners.Contains(heldOwner, StringComparer.Ordinal))
+        {
+            return Blocked(BlockReason.LinkEnded, null, match.EvidenceJson);
+        }
+
         AccountRecord? existing = null;
         foreach (var candidate in owners)
         {

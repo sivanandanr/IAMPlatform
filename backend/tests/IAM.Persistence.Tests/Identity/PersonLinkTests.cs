@@ -98,11 +98,61 @@ public sealed class PersonLinkTests
             .FindAsync("jdoe", CancellationToken.None)).ShouldBeEmpty("an anonymised person has none");
     }
 
+    [Fact]
+    public void ALinkIsEndedByTwoOtherPeopleOnceAndThenLinksNothing()
+    {
+        var person = NewPerson();
+        var link = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Now);
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Wrong person", Now)).Refusal
+            .ShouldBe(PersonLinkRefusal.LinkNotActive, "a link still waiting can't be ended");
+        link.Approve("checker", null, person, Now);
+        link.IsActive.ShouldBeTrue();
+
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "jdoe", "Not me", Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        var end = PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Wrong person", Now);
+        Should.Throw<PersonLinkRefusedException>(() => end.Approve("maker", null, link, Now)).Refusal.ShouldBe(PersonLinkRefusal.MakerCannotDecide);
+        Should.Throw<PersonLinkRefusedException>(() => end.Approve("jdoe", null, link, Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        Should.Throw<PersonLinkRefusedException>(() => end.Approve("other", null, PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "x", Now), Now)).Refusal
+            .ShouldBe(PersonLinkRefusal.InvalidRecord, "only the link it names");
+        link.IsActive.ShouldBeTrue("a refusal changes nothing");
+
+        end.Approve("other", "HR confirmed", link, Now);
+        end.State.ShouldBe(SecondPersonState.Approved);
+        link.ShouldSatisfyAllConditions(l => l.IsActive.ShouldBeFalse(), l => l.EndRequestId.ShouldBe(end.Id), l => l.EndedAtUtc.ShouldBe(Now));
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Again", Now)).Refusal.ShouldBe(PersonLinkRefusal.LinkNotActive);
+        Should.Throw<PersonLinkRefusedException>(() => link.End(end, Now)).Refusal.ShouldBe(PersonLinkRefusal.LinkNotActive, "a link ends once");
+
+        // A stored link with half an end, or an end on a link that was never approved, is damage.
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Restore(
+            Guid.CreateVersion7(), person.Id, "jdoe", "maker", "r", Now, SecondPersonState.Approved, "checker", null, Now, Guid.CreateVersion7(), null)).Refusal.ShouldBe(PersonLinkRefusal.InvalidRecord);
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Restore(
+            Guid.CreateVersion7(), person.Id, "jdoe", "maker", "r", Now, SecondPersonState.Rejected, "checker", "no", Now, Guid.CreateVersion7(), Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidRecord);
+    }
+
+    [Fact]
+    public void ARejectedOrWithdrawnEndLeavesTheLinkInForce()
+    {
+        var person = NewPerson();
+        var link = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Now);
+        link.Approve("checker", null, person, Now);
+        var rejected = PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Wrong person?", Now);
+        Should.Throw<PersonLinkRefusedException>(() => rejected.Reject("jdoe", "No", Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        rejected.Reject("other", "It is the right person", Now);
+        var withdrawn = PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Wrong person?", Now);
+        Should.Throw<PersonLinkRefusedException>(() => withdrawn.Withdraw("other", null, Now)).Refusal.ShouldBe(PersonLinkRefusal.NotMaker);
+        withdrawn.Withdraw("maker", null, Now);
+        link.IsActive.ShouldBeTrue();
+    }
+
     private sealed class Links(string signIn, Guid person) : IAM.Modules.Identity.Contracts.IPersonLinks
     {
         public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(signInId == signIn ? person : null);
 
         public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(personId == person ? signIn : null);
+
+        public Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(personId == person ? [signIn] : []);
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
     }
 
     private sealed class Directory(IAM.Modules.Identity.Contracts.PersonRecord record) : IAM.Modules.Identity.Contracts.IPersonDirectory

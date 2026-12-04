@@ -1,6 +1,7 @@
 using IAM.BuildingBlocks.Messaging;
 using IAM.Modules.Account.Contracts;
 using IAM.Modules.Catalog.Contracts;
+using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Provisioning.Contracts;
 using IAM.Modules.Provisioning.Domain.Items;
 using IAM.Modules.Request.Contracts;
@@ -32,6 +33,7 @@ public sealed class ProvisioningDecider(
     IAccountProvisioning accountRules,
     ConnectorBindings bindings,
     IAccessConflicts conflicts,
+    IPersonLinks links,
     BirthrightDecider? birthright = null)
 {
     /// <summary>
@@ -134,6 +136,14 @@ public sealed class ProvisioningDecider(
         if ((await conflicts.CheckAsync(item.Beneficiary, item.EntitlementId, [], itemId, cancellationToken).ConfigureAwait(false)).Conflicts)
         {
             return Blocked(BlockReason.SodConflict);
+        }
+
+        // DL-118: a link of the beneficiary's sign-in id ended after the item was submitted, so it may have been routed and named by the
+        // wrong person's HR data: a person reviews it. An item with no submission time can't be cleared, so it is blocked too.
+        if (await links.LastEndedAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false) is { } ended
+            && (item.SubmittedAtUtc is not { } submitted || ended >= submitted))
+        {
+            return Blocked(BlockReason.LinkEnded);
         }
 
         if (bindings.For(item.ApplicationId) is not { } binding)

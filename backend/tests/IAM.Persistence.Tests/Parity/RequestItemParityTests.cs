@@ -438,6 +438,14 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     /// The real SoD check (DL-116), each module read with its own login: provisioning items, approved person links, joiner plans and the
     /// active SoD rules. Its contexts are disposed with the test.
     /// </summary>
+    /// <summary>Person links read with the Identity login (DL-116, DL-118); its context is disposed with the test.</summary>
+    private PersonLinks PersonLinkReader()
+    {
+        var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
+        _disposables.Add(identity);
+        return new PersonLinks(identity);
+    }
+
     private AccessConflicts Conflicts()
     {
         var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString);

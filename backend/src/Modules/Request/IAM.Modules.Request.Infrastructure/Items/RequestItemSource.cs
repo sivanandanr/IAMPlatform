@@ -43,7 +43,8 @@ public sealed class RequestItemSource(RequestDbContext db) : IRequestItemSource
             item.NewAccountType,
             name,
             item.CorrelationId,
-            await db.AccountNames.AsNoTracking().AnyAsync(n => n.ItemId == itemId, cancellationToken).ConfigureAwait(false));
+            await db.AccountNames.AsNoTracking().AnyAsync(n => n.ItemId == itemId, cancellationToken).ConfigureAwait(false),
+            item.SubmittedAtUtc);
     }
 
     public async Task<AccountNameSnapshot?> CurrentAccountNameAsync(Guid itemId, CancellationToken cancellationToken)

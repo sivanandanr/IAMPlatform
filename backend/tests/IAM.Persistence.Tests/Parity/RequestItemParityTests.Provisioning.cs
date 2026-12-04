@@ -468,7 +468,8 @@ public sealed partial class RequestItemParityTests
             new AccountDirectory(accounts),
             AccountRecorder(accounts, clock),
             new ConnectorBindings(bindings),
-            Conflicts());
+            Conflicts(),
+            PersonLinkReader());
         return (decider, [workflow, audit, request, catalog, accounts]);
     }
 
