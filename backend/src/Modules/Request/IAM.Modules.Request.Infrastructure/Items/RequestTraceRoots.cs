@@ -18,12 +18,14 @@ public sealed class RequestTraceRoots(RequestDbContext db, IPersonLinks links) :
             return [];
         }
 
-        var found = await db.Items.AsNoTracking()
+        // One row per correlation id, newest first, ties by the id (a binary-collated code, so both engines agree) (DL-117).
+        return await db.Items.AsNoTracking()
             .Where(i => i.Beneficiary == signIn && i.CorrelationId != null)
-            .OrderByDescending(i => i.SubmittedAtUtc)
-            .Select(i => i.CorrelationId!)
+            .GroupBy(i => i.CorrelationId!)
+            .Select(g => new { CorrelationId = g.Key, Latest = g.Max(i => i.SubmittedAtUtc) })
+            .OrderByDescending(g => g.Latest).ThenBy(g => g.CorrelationId)
+            .Select(g => g.CorrelationId)
             .Take(Math.Clamp(max, 0, 1000))
             .ToListAsync(cancellationToken).ConfigureAwait(false);
-        return [.. found.Distinct(StringComparer.Ordinal)];
     }
 }

@@ -42,10 +42,21 @@ public sealed class AuditTraceAccessDeniedException : Exception
 /// <summary>
 /// Which payload fields a trace shows (DL-116): a field whose name says it is an id, a version, a hash or a code, and whose value has
 /// that shape (a GUID, a lower-case hex hash, a number, or a short code). Anything else, such as a reason, a name or a value that
-/// doesn't fit, is left out, so a trace never carries more than ids, versions, hashes and codes.
+/// doesn't fit, is left out, so a trace never carries more than ids, versions, hashes and codes. A field that names a person is never
+/// shown, even when its value looks like an id (DL-117).
 /// </summary>
 public static partial class AuditTraceFields
 {
+    /// <summary>
+    /// Fields that name a person (DL-117): never shown, whatever their value looks like. A sign-in id from the identity provider is often
+    /// a UUID, which the id rule below would otherwise show.
+    /// </summary>
+    public static IReadOnlySet<string> PersonFields { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "signInId", "employeeId", "beneficiary", "beneficiaryId", "requester", "requesterId", "maker", "makerId", "checker", "checkerId",
+        "owner", "ownerId", "subject", "subjectId", "actor", "actorId", "approver", "approverId", "decidedBy",
+    };
+
     private static readonly HashSet<string> CodeFields = new(StringComparer.Ordinal)
     {
         "basis", "state", "refusal", "step", "outcome", "classification", "connector", "operations", "problem", "code", "kind", "status", "sodRules",
@@ -73,6 +84,12 @@ public static partial class AuditTraceFields
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
+        // An account name's hash is a plain SHA-256 (DL-099): anyone can test guesses against it, so it is never shown (DL-117).
+        if (PersonFields.Contains(name) || name.EndsWith("NameHash", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         if (name.EndsWith("Id", StringComparison.Ordinal) || name.EndsWith("Ids", StringComparison.Ordinal))
         {
             return IsGuidList(value);

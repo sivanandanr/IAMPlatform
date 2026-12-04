@@ -14,7 +14,11 @@ namespace IAM.Modules.Audit.Infrastructure;
 /// <see cref="AuditTraceFields"/>; each row's hash is checked again, so a changed row reads as not intact.
 /// </summary>
 public sealed class AuditTraceService(
-    AuditDbContext db, IEnumerable<IPersonTraceRoots> roots, IAuditActorAccessor actor, IPermissionEvaluator permissions) : IAuditTraces
+    AuditDbContext db,
+    IEnumerable<IPersonTraceRoots> roots,
+    IAuditActorAccessor actor,
+    IPermissionEvaluator permissions,
+    IAuditTraceReadRecorder reads) : IAuditTraces
 {
     public const string ReadAction = "audit.trace.read";
 
@@ -29,7 +33,9 @@ public sealed class AuditTraceService(
             throw new ArgumentException("A correlation id is 32 lower-case hex digits.", nameof(correlationId));
         }
 
-        return await PageAsync([correlationId], after, pageSize, false, cancellationToken).ConfigureAwait(false);
+        var page = await PageAsync([correlationId], after, pageSize, false, cancellationToken).ConfigureAwait(false);
+        await reads.RecordAsync(new(null, correlationId, after, pageSize, page.Entries.Count, page.CorrelationCount, page.RootsTruncated), cancellationToken).ConfigureAwait(false);
+        return page;
     }
 
     public async Task<AuditTracePage> ForPersonAsync(Guid personId, long? after, int pageSize, CancellationToken cancellationToken)
@@ -40,22 +46,38 @@ public sealed class AuditTraceService(
             throw new ArgumentException("A person id is required.", nameof(personId));
         }
 
+        // Every candidate root: the person's own audit events (newest first by their latest event) and each module's records of them.
         var target = personId.ToString();
-        var found = new List<string>(await db.Events.AsNoTracking()
+        var candidates = new List<string>(await db.Events.AsNoTracking()
             .Where(e => e.TargetType == PersonTarget && e.TargetId == target)
-            .OrderByDescending(e => e.Seq)
-            .Select(e => e.CorrelationId)
-            .Distinct()
+            .GroupBy(e => e.CorrelationId)
+            .Select(g => new { CorrelationId = g.Key, Latest = g.Max(e => e.Seq) })
+            .OrderByDescending(g => g.Latest).ThenBy(g => g.CorrelationId)
+            .Select(g => g.CorrelationId)
             .Take(IAuditTraces.MaxRoots + 1)
             .ToListAsync(cancellationToken).ConfigureAwait(false));
         foreach (var source in roots)
         {
-            found.AddRange(await source.CorrelationIdsAsync(personId, IAuditTraces.MaxRoots + 1, cancellationToken).ConfigureAwait(false));
+            candidates.AddRange(await source.CorrelationIdsAsync(personId, IAuditTraces.MaxRoots + 1, cancellationToken).ConfigureAwait(false));
         }
 
-        var distinct = found.Where(AuditTraceFields.IsCorrelationId).Distinct(StringComparer.Ordinal).ToList();
-        var truncated = distinct.Count > IAuditTraces.MaxRoots;
-        return await PageAsync([.. distinct.Take(IAuditTraces.MaxRoots)], after, pageSize, truncated, cancellationToken).ConfigureAwait(false);
+        // DL-117: keep the newest MaxRoots, ranked by each one's latest audit event (an id with no event yet ranks last, ties by the id).
+        // Each source gives at most MaxRoots + 1 distinct ids, newest first by its own records' time, so more than MaxRoots in total
+        // means some were left out and the page says so. The roots are chosen again for each page: activity between pages can change them.
+        var distinct = candidates.Where(AuditTraceFields.IsCorrelationId).Distinct(StringComparer.Ordinal).ToList();
+        var latest = await db.Events.AsNoTracking()
+            .Where(e => distinct.Contains(e.CorrelationId))
+            .GroupBy(e => e.CorrelationId)
+            .Select(g => new { CorrelationId = g.Key, Latest = g.Max(e => e.Seq) })
+            .ToDictionaryAsync(g => g.CorrelationId, g => g.Latest, StringComparer.Ordinal, cancellationToken).ConfigureAwait(false);
+        var ranked = distinct
+            .OrderByDescending(c => latest.TryGetValue(c, out var seq) ? seq : long.MinValue)
+            .ThenBy(c => c, StringComparer.Ordinal)
+            .ToList();
+        var truncated = ranked.Count > IAuditTraces.MaxRoots;
+        var page = await PageAsync([.. ranked.Take(IAuditTraces.MaxRoots)], after, pageSize, truncated, cancellationToken).ConfigureAwait(false);
+        await reads.RecordAsync(new(personId, null, after, pageSize, page.Entries.Count, page.CorrelationCount, page.RootsTruncated), cancellationToken).ConfigureAwait(false);
+        return page;
     }
 
     private async Task<AuditTracePage> PageAsync(IReadOnlyList<string> correlations, long? after, int pageSize, bool truncated, CancellationToken cancellationToken)

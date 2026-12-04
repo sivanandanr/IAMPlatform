@@ -40,6 +40,7 @@ public static class AuditModule
         endpoints.MapGroup(RoutePrefix).RequireAuthorization()
             .MapGet("/trace", TraceAsync)
             .RequirePermission(AccessActions.AuditTraceRead)
+            .RequireRateLimiting(IamRateLimits.AdministrationWrites)
             .WithName("Audit.Trace");
         return endpoints;
     }

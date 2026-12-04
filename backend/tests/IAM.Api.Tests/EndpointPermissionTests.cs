@@ -302,6 +302,40 @@ public sealed class EndpointPermissionTests
         other.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    /// <summary>DL-117: the API builds the trace service with the real read recorder (written through the Administration login).</summary>
+    [Fact]
+    public void TheApiRecordsTraceReadsWithTheAdministrationRecorder()
+    {
+        using var host = new ApiTestHost();
+        using var scope = host.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Contracts.IAuditTraceReadRecorder>()
+            .ShouldBeOfType<IAM.Modules.Administration.Infrastructure.Access.AuditTraceReadRecorder>();
+        scope.ServiceProvider.GetRequiredService<IAM.Modules.Audit.Application.IAuditTraces>().ShouldBeOfType<IAM.Modules.Audit.Infrastructure.AuditTraceService>();
+
+        // Every module that holds a person's records gives its roots: none may drop out of person traces unnoticed.
+        scope.ServiceProvider.GetServices<IAM.Modules.Audit.Contracts.IPersonTraceRoots>().Select(r => r.GetType()).ShouldBe(
+            [typeof(IAM.Modules.Lifecycle.Infrastructure.Plans.LifecycleTraceRoots), typeof(IAM.Modules.Provisioning.Infrastructure.Items.ProvisioningTraceRoots), typeof(IAM.Modules.Request.Infrastructure.Items.RequestTraceRoots)],
+            ignoreOrder: true);
+    }
+
+    /// <summary>DL-117: reading audit traces has the per-person administration limit on top of the general one.</summary>
+    [Fact]
+    public async Task AuditTraceReadsHaveThePerPersonAdministrationLimit()
+    {
+        using var host = new ApiTestHost(
+            configureServices: services =>
+            {
+                services.RemoveAll<IPermissionEvaluator>();
+                services.AddSingleton<IPermissionEvaluator>(new FakeEvaluator(allow: false));
+            },
+            settings: new Dictionary<string, string> { [IamRateLimits.AdministrationWritesPerMinuteKey] = "1" });
+        var path = "/api/audit/trace?correlationId=" + new string('a', 32);
+        using var first = await GetAsync(host, path, host.CreateValidToken("auditor-1"));
+        using var second = await GetAsync(host, path, host.CreateValidToken("auditor-1"));
+        using var other = await GetAsync(host, path, host.CreateValidToken("auditor-2"));
+        new[] { first.StatusCode, second.StatusCode, other.StatusCode }.ShouldBe([HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests, HttpStatusCode.Forbidden]);
+    }
+
     [Fact]
     public async Task ADenialIsRecordedWithThePersonActionAndRouteOnly()
     {

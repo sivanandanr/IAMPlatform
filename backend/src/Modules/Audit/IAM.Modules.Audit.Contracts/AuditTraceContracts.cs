@@ -34,3 +34,24 @@ public sealed record AuditTraceEntry(
 /// person had more correlation ids than one trace follows (the oldest were left out).
 /// </summary>
 public sealed record AuditTracePage(IReadOnlyList<AuditTraceEntry> Entries, long? NextAfter, int CorrelationCount, bool RootsTruncated);
+
+/// <summary>
+/// One read of an audit trace (DL-117): by person or by correlation id, which one, the page asked for and what came back. Ids and
+/// counts only, never an event or a field from the trace.
+/// </summary>
+public sealed record AuditTraceRead(Guid? PersonId, string? CorrelationId, long? After, int PageSize, int Returned, int CorrelationCount, bool RootsTruncated);
+
+/// <summary>
+/// Records every audit-trace read (DL-117, owner decision: written through the Administration module's login, as permission denials
+/// are). The read is refused when its record can't be written, so no trace is read without a record.
+/// </summary>
+public interface IAuditTraceReadRecorder
+{
+    /// <summary>The audit action of a trace read.</summary>
+    const string Action = "audit.trace.read";
+
+    /// <summary>The target type of a trace read; the target id says how it was asked: <c>person</c> or <c>correlation</c>.</summary>
+    const string TargetType = "audit.trace";
+
+    Task RecordAsync(AuditTraceRead read, CancellationToken cancellationToken);
+}
