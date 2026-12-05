@@ -58,7 +58,8 @@ public sealed class RequestItemService(
     IPersonAttributeSource people,
     IApprovalMatrix matrix,
     IApprovalStageChecks stages,
-    IAccessConflicts conflicts) : IRequestItems
+    IAccessConflicts conflicts,
+    IPersonLinks links) : IRequestItems
 {
     private const int MaxMine = 200;
 
@@ -87,6 +88,10 @@ public sealed class RequestItemService(
 
             var entitlement = await entitlements.FindRequestableAsync(item.EntitlementId, cancellationToken).ConfigureAwait(false)
                 ?? throw new RequestRefusedException(RequestRefusal.EntitlementNotRequestable);
+            // DL-118 i: the links that give the beneficiary's and the requester's HR values, read before naming and routing use them and
+            // again after; recorded on the item, so ending either link later blocks it before provisioning, with no clocks compared.
+            var beneficiaryLink = await links.FindLinkIdAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false);
+            var requesterLink = await links.FindLinkIdAsync(requester, cancellationToken).ConfigureAwait(false);
             var (accountType, newAccount) = await TargetAsync(item, requester, entitlement, cancellationToken).ConfigureAwait(false);
             var duration = RequestItem.Duration(entitlement.AccessForMode, entitlement.AccessForDays, entitlement.AccessForDefaultDays, entitlement.AccessForMaxDays, item.DurationDays);
 
@@ -108,6 +113,11 @@ public sealed class RequestItemService(
             }
 
             var selection = await matrix.SelectAsync(await FactsAsync(item.Beneficiary, requester, entitlement, accountType, newAccount is not null, now, cancellationToken).ConfigureAwait(false), now, cancellationToken).ConfigureAwait(false);
+            if (await links.FindLinkIdAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false) != beneficiaryLink
+                || await links.FindLinkIdAsync(requester, cancellationToken).ConfigureAwait(false) != requesterLink)
+            {
+                throw new RequestRefusedException(RequestRefusal.LinkChanged);
+            }
             if (!selection.IsMatched || selection.MatchedRuleId is not { } ruleId || selection.VersionId is not { } versionId
                 || selection.ContentHash is null || selection.EvidenceJson is null || !SecondPersonText.IsPerson(selection.PolicyMaker))
             {
@@ -127,7 +137,7 @@ public sealed class RequestItemService(
             frozen = RequestItem.Freeze(
                 itemId, requester, item.Beneficiary, entitlement.ApplicationId, entitlement.EntitlementId, entitlement.VersionId, entitlement.ContentHash,
                 item.AccountId, newAccount, duration, versionId, selection.ContentHash, ruleId, selection.PolicyMaker!, selection.EvidenceJson,
-                JsonSerializer.Serialize(stages, MessageEnvelopes.Json), now, correlation);
+                JsonSerializer.Serialize(stages, MessageEnvelopes.Json), now, correlation, beneficiaryLink, requesterLink);
             submitted = new RequestItemSubmitted(
                 itemId, requester, item.Beneficiary, entitlement.ApplicationId, entitlement.EntitlementId, versionId, selection.ContentHash, ruleId, selection.PolicyMaker!, stages);
         }

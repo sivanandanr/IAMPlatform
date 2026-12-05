@@ -77,6 +77,8 @@ public sealed class PersonLinkTests
         PersonLinkApi.Status(new PersonLinkRefusedException(PersonLinkRefusal.SelfLink), out var code).ShouldBe(403);
         code.ShouldBe("SelfLink");
         PersonLinkApi.Status(new PersonLinkRefusedException(PersonLinkRefusal.PersonAlreadyLinked), out _).ShouldBe(409);
+        PersonLinkApi.Status(new PersonLinkRefusedException(PersonLinkRefusal.LinkNotActive), out var ended).ShouldBe(409);
+        ended.ShouldBe("LinkNotActive");
         PersonLinkApi.Status(new PersonLinkRefusedException(PersonLinkRefusal.InvalidSignInId), out _).ShouldBe(422);
         PersonLinkApi.Status(new PersonLinkRefusedException(PersonLinkRefusal.InvalidRecord), out _).ShouldBe(503);
         PersonLinkApi.Status(new PersonLinkNotFoundException(), out _).ShouldBe(404);
@@ -150,7 +152,12 @@ public sealed class PersonLinkTests
 
         public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(personId == person ? signIn : null);
 
-        public Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(personId == person ? [signIn] : []);
+        public Task<IReadOnlyList<IAM.Modules.Identity.Contracts.PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IAM.Modules.Identity.Contracts.PersonLinkWindow>>(personId == person ? [new(signIn, DateTimeOffset.MinValue, null)] : []);
+
+        public Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(false);
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
     }

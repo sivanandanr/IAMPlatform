@@ -138,9 +138,20 @@ public sealed class ProvisioningDecider(
             return Blocked(BlockReason.SodConflict);
         }
 
-        // DL-118: a link of the beneficiary's sign-in id ended after the item was submitted, so it may have been routed and named by the
-        // wrong person's HR data: a person reviews it. An item with no submission time can't be cleared, so it is blocked too.
-        if (await links.LastEndedAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false) is { } ended
+        // DL-118 i: a link that gave the beneficiary's or the requester's HR values when the item was routed and named has been ended, so a
+        // person reviews it. Items record those links; an item from before that is judged by time (DL-118), and one without a submission
+        // time can't be cleared, so it is blocked too.
+        if (item.LinksRecorded)
+        {
+            foreach (var link in new[] { item.BeneficiaryLinkId, item.RequesterLinkId })
+            {
+                if (link is { } id && await links.HasEndedAsync(id, cancellationToken).ConfigureAwait(false))
+                {
+                    return Blocked(BlockReason.LinkEnded);
+                }
+            }
+        }
+        else if (await links.LastEndedAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false) is { } ended
             && (item.SubmittedAtUtc is not { } submitted || ended >= submitted))
         {
             return Blocked(BlockReason.LinkEnded);

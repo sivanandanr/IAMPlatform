@@ -78,7 +78,8 @@ public static class RequestApi
                 return refused.Refusal switch
                 {
                     RequestRefusal.NotAllowed or RequestRefusal.NotForOthers or RequestRefusal.NotAccountOwner or RequestRefusal.NotOnStage => RequestFailureKind.Forbidden,
-                    RequestRefusal.AlreadyRequested or RequestRefusal.PrimaryExists or RequestRefusal.NameInUse or RequestRefusal.NameUnchanged or RequestRefusal.SodConflict => RequestFailureKind.WrongState,
+                    RequestRefusal.AlreadyRequested or RequestRefusal.PrimaryExists or RequestRefusal.NameInUse or RequestRefusal.NameUnchanged or RequestRefusal.SodConflict
+                        or RequestRefusal.LinkChanged => RequestFailureKind.WrongState,
                     RequestRefusal.InvalidRecord or null => RequestFailureKind.Unavailable,
                     _ => RequestFailureKind.Invalid,
                 };

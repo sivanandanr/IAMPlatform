@@ -25,12 +25,15 @@ Since DL-116 the API also needs `ConnectionStrings:lifecycle`, for reading joine
 The API ignores the caller's `traceparent`, so its traces no longer join the BFF's. The DL-116 migrations were changed before merge: recreate any local database that applied them earlier.
 
 ## Ending a link made in error (DL-118)
-1. A person with `identity.people.link` proposes the end: `POST /api/identity/person-link-requests/{linkId}/end-requests` with a reason. A different person with `identity.people.approve-link` approves it: `POST /api/identity/person-link-end-requests/{id}/approve`. Neither may be the person whose sign-in id it is. Reject or withdraw instead if the link is right.
+1. Find the link id: it is in the audit record of the link's approval (`identity.person.linked`, field `requestId`) in the person's trace. A person with `identity.people.link` proposes the end: `POST /api/identity/person-link-requests/{linkId}/end-requests` with a reason. A different person with `identity.people.approve-link` approves it: `POST /api/identity/person-link-end-requests/{id}/approve`. Neither may be the person whose sign-in id it is. Reject or withdraw instead if the link is right. Refusals answer with a code only: `SelfLink`, `MakerCannotDecide`, `NotMaker`, `MakerNoLongerAllowed` and `NotAllowed` (403); `AlreadyPending`, `NotProposed` and `LinkNotActive` (409); a 409 with no code means someone else changed it first.
 2. From the approval on, the link links nothing: the sign-in id gets no HR values, SoD stops counting the other side, and new birthright accounts are owned by `person:<id>`.
 3. Review what was done under the link; nothing is removed automatically:
-   - the person's trace (`GET /api/audit/trace?personId=...`) shows the requests and provisioning made while the link was in force;
+   - the person's trace (`GET /api/audit/trace?personId=...`, `audit.trace.read`) shows the requests and provisioning for the sign-in id made while the link was in force (at most 50 correlation ids; the page says when it cut the list);
    - the accounts of the sign-in id in each application (`GET /api/account/applications/{applicationId}/accounts?owner=<sign-in id>`, `account.accounts.read`);
-   - items blocked as `LinkEnded` (`GET /api/provisioning/items?state=Blocked` and `Failed`): birthright items taken for the sign-in id, and approved items submitted before the end.
+   - items blocked as `LinkEnded` (`GET /api/provisioning/items?state=Blocked` and `Failed`, `provisioning.items.read`): birthright items taken for the sign-in id, and approved items whose beneficiary or requester was routed by the ended link;
+   - items for the sign-in id that were already running when the link ended, which finish as usual: look for `Succeeded` items after the end time (`endedAtUtc` in the `identity.person.unlinked` record);
+   - accounts a failed birthright run made before the end, which are not undone automatically.
+   Approvals for affected items keep running until the item is blocked before provisioning; approvers may still be asked to decide.
 4. Remove access that belonged to the wrong person by hand in the target system (only the mock connector exists), then link the person and the sign-in id correctly with a new two-person link if needed.
 
 ## 1. The joiner arrives from HR
@@ -69,4 +72,4 @@ As an Auditor (`audit.trace.read`): `GET /api/audit/trace?personId={personId}` (
 Fields show only ids, versions, hashes and codes. A trace never contains reasons, HR values, employee ids or sign-in ids in its fields (the acting person is shown as `actorId`). Reading a trace is itself audited (DL-117): check `audit.trace.read` with you as actor, target `audit.trace` (`person` or `correlation`) and only ids and counts. If that record can't be written the read is refused. Reads have the per-person administration rate limit (`RateLimiting:AdministrationWritesPerMinute`, default 30), shared with access-control changes: paging through long traces can use up a person's allowance for those too; a 429 means wait a minute. The actor of each entry is shown as a sign-in id; account-name hashes are never shown. A person's trace follows up to 50 correlation ids and says when it cut the list; the roots are chosen again for each page, so activity between pages can add or drop a root: to be sure of a request's whole history, read its trace by correlation id. Fields that name a person, such as `signInId`, are never shown even when they hold a UUID.
 
 ## What this pilot does not show
-Movers and leavers; removing birthright access; real HR sources and connectors; SoD across roles, exceptions and compensating controls (R-043); unlinking or relinking a person; moving accounts made before a link; portal screens.
+Movers and leavers; removing birthright access; real HR sources and connectors; SoD across roles, exceptions and compensating controls (R-043); moving accounts made before a link; portal screens.

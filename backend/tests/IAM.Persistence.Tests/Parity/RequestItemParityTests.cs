@@ -437,7 +437,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
 
     // ---- Services ------------------------------------------------------------------------------------------------------
 
-    private RequestScope Service(string actor, IApprovalMatrix matrix, IPersonAttributeSource? people = null)
+    private RequestScope Service(string actor, IApprovalMatrix matrix, IPersonAttributeSource? people = null, bool forOthers = false)
     {
         var context = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
@@ -446,9 +446,11 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(RequestAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var service = new RequestItemService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
-            new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount)),
+            forOthers
+                ? new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount), (actor, AccessActions.RequestItemsForOthers))
+                : new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount)),
             new EntitlementDirectory(catalog), new AccountDirectory(accounts), new AccountNaming(accounts), people ?? new UnavailablePersonAttributeSource(), matrix,
-            new ApprovalStageChecks(workflow), Conflicts());
+            new ApprovalStageChecks(workflow), Conflicts(), PersonLinkReader());
         return new RequestScope(service, context, catalog, accounts, workflowContext);
     }
 

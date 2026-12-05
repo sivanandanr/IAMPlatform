@@ -275,6 +275,8 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     {
         private readonly Dictionary<Guid, string> _links = [];
         private readonly Dictionary<string, DateTimeOffset> _ended = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Guid> _linkIds = new(StringComparer.Ordinal);
+        private readonly List<(Guid Person, string SignIn, DateTimeOffset From)> _history = [];
         private readonly HashSet<Guid> _conflicting = [];
         private readonly Dictionary<Guid, JoinerPlanGrant> _grants = [];
         private readonly Dictionary<Guid, PersonRecord> _people = [];
@@ -377,7 +379,12 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
             Task.FromResult<IReadOnlyList<JoinerPlanGrant>>([.. _grants.Values.Where(g => g.PersonId == personId).OrderBy(g => g.PlanItemId)]);
 
         /// <summary>Links the person to a sign-in id, as an approved link would (DL-116).</summary>
-        public void Link(Guid person, string signInId) => _links[person] = signInId;
+        public void Link(Guid person, string signInId)
+        {
+            _links[person] = signInId;
+            _linkIds[signInId] = Guid.CreateVersion7();
+            _history.Add((person, signInId, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        }
 
         public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) =>
             Task.FromResult<Guid?>(_links.Where(l => l.Value == signInId).Select(l => (Guid?)l.Key).SingleOrDefault());
@@ -391,8 +398,15 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
             _links.Remove(person);
         }
 
-        public Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<string>>(_links.TryGetValue(personId, out var s) ? [s] : []);
+        public Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<PersonLinkWindow>>([.. _history.Where(h => h.Person == personId)
+                .Select(h => new PersonLinkWindow(h.SignIn, h.From, _ended.TryGetValue(h.SignIn, out var to) ? to : null))]);
+
+        public Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken) =>
+            Task.FromResult<Guid?>(_links.ContainsValue(signInId) && _linkIds.TryGetValue(signInId, out var id) ? id : null);
+
+        public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) =>
+            Task.FromResult(!_linkIds.Any(l => l.Value == linkId && _links.ContainsValue(l.Key)));
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(_ended.TryGetValue(signInId, out var at) ? at : null);
 

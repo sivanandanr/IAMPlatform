@@ -330,11 +330,11 @@ public sealed partial class RequestItemParityTests
         new ApprovalAuthorized(id, id, sequence, 1), WorkflowEvents.Source, Guid.NewGuid().ToString("N"), null, $"test.authorized:{Guid.NewGuid():N}", DateTimeOffset.UtcNow);
 
     /// <summary>Submits, starts and has the entitlement owner approve every decision level; Action levels are left open.</summary>
-    private async Task<Guid> ApprovedAsync(World world, SubmitItem submit, FixedMatrix? route = null)
+    private async Task<Guid> ApprovedAsync(World world, SubmitItem submit, FixedMatrix? route = null, string? requester = null)
     {
         route ??= new FixedMatrix(Route(Stage("EntitlementOwner")));
         RequestItemView item;
-        await using (var scope = Service(world.Beneficiary, route))
+        await using (var scope = Service(requester ?? world.Beneficiary, route, forOthers: requester is not null))
         {
             item = await scope.Service.SubmitAsync(submit, Ct);
         }

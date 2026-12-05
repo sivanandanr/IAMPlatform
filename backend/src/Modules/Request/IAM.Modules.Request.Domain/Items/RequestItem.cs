@@ -77,6 +77,9 @@ public enum RequestRefusal
     /// (DL-116), or there is too much to judge.
     /// </summary>
     SodConflict = 21,
+
+    /// <summary>A person link changed while the item was being routed (DL-118 i): nothing is submitted; submit again.</summary>
+    LinkChanged = 22,
 }
 
 /// <summary>A request was refused by a rule (see <see cref="RequestRefusal"/>).</summary>
@@ -201,6 +204,18 @@ public sealed partial class RequestItem
     /// <summary>The trace id the item was submitted under, carried to every later step (DL-094); null for older items.</summary>
     public string? CorrelationId { get; private set; }
 
+    /// <summary>
+    /// The person link that gave the beneficiary's HR values when the item was routed and named (DL-118 i), or null when there was none.
+    /// If it is ended before provisioning, the item is blocked.
+    /// </summary>
+    public Guid? BeneficiaryLinkId { get; private set; }
+
+    /// <summary>The person link that gave the requester's HR values when the item was routed (DL-118 i), or null when there was none.</summary>
+    public Guid? RequesterLinkId { get; private set; }
+
+    /// <summary>Whether the links above were recorded (items submitted before DL-118 i weren't: they are judged by time instead).</summary>
+    public bool LinksRecorded { get; private set; }
+
     /// <summary>Freezes an item from values the service has already checked against the catalog, the accounts and the matrix.</summary>
     public static RequestItem Freeze(
         Guid id,
@@ -220,9 +235,11 @@ public sealed partial class RequestItem
         string evidence,
         string route,
         DateTimeOffset now,
-        string? correlationId = null)
+        string? correlationId = null,
+        Guid? beneficiaryLinkId = null,
+        Guid? requesterLinkId = null)
     {
-        var valid = (correlationId is null || IsTraceId(correlationId)) && id != Guid.Empty && applicationId != Guid.Empty && entitlementId != Guid.Empty && entitlementVersionId != Guid.Empty
+        var valid = (correlationId is null || IsTraceId(correlationId)) && beneficiaryLinkId != Guid.Empty && requesterLinkId != Guid.Empty && id != Guid.Empty && applicationId != Guid.Empty && entitlementId != Guid.Empty && entitlementVersionId != Guid.Empty
             && matrixVersionId != Guid.Empty && matchedRuleId != Guid.Empty
             && SecondPersonText.IsPerson(requester) && SignInIds.IsSignInId(beneficiary) && SecondPersonText.IsPerson(policyMaker)
             && IsHash(entitlementContentHash) && IsHash(matrixContentHash)
@@ -257,6 +274,9 @@ public sealed partial class RequestItem
             Route = route,
             SubmittedAtUtc = now,
             CorrelationId = correlationId,
+            BeneficiaryLinkId = beneficiaryLinkId,
+            RequesterLinkId = requesterLinkId,
+            LinksRecorded = true,
         };
     }
 
