@@ -38,7 +38,8 @@ public sealed class BirthrightDecider(
     IAccountNaming naming,
     ConnectorBindings bindings,
     IPersonLinks links,
-    IAccessConflicts conflicts)
+    IAccessConflicts conflicts,
+    IAccountReviewGate reviews)
 {
     public const string OwnerPrefix = "person:";
     public const string PrimaryAccount = "Primary";
@@ -128,6 +129,25 @@ public sealed class BirthrightDecider(
             if (existing is not null)
             {
                 break;
+            }
+        }
+
+        // DL-119: an account made under a link that has since ended gets nothing more until two people clear it; and while an account of
+        // a sign-in id this person was once linked to still waits for that review, no new account is made for them, so they never hold
+        // two Primary accounts. Once cleared, that account is its owner's and this person gets one of their own.
+        if (existing is not null && await reviews.NeedsReviewAsync(existing.Id, cancellationToken).ConfigureAwait(false))
+        {
+            return Blocked(BlockReason.AccountNeedsReview, null, match.EvidenceJson);
+        }
+
+        if (existing is null)
+        {
+            foreach (var window in await links.LinkHistoryAsync(person.PersonId, cancellationToken).ConfigureAwait(false))
+            {
+                if (window.ToUtc is not null && await reviews.AnyNeedsReviewAsync(entitlement.ApplicationId, window.SignInId, cancellationToken).ConfigureAwait(false))
+                {
+                    return Blocked(BlockReason.AccountNeedsReview, null, match.EvidenceJson);
+                }
             }
         }
 

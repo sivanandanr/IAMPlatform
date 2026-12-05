@@ -34,6 +34,7 @@ public sealed class ProvisioningDecider(
     ConnectorBindings bindings,
     IAccessConflicts conflicts,
     IPersonLinks links,
+    IAccountReviewGate reviews,
     BirthrightDecider? birthright = null)
 {
     /// <summary>
@@ -179,6 +180,12 @@ public sealed class ProvisioningDecider(
                 || string.IsNullOrEmpty(account.TargetId))
             {
                 return Blocked(BlockReason.AccountChanged);
+            }
+
+            // Made under a person link that has since ended: nothing more until two people clear it (DL-119).
+            if (await reviews.NeedsReviewAsync(accountId, cancellationToken).ConfigureAwait(false))
+            {
+                return Blocked(BlockReason.AccountNeedsReview);
             }
 
             return Correlated(ProvisioningPlanner.ForExistingAccount(itemId, actions, details, account.TargetId, entitlement.TechnicalName, binding, now), item);

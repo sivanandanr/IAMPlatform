@@ -137,6 +137,50 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     }
 
     [Fact]
+    public async Task AfterALinkEndsThePersonGetsNoSecondPrimaryUntilTwoPeopleClearTheOldOneThenAnAccountOfTheirOwn()
+    {
+        var world = new World();
+        var grant = world.Grant();
+        var signIn = "linked-" + Guid.NewGuid().ToString("N")[..8];
+        world.Link(grant.PersonId, signIn);
+        (await IntakeAsync(world)).ShouldBe(1);
+        (await RunAsync(world, grant.PlanItemId)).ShouldBeTrue();
+        Guid made;
+        await using (var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString))
+        {
+            made = (await new AccountDirectory(accounts).ForOwnerAsync(world.Application, signIn, Ct)).ShouldHaveSingleItem().Id;
+        }
+
+        // The link is ended (DL-118). The account the sign-in id got while it was in force waits for a review (DL-119), so the HR
+        // person's next grant makes no second Primary account beside it.
+        world.EndLink(grant.PersonId);
+        var next = world.Grant(person: grant.PersonId, entitlement: world.SecondEntitlement());
+        (await IntakeAsync(world)).ShouldBe(1);
+        (await ItemAsync(next.PlanItemId)).Item.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.AccountNeedsReview)), i => i.Basis.ShouldBe(ProvisioningBasis.Birthright));
+
+        // One account admin proposes and another approves: the account is cleared for the sign-in id's real owner.
+        var linkId = (await world.EndedLinksAsync(signIn, Ct)).ShouldHaveSingleItem().LinkId;
+        Guid reviewId;
+        await using (var accounts = ReviewContext("acct-admin"))
+        {
+            reviewId = (await Reviews(accounts, world, "acct-admin").ProposeAsync(made, linkId, "The sign-in id is not this person's", Ct)).Id;
+        }
+
+        await using (var accounts = ReviewContext("acct-checker"))
+        {
+            (await Reviews(accounts, world, "acct-checker").ApproveAsync(reviewId, null, Ct)).State.ShouldBe("Approved");
+        }
+
+        // The person's next grant gets an account of their own, owned by the HR person.
+        world.NextName = world.AccountName + "b";
+        var own = world.Grant(person: grant.PersonId, entitlement: world.SecondEntitlement());
+        (await IntakeAsync(world)).ShouldBe(1);
+        (await ItemAsync(own.PlanItemId)).Item.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Planned), i => i.Beneficiary.ShouldBe(BirthrightDecider.Owner(grant.PersonId)), i => i.NewAccountType.ShouldBe("Primary"));
+    }
+
+    [Fact]
     public async Task TheRunnerStopsABirthrightItemThatNowBreaksAnSoDRuleBeforeTouchingTheTarget()
     {
         var world = new World();
@@ -197,6 +241,21 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         }
     }
 
+    private Modules.Account.Infrastructure.Persistence.AccountDbContext ReviewContext(string actor) =>
+        TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
+
+    /// <summary>Account reviews (DL-119): <c>acct-admin</c> proposes, <c>acct-checker</c> approves.</summary>
+    private AccountReviewService Reviews(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts, World world, string actor) =>
+        new(accounts, new AccountReviewGate(accounts, world),
+            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), new AccountAdmins());
+
+    private sealed class AccountAdmins : IAM.BuildingBlocks.Security.IPermissionEvaluator
+    {
+        public Task<bool> CanAsync(string subject, string action, CancellationToken cancellationToken) =>
+            Task.FromResult((subject, action) is ("acct-admin", "account.accounts.manage") or ("acct-checker", "account.accounts.approve"));
+    }
+
     private async Task<int> IntakeAsync(World world)
     {
         await using var context = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(Actor)));
@@ -220,7 +279,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var runner = new ProvisioningRunner(
             context, Writer(), new AuditTrail(audit), TimeProvider.System, new Targets(new ConnectorTarget(world.Mock)), Recorder(accounts), new AccountDirectory(accounts),
-            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, Birthright(world, accounts)),
+            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, new AccountReviewGate(accounts, world), Birthright(world, accounts)),
             new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
             TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
         return await runner.RunItemAsync(itemId, Ct);
@@ -229,7 +288,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private BirthrightDecider Decider(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => Birthright(world, accounts);
 
     private BirthrightDecider Birthright(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
-        new(world, world, world, world, new AccountDirectory(accounts), Recorder(accounts), world, new ConnectorBindings([world.Binding]), world, world);
+        new(world, world, world, world, new AccountDirectory(accounts), Recorder(accounts), world, new ConnectorBindings([world.Binding]), world, world, new AccountReviewGate(accounts, world));
 
     private AccountProvisioningService Recorder(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
         new(accounts, new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
@@ -305,6 +364,9 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         public Guid First { get; }
 
         public string AccountName => $"jdoe.{_tag}";
+
+        /// <summary>The name the naming rule gives from now on, when set.</summary>
+        public string? NextName { get; set; }
 
         public Guid Entitlement(Guid application)
         {
@@ -410,6 +472,10 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(_ended.TryGetValue(signInId, out var at) ? at : null);
 
+        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<EndedPersonLink>>([.. _history.Where(h => h.SignIn == signInId && _ended.ContainsKey(signInId))
+                .Select(h => new EndedPersonLink(_linkIds[signInId], h.From, _ended[signInId]))]);
+
         Task<PersonRecord?> IPersonDirectory.FindAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_people.GetValueOrDefault(personId));
 
         public Task<IReadOnlyList<Guid>> ListAnonymisedAsync(string source, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
@@ -429,7 +495,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         /// <summary>A naming rule that needs the given name: without a current one, nothing is named.</summary>
         public Task<ProposedAccountName> ProposeAsync(Guid applicationId, string accountType, IReadOnlyDictionary<string, string?> attributes, CancellationToken cancellationToken) =>
             Task.FromResult(attributes.TryGetValue("given_name", out var given) && given is not null
-                ? new ProposedAccountName(AccountName, null, 1, new string('d', 64))
+                ? new ProposedAccountName(NextName ?? AccountName, null, 1, new string('d', 64))
                 : new ProposedAccountName(null, "MissingAttribute", null, null));
     }
 

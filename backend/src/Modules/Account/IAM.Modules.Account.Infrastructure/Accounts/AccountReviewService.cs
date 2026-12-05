@@ -1,0 +1,295 @@
+using System.Diagnostics;
+using IAM.BuildingBlocks.Abstractions.SecondPerson;
+using IAM.BuildingBlocks.Persistence;
+using IAM.BuildingBlocks.Security;
+using IAM.Modules.Account.Application.Accounts;
+using IAM.Modules.Account.Contracts;
+using IAM.Modules.Account.Domain.Accounts;
+using IAM.Modules.Account.Infrastructure.Persistence;
+using IAM.Modules.Audit.Contracts;
+using IAM.Modules.Identity.Contracts;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+
+namespace IAM.Modules.Account.Infrastructure.Accounts;
+
+/// <summary>Audit action codes of account reviews (DL-119).</summary>
+public static class AccountReviewAuditActions
+{
+    public const string Proposed = "account.review.proposed";
+    public const string Approved = "account.review.cleared";
+    public const string Rejected = "account.review.rejected";
+    public const string Withdrawn = "account.review.withdrawn";
+    public const string Refused = "account.review.refused";
+    public const string Target = "account.account";
+
+    public static IReadOnlyList<string> All { get; } = [Proposed, Approved, Rejected, Withdrawn, Refused];
+}
+
+/// <summary>
+/// Which accounts wait for a review (DL-119): an account owned by a sign-in id, made while a link of that sign-in id was in force, where
+/// that link has since ended, and no approved review has cleared it for that link. Read-only; used by Request and Provisioning.
+/// </summary>
+public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links) : IAccountReviewGate
+{
+    private const string ApprovedState = nameof(SecondPersonState.Approved);
+
+    public async Task<bool> NeedsReviewAsync(Guid accountId, CancellationToken cancellationToken) =>
+        (await NeedsAsync(accountId, cancellationToken).ConfigureAwait(false)).Count > 0;
+
+    public async Task<bool> AnyNeedsReviewAsync(Guid applicationId, string owner, CancellationToken cancellationToken)
+    {
+        var accounts = await db.Accounts.AsNoTracking()
+            .Where(a => a.ApplicationId == applicationId && a.Owner == owner && a.Status != AccountStatus.Closed)
+            .Select(a => a.Id).Take(101).ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        // Too many to judge one by one: treated as waiting, so a new account is never made beside one that was not checked.
+        if (accounts.Count > 100)
+        {
+            return true;
+        }
+
+        foreach (var id in accounts)
+        {
+            if (await NeedsReviewAsync(id, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The ended links the account still needs a review for, oldest first.</summary>
+    public async Task<IReadOnlyList<Guid>> NeedsAsync(Guid accountId, CancellationToken cancellationToken)
+    {
+        var account = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId)
+            .Select(a => new { a.Owner, Created = EF.Property<DateTimeOffset>(a, AuditColumns.CreatedAtUtc) })
+            .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (account is null)
+        {
+            return [];
+        }
+
+        // An HR person's own accounts (person:<id>) belong to them whatever their links; only a sign-in id's accounts are judged.
+        var ended = (await links.EndedLinksAsync(account.Owner, cancellationToken).ConfigureAwait(false))
+            .Where(l => account.Created >= l.FromUtc && account.Created < l.ToUtc).ToList();
+        if (ended.Count == 0)
+        {
+            return [];
+        }
+
+        var linkIds = ended.Select(l => l.LinkId).ToList();
+        var cleared = await db.Reviews.AsNoTracking()
+            .Where(r => r.AccountId == accountId && r.State == ApprovedState && linkIds.Contains(r.LinkId))
+            .Select(r => r.LinkId).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return [.. ended.OrderBy(l => l.FromUtc).Select(l => l.LinkId).Where(id => !cleared.Contains(id))];
+    }
+}
+
+/// <summary>
+/// Account reviews (DL-119). Each step and its audit event are saved in one transaction; every refusal, including a missing permission,
+/// is audited as denied with its code. Permissions are checked here as well as at the endpoint (ADR-0008).
+/// </summary>
+public sealed class AccountReviewService(
+    AccountDbContext db,
+    AccountReviewGate gate,
+    IAuditWriter audit,
+    TimeProvider clock,
+    IIamDatabaseProvider databaseProvider,
+    IAuditActorAccessor actorAccessor,
+    IPermissionEvaluator permissions) : IAccountReviews
+{
+    private const string ProposedState = nameof(SecondPersonState.Proposed);
+
+    public async Task<IReadOnlyList<Guid>> NeedsAsync(Guid accountId, CancellationToken cancellationToken)
+    {
+        await RequireAsync(Actor(), AccountAuditActions.ReadAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+        return await gate.NeedsAsync(accountId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<AccountReviewView> ProposeAsync(Guid accountId, Guid linkId, string reason, CancellationToken cancellationToken)
+    {
+        var actor = Actor();
+        var owner = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId).Select(a => a.Owner).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false)
+            ?? throw new AccountNotFoundException();
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        AccountReview review;
+        try
+        {
+            await RequireAsync(actor, AccountAuditActions.ManageAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            review = AccountReview.Propose(Guid.CreateVersion7(), accountId, linkId, owner, actor, reason, Now());
+            if (!(await gate.NeedsAsync(accountId, cancellationToken).ConfigureAwait(false)).Contains(linkId))
+            {
+                throw new AccountRefusedException(AccountRefusal.ReviewNotNeeded);
+            }
+
+            if (await db.Reviews.AnyAsync(r => r.AccountId == accountId && r.LinkId == linkId && r.State == ProposedState, cancellationToken).ConfigureAwait(false))
+            {
+                throw new AccountRefusedException(AccountRefusal.AlreadyPending);
+            }
+        }
+        catch (AccountRefusedException refusal)
+        {
+            await RefuseAsync(tx, accountId, "propose", refusal, null, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        db.Reviews.Add(new AccountReviewRow
+        {
+            Id = review.Id,
+            AccountId = review.AccountId,
+            LinkId = review.LinkId,
+            Owner = review.Owner,
+            Maker = review.Maker,
+            Reason = review.Reason,
+            ProposedAtUtc = review.ProposedAtUtc,
+            State = review.State.ToString(),
+        });
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
+        await audit.AppendAsync(tx.GetDbTransaction(), Event(AccountReviewAuditActions.Proposed, review, review.Reason), cancellationToken).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return View(review);
+    }
+
+    public async Task<AccountReviewView?> FindAsync(Guid reviewId, CancellationToken cancellationToken)
+    {
+        await RequireAsync(Actor(), AccountAuditActions.ReadAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+        var row = await db.Reviews.AsNoTracking().SingleOrDefaultAsync(r => r.Id == reviewId, cancellationToken).ConfigureAwait(false);
+        return row is null ? null : View(Restore(row));
+    }
+
+    public Task<AccountReviewView> ApproveAsync(Guid reviewId, string? reason, CancellationToken cancellationToken) =>
+        DecideAsync(reviewId, "approve", AccountReviewAuditActions.Approved, async (review, actor) =>
+        {
+            review.RequireDecider(actor);
+            await RequireAsync(actor, AccountAuditActions.ApproveAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            await RequireAsync(review.Maker, AccountAuditActions.ManageAction, AccountRefusal.MakerNoLongerAllowed, cancellationToken).ConfigureAwait(false);
+            review.Approve(actor, reason, Now());
+        }, cancellationToken);
+
+    public Task<AccountReviewView> RejectAsync(Guid reviewId, string reason, CancellationToken cancellationToken) =>
+        DecideAsync(reviewId, "reject", AccountReviewAuditActions.Rejected, async (review, actor) =>
+        {
+            review.RequireDecider(actor);
+            await RequireAsync(actor, AccountAuditActions.ApproveAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            review.Reject(actor, reason, Now());
+        }, cancellationToken);
+
+    public Task<AccountReviewView> WithdrawAsync(Guid reviewId, string? reason, CancellationToken cancellationToken) =>
+        DecideAsync(reviewId, "withdraw", AccountReviewAuditActions.Withdrawn, async (review, actor) =>
+        {
+            await RequireAsync(actor, AccountAuditActions.ManageAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            review.Withdraw(actor, reason, Now());
+        }, cancellationToken);
+
+    private async Task<AccountReviewView> DecideAsync(Guid reviewId, string step, string action, Func<AccountReview, string, Task> decide, CancellationToken cancellationToken)
+    {
+        var actor = Actor();
+        var row = await db.Reviews.SingleOrDefaultAsync(r => r.Id == reviewId, cancellationToken).ConfigureAwait(false) ?? throw new AccountNotFoundException();
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        AccountReview review;
+        try
+        {
+            review = Restore(row);
+            await decide(review, actor).ConfigureAwait(false);
+        }
+        catch (AccountRefusedException refusal)
+        {
+            await RefuseAsync(tx, row.AccountId, step, refusal, reviewId, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        row.State = review.State.ToString();
+        row.Checker = review.Checker;
+        row.DecisionReason = review.DecisionReason;
+        row.DecidedAtUtc = review.DecidedAtUtc;
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
+        await audit.AppendAsync(tx.GetDbTransaction(), Event(action, review, review.DecisionReason), cancellationToken).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return View(review);
+    }
+
+    private static AccountReview Restore(AccountReviewRow row) => AccountReview.Restore(
+        row.Id, row.AccountId, row.LinkId, row.Owner, row.Maker, row.Reason, row.ProposedAtUtc,
+        row.State switch
+        {
+            nameof(SecondPersonState.Proposed) => SecondPersonState.Proposed,
+            nameof(SecondPersonState.Approved) => SecondPersonState.Approved,
+            nameof(SecondPersonState.Rejected) => SecondPersonState.Rejected,
+            nameof(SecondPersonState.Withdrawn) => SecondPersonState.Withdrawn,
+            _ => 0,
+        },
+        row.Checker, row.DecisionReason, row.DecidedAtUtc);
+
+    private async Task RequireAsync(string person, string action, AccountRefusal refusal, CancellationToken cancellationToken)
+    {
+        if (!await permissions.CanAsync(person, action, cancellationToken).ConfigureAwait(false))
+        {
+            throw new AccountRefusedException(refusal);
+        }
+    }
+
+    private string Actor() =>
+        actorAccessor.CurrentActor is { Length: > 0 } actor ? actor : throw new AccountRefusedException(AccountRefusal.NotAllowed);
+
+    private DateTimeOffset Now() => UtcMicrosecondConverter.TruncateToMicroseconds(clock.GetUtcNow());
+
+    private async Task SaveAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || databaseProvider.IsUniqueViolation(ex) || databaseProvider.IsConcurrencyFailure(ex))
+        {
+            throw new AccountConflictException("The account review was changed by someone else; reload it and try again.", ex);
+        }
+    }
+
+    private async Task RefuseAsync(IDbContextTransaction tx, Guid accountId, string step, AccountRefusedException refusal, Guid? reviewId, CancellationToken cancellationToken)
+    {
+        db.ChangeTracker.Clear();
+        List<AuditPayloadField> payload = [Field("step", step), Field("refusal", (refusal.Refusal ?? AccountRefusal.InvalidRecord).ToString())];
+        if (reviewId is { } id)
+        {
+            payload.Add(Field("reviewId", id.ToString()));
+        }
+
+        await audit.AppendAsync(tx.GetDbTransaction(), new AuditEventRecord
+        {
+            Action = AccountReviewAuditActions.Refused,
+            TargetType = AccountReviewAuditActions.Target,
+            TargetId = accountId.ToString(),
+            Outcome = AuditOutcome.Denied,
+            OccurredAtUtc = Now(),
+            CorrelationId = Activity.Current?.TraceId.ToHexString() ?? Guid.NewGuid().ToString("N"),
+            Payload = [.. payload],
+        }, cancellationToken).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private AuditEventRecord Event(string action, AccountReview review, string? reason) => new()
+    {
+        Action = action,
+        TargetType = AccountReviewAuditActions.Target,
+        TargetId = review.AccountId.ToString(),
+        Outcome = AuditOutcome.Succeeded,
+        OccurredAtUtc = Now(),
+        CorrelationId = Activity.Current?.TraceId.ToHexString() ?? Guid.NewGuid().ToString("N"),
+        Reason = reason,
+        Payload =
+        [
+            Field("reviewId", review.Id.ToString()),
+            Field("linkId", review.LinkId.ToString()),
+            Field("owner", review.Owner),
+            Field("maker", review.Maker),
+            Field("state", review.State.ToString()),
+        ],
+    };
+
+    private static AuditPayloadField Field(string name, string value) => new(name, value, AuditFieldClass.Plain);
+
+    private static AccountReviewView View(AccountReview r) => new(
+        r.Id, r.AccountId, r.LinkId, r.Owner, r.Maker, r.Reason, r.ProposedAtUtc, r.State.ToString(), r.Checker, r.DecisionReason, r.DecidedAtUtc);
+}

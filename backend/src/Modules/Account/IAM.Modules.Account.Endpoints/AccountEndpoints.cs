@@ -27,6 +27,10 @@ public sealed record NamingDraftBody(long? ExpectedConcurrencyVersion, IReadOnly
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AccountReasonBody(string? Reason);
 
+/// <summary>A review proposal for an account made under an ended person link (DL-119): which link, and why.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProposeAccountReviewBody(Guid? LinkId, string? Reason);
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApproveNamingBody(string? ContentHash, string? Reason);
 
@@ -84,6 +88,15 @@ public sealed class NamingDraftBodyValidator : AbstractValidator<NamingDraftBody
 public sealed class AccountReasonBodyValidator : AbstractValidator<AccountReasonBody>
 {
     public AccountReasonBodyValidator() => RuleFor(b => b.Reason).MaximumLength(AccountApiLimits.ReasonLength);
+}
+
+public sealed class ProposeAccountReviewBodyValidator : AbstractValidator<ProposeAccountReviewBody>
+{
+    public ProposeAccountReviewBodyValidator()
+    {
+        RuleFor(b => b.LinkId).NotNull().NotEqual(Guid.Empty);
+        RuleFor(b => b.Reason).NotEmpty().MaximumLength(AccountApiLimits.ReasonLength);
+    }
 }
 
 public sealed class ApproveNamingBodyValidator : AbstractValidator<ApproveNamingBody>
@@ -166,11 +179,33 @@ internal static class AccountEndpoints
     public const string LinkRequestsPrefix = AccountModule.RoutePrefix + "/link-requests";
     public const string ApplicationsPrefix = AccountModule.RoutePrefix + "/applications";
     public const string NamingRequestsPrefix = AccountModule.RoutePrefix + "/naming-rule-change-requests";
+    public const string ReviewsPrefix = AccountModule.RoutePrefix + "/account-reviews";
 
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         var accounts = endpoints.MapGroup(AccountsPrefix).RequireAuthorization();
         accounts.MapGet("/{id:guid}", GetAccountAsync).RequirePermission(AccessActions.AccountsRead).WithName("Account.GetAccount");
+        accounts.MapGet("/{id:guid}/review-needs", ReviewNeedsAsync).RequirePermission(AccessActions.AccountsRead).WithName("Account.ReviewNeeds");
+        Writes(accounts).MapPost("/{id:guid}/reviews", ProposeReviewAsync)
+            .AddEndpointFilter<AccountValidationFilter<ProposeAccountReviewBody>>()
+            .RequirePermission(AccessActions.AccountsManage)
+            .WithName("Account.ProposeReview");
+
+        var reviews = endpoints.MapGroup(ReviewsPrefix).RequireAuthorization();
+        reviews.MapGet("/{id:guid}", GetReviewAsync).RequirePermission(AccessActions.AccountsRead).WithName("Account.GetReview");
+        var reviewWrites = Writes(reviews);
+        reviewWrites.MapPost("/{id:guid}/approve", ApproveReviewAsync)
+            .AddEndpointFilter<AccountValidationFilter<AccountReasonBody>>()
+            .RequirePermission(AccessActions.AccountsApprove)
+            .WithName("Account.ApproveReview");
+        reviewWrites.MapPost("/{id:guid}/reject", RejectReviewAsync)
+            .AddEndpointFilterFactory(ReasonRequired)
+            .RequirePermission(AccessActions.AccountsApprove)
+            .WithName("Account.RejectReview");
+        reviewWrites.MapPost("/{id:guid}/withdraw", WithdrawReviewAsync)
+            .AddEndpointFilter<AccountValidationFilter<AccountReasonBody>>()
+            .RequirePermission(AccessActions.AccountsManage)
+            .WithName("Account.WithdrawReview");
 
         var applications = endpoints.MapGroup(ApplicationsPrefix).RequireAuthorization();
         applications.MapGet("/{applicationId:guid}/accounts", ListAccountsAsync).RequirePermission(AccessActions.AccountsRead).WithName("Account.ListAccounts");
@@ -273,6 +308,27 @@ internal static class AccountEndpoints
 
     private static async Task<Ok<AccountLinkRequestView>> WithdrawLinkAsync(Guid id, AccountReasonBody body, IAccountAdministration accounts, CancellationToken cancellationToken) =>
         TypedResults.Ok(await accounts.WithdrawLinkAsync(id, body.Reason, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<Ok<IReadOnlyList<Guid>>> ReviewNeedsAsync(Guid id, IAccountReviews reviews, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await reviews.NeedsAsync(id, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<Created<AccountReviewView>> ProposeReviewAsync(Guid id, ProposeAccountReviewBody body, IAccountReviews reviews, CancellationToken cancellationToken)
+    {
+        var review = await reviews.ProposeAsync(id, body.LinkId!.Value, body.Reason!, cancellationToken).ConfigureAwait(false);
+        return TypedResults.Created($"{ReviewsPrefix}/{review.Id}", review);
+    }
+
+    private static async Task<Results<Ok<AccountReviewView>, NotFound>> GetReviewAsync(Guid id, IAccountReviews reviews, CancellationToken cancellationToken) =>
+        await reviews.FindAsync(id, cancellationToken).ConfigureAwait(false) is { } view ? TypedResults.Ok(view) : TypedResults.NotFound();
+
+    private static async Task<Ok<AccountReviewView>> ApproveReviewAsync(Guid id, AccountReasonBody body, IAccountReviews reviews, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await reviews.ApproveAsync(id, body.Reason, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<Ok<AccountReviewView>> RejectReviewAsync(Guid id, AccountReasonBody body, IAccountReviews reviews, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await reviews.RejectAsync(id, body.Reason!, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<Ok<AccountReviewView>> WithdrawReviewAsync(Guid id, AccountReasonBody body, IAccountReviews reviews, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await reviews.WithdrawAsync(id, body.Reason, cancellationToken).ConfigureAwait(false));
 
     private static async Task<Results<Ok<NamingRuleChangeReview>, NotFound>> GetNamingRequestAsync(Guid id, IAccountAdministration accounts, CancellationToken cancellationToken) =>
         await accounts.ReviewNamingRequestAsync(id, cancellationToken).ConfigureAwait(false) is { } view ? TypedResults.Ok(view) : TypedResults.NotFound();

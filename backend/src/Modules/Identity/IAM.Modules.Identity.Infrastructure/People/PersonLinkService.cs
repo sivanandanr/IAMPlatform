@@ -439,6 +439,21 @@ public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
         return found.Count == 1 ? found[0] : null;
     }
 
+    public async Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken)
+    {
+        if (!SignInIds.IsSignInId(signInId))
+        {
+            return [];
+        }
+
+        var found = await db.PersonLinkRequests.AsNoTracking()
+            .Where(l => l.SignInId == signInId && l.State == ApprovedState && l.DecidedAtUtc != null && l.EndedAtUtc != null)
+            .OrderByDescending(l => l.EndedAtUtc).ThenByDescending(l => l.Id)
+            .Select(l => new { l.Id, From = l.DecidedAtUtc!.Value, To = l.EndedAtUtc!.Value })
+            .Take(20).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return [.. found.Select(l => new EndedPersonLink(l.Id, l.From, l.To))];
+    }
+
     public async Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) =>
         !await db.PersonLinkRequests.AsNoTracking()
             .AnyAsync(l => l.Id == linkId && l.State == ApprovedState && l.EndedAtUtc == null, cancellationToken).ConfigureAwait(false);

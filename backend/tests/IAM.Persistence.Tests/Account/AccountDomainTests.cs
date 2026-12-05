@@ -171,6 +171,28 @@ public sealed class AccountDomainTests
     }
 
     [Fact]
+    public void AnAccountReviewIsDecidedByASecondPersonWhoIsNotTheAccountsOwner()
+    {
+        var now = DateTimeOffset.Parse("2026-12-05T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        Should.Throw<AccountRefusedException>(() => AccountReview.Propose(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "owner", "owner", "r", now))
+            .Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
+        Should.Throw<AccountRefusedException>(() => AccountReview.Propose(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty, "owner", "maker", "r", now))
+            .Refusal.ShouldBe(AccountRefusal.InvalidRecord);
+
+        var review = AccountReview.Propose(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "owner", "maker", "Checked", now);
+        Should.Throw<AccountRefusedException>(() => review.Approve("maker", null, now)).Refusal.ShouldBe(AccountRefusal.MakerCannotDecide);
+        Should.Throw<AccountRefusedException>(() => review.Approve("owner", null, now)).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
+        Should.Throw<AccountRefusedException>(() => review.Reject("owner", "No", now)).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
+        review.Approve("checker", null, now);
+        review.State.ShouldBe(SecondPersonState.Approved);
+        Should.Throw<AccountRefusedException>(() => review.Withdraw("maker", null, now)).Refusal.ShouldBe(AccountRefusal.NotProposed);
+
+        // A stored review whose owner decided it is never rebuilt.
+        Should.Throw<AccountRefusedException>(() => AccountReview.Restore(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "owner", "maker", "r", now, SecondPersonState.Approved, "owner", null, now))
+            .Refusal.ShouldBe(AccountRefusal.InvalidRecord);
+    }
+
+    [Fact]
     public void EveryRefusalHasADeliberateApiOutcome()
     {
         // Every refusal's outcome, decided on purpose: a new refusal fails here until it is added (Classify's fallback is Invalid).
@@ -191,6 +213,7 @@ public sealed class AccountDomainTests
             [AccountRefusal.NameInUse] = AccountFailureKind.WrongState,
             [AccountRefusal.TargetInUse] = AccountFailureKind.WrongState,
             [AccountRefusal.OwnerNotSignInId] = AccountFailureKind.WrongState,
+            [AccountRefusal.ReviewNotNeeded] = AccountFailureKind.WrongState,
             [AccountRefusal.InvalidRecord] = AccountFailureKind.Unavailable,
             [AccountRefusal.InvalidReason] = AccountFailureKind.Invalid,
             [AccountRefusal.NoNamingRuleForType] = AccountFailureKind.Invalid,

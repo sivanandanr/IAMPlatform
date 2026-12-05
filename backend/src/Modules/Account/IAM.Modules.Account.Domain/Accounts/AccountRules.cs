@@ -81,6 +81,10 @@ public enum AccountRefusal
     /// approved now, only rejected or withdrawn (owner decision 2026-12-02).
     /// </summary>
     OwnerNotSignInId = 18,
+
+    /// <summary>The account doesn't need a review for that link (DL-119): it wasn't made under it while it was in force, or the link
+    /// hasn't ended, or it is already cleared.</summary>
+    ReviewNotNeeded = 19,
 }
 
 /// <summary>An account change was refused by a rule (see <see cref="AccountRefusal"/>).</summary>

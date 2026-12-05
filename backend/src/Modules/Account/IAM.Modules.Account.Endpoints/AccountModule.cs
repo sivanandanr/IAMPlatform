@@ -23,6 +23,7 @@ public static class AccountModule
         services.AddSingleton<FluentValidation.IValidator<NamingDraftBody>, NamingDraftBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<AccountReasonBody>, AccountReasonBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<ApproveNamingBody>, ApproveNamingBodyValidator>();
+        services.AddSingleton<FluentValidation.IValidator<ProposeAccountReviewBody>, ProposeAccountReviewBodyValidator>();
         return services;
     }
 

@@ -41,15 +41,15 @@ public sealed class AccountParityTests(ParityDatabase db)
     public async Task TheMigrationAppliesOnce()
     {
         db.AccountFirstRunApplied[0].ShouldEndWith("_Accounts");
-        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 5 : 4, "SQL Server has the hyphen fix (DL-091)");
-        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountTargetCanonical");
+        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 6 : 5, "SQL Server has the hyphen fix (DL-091)");
+        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountReviews");
         db.AccountSecondRunPending.ShouldBeEmpty();
         var tables = IsSqlServer
             ? "SELECT STRING_AGG(TABLE_NAME, ',') FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'account'"
             : "SELECT string_agg(table_name, ',') FROM information_schema.tables WHERE table_schema = 'account'";
         string[] expected = IsSqlServer
-            ? ["Account", "AccountLinkRequest", "NamingRule", "NamingRuleChangeRequest", "NamingRuleVersion", "__EFMigrationsHistory"]
-            : ["__ef_migrations_history", "account", "account_link_request", "naming_rule", "naming_rule_change_request", "naming_rule_version"];
+            ? ["Account", "AccountLinkRequest", "AccountReview", "NamingRule", "NamingRuleChangeRequest", "NamingRuleVersion", "__EFMigrationsHistory"]
+            : ["__ef_migrations_history", "account", "account_link_request", "account_review", "naming_rule", "naming_rule_change_request", "naming_rule_version"];
         ((string)(await db.ScalarAsync(db.MigratorConnectionString, tables, Ct))!).Split(',').Order(StringComparer.Ordinal).ShouldBe(expected.Order(StringComparer.Ordinal).ToArray());
     }
 
@@ -288,6 +288,149 @@ public sealed class AccountParityTests(ParityDatabase db)
                 (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, sql, Ct), sql)).Message.ShouldNotBeNullOrEmpty();
             }
         }
+    }
+
+    [Fact]
+    public async Task AnAccountNeedsAReviewOnlyForAnEndedLinkThatWasInForceWhenItWasMade()
+    {
+        var app = Guid.CreateVersion7();
+        var owner = NewName("fay");
+        var account = (await ApproveAsync((await ProposeAsync(app, "Primary", NewName("fay"), owner)).Id)).AccountId!.Value;
+        var now = DateTimeOffset.UtcNow;
+        var during = Guid.CreateVersion7();
+        var before = Guid.CreateVersion7();
+        var links = new EndedLinks(owner, (during, now.AddDays(-1), now.AddDays(1)), (before, now.AddDays(-3), now.AddDays(-2)));
+
+        await using (var scope = Reviews(Admin, links))
+        {
+            (await scope.Gate.NeedsAsync(account, Ct)).ShouldBe([during], "only the link in force when the account was made");
+            (await scope.Gate.AnyNeedsReviewAsync(app, owner, Ct)).ShouldBeTrue();
+            (await scope.Gate.AnyNeedsReviewAsync(app, "someone-else", Ct)).ShouldBeFalse();
+            (await scope.Gate.NeedsAsync(Guid.CreateVersion7(), Ct)).ShouldBeEmpty();
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ProposeAsync(account, before, "Not this one", Ct))).Refusal.ShouldBe(AccountRefusal.ReviewNotNeeded);
+        }
+
+        // A link that ended before the account was made, or a person's own HR owner id, never needs one.
+        await using (var scope = Reviews(Admin, new EndedLinks(owner, (before, now.AddDays(-3), now.AddDays(-2)))))
+        {
+            (await scope.Gate.NeedsReviewAsync(account, Ct)).ShouldBeFalse();
+        }
+
+        Guid reviewId;
+        await using (var scope = Reviews(Admin, links))
+        {
+            reviewId = (await scope.Service.ProposeAsync(account, during, "Checked with the real owner", Ct)).Id;
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ProposeAsync(account, during, "Twice", Ct))).Refusal.ShouldBe(AccountRefusal.AlreadyPending);
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ApproveAsync(reviewId, null, Ct))).Refusal.ShouldBe(AccountRefusal.MakerCannotDecide);
+        }
+
+        await using (var scope = Reviews("nobody", links))
+        {
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ApproveAsync(reviewId, null, Ct))).Refusal.ShouldBe(AccountRefusal.NotAllowed);
+        }
+
+        await using (var scope = Reviews(Checker, links))
+        {
+            var cleared = await scope.Service.ApproveAsync(reviewId, "Confirmed", Ct);
+            cleared.ShouldSatisfyAllConditions(r => r.State.ShouldBe("Approved"), r => r.Checker.ShouldBe(Checker), r => r.Owner.ShouldBe(owner));
+            (await scope.Gate.NeedsAsync(account, Ct)).ShouldBeEmpty("cleared for its owner");
+        }
+
+        (await AuditCountAsync(account, AccountReviewAuditActions.Proposed, "Succeeded")).ShouldBe(1);
+        (await AuditCountAsync(account, AccountReviewAuditActions.Approved, "Succeeded")).ShouldBe(1);
+        (await AuditCountAsync(account, AccountReviewAuditActions.Refused, "Denied")).ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task TheDatabaseRefusesForgedOrChangedAccountReviews()
+    {
+        var app = Guid.CreateVersion7();
+        var owner = NewName("gil");
+        var account = (await ApproveAsync((await ProposeAsync(app, "Primary", NewName("gil"), owner)).Id)).AccountId!.Value;
+        var link = Guid.CreateVersion7();
+        var other = Guid.CreateVersion7();
+        var now = DateTimeOffset.UtcNow;
+        var links = new EndedLinks(owner, (link, now.AddDays(-1), now.AddDays(1)), (other, now.AddDays(-1), now.AddDays(1)));
+        Guid pending;
+        Guid decided;
+        await using (var scope = Reviews(Admin, links))
+        {
+            pending = (await scope.Service.ProposeAsync(account, link, "Pending", Ct)).Id;
+            decided = (await scope.Service.ProposeAsync(account, other, "To decide", Ct)).Id;
+        }
+
+        await using (var scope = Reviews(Checker, links))
+        {
+            await scope.Service.ApproveAsync(decided, null, Ct);
+        }
+
+        foreach (var login in Logins)
+        {
+            foreach (var (sql, expected) in new[]
+            {
+                (ReviewInsert(account, Guid.CreateVersion7(), owner, Admin, "Approved", Checker), "DL-119"),
+                (ReviewInsert(account, Guid.CreateVersion7(), "mallory", Admin, "Proposed", null), "DL-119"),
+                (ReviewInsert(account, Guid.CreateVersion7(), owner, owner, "Proposed", null), "(?i)(check|constraint)"),
+                (ReviewInsert(account, link, owner, Admin, "Proposed", null), "(?i)(unique|duplicate)"),
+                ($"UPDATE {Table("AccountReview")} SET {Col("LinkId")} = '{Guid.CreateVersion7()}' WHERE {Col("Id")} = '{pending}'", "DL-119"),
+                ($"UPDATE {Table("AccountReview")} SET {Col("DecisionReason")} = 'changed' WHERE {Col("Id")} = '{decided}'", "DL-119"),
+                ($"UPDATE {Table("AccountReview")} SET {Col("State")} = 'Approved', {Col("Checker")} = '{owner}', {Col("DecidedAtUtc")} = '2026-12-05T00:00:00+00:00' WHERE {Col("Id")} = '{pending}'", "(?i)(check|constraint)"),
+                ($"DELETE FROM {Table("AccountReview")} WHERE {Col("Id")} = '{pending}'", "DL-119"),
+            })
+            {
+                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, sql, Ct), sql)).Message.ShouldMatch(expected, sql);
+            }
+        }
+
+        if (!IsSqlServer)
+        {
+            (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.MigratorConnectionString, "TRUNCATE account.account_review", Ct))).Message.ShouldMatch("DL-119");
+        }
+    }
+
+    private string ReviewInsert(Guid account, Guid link, string owner, string maker, string state, string? checker)
+    {
+        string[] columns = ["Id", "AccountId", "LinkId", "Owner", "Maker", "Reason", "ProposedAtUtc", "State", "Checker", "DecidedAtUtc", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
+        var decided = checker is null ? "NULL" : "'2026-12-05T00:00:00+00:00'";
+        var checkerValue = checker is null ? "NULL" : $"'{checker}'";
+        return $"INSERT INTO {Table("AccountReview")} ({string.Join(", ", columns.Select(Col))}) VALUES ('{Guid.CreateVersion7()}', '{account}', '{link}', '{owner}', '{maker}', 'r', '2026-12-05T00:00:00+00:00', '{state}', {checkerValue}, {decided}, '2026-12-05T00:00:00+00:00', 't', '2026-12-05T00:00:00+00:00', 't', 1)";
+    }
+
+    private ReviewScope Reviews(string actor, IPersonLinks links)
+    {
+        var context = Context(actor);
+        var gate = new AccountReviewGate(context, links);
+        var writer = new AuditWriter(
+            TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
+        return new ReviewScope(context, gate, new AccountReviewService(context, gate, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), DefaultPermissions));
+    }
+
+    private sealed class ReviewScope(AccountDbContext context, AccountReviewGate gate, AccountReviewService service) : IAsyncDisposable
+    {
+        public AccountReviewGate Gate { get; } = gate;
+
+        public AccountReviewService Service { get; } = service;
+
+        public ValueTask DisposeAsync() => context.DisposeAsync();
+    }
+
+    /// <summary>One sign-in id's ended links, each with the time it was in force (DL-119).</summary>
+    private sealed class EndedLinks(string signIn, params (Guid Id, DateTimeOffset From, DateTimeOffset To)[] ended) : IPersonLinks
+    {
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<PersonLinkWindow>>([]);
+
+        public Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(ended.Any(e => e.Id == linkId));
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<EndedPersonLink>>(signInId == signIn ? [.. ended.Select(e => new EndedPersonLink(e.Id, e.From, e.To))] : []);
     }
 
     private static readonly IReadOnlyList<NamePartText?> FirstDotLast =

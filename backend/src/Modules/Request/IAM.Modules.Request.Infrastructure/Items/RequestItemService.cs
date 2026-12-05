@@ -59,7 +59,8 @@ public sealed class RequestItemService(
     IApprovalMatrix matrix,
     IApprovalStageChecks stages,
     IAccessConflicts conflicts,
-    IPersonLinks links) : IRequestItems
+    IPersonLinks links,
+    IAccountReviewGate reviews) : IRequestItems
 {
     private const int MaxMine = 200;
 
@@ -312,6 +313,12 @@ public sealed class RequestItemService(
             if (!string.Equals(account.Owner, item.Beneficiary, StringComparison.Ordinal))
             {
                 throw new RequestRefusedException(RequestRefusal.AccountNotBeneficiarys);
+            }
+
+            // An account made under a person link that has since ended gets nothing more until two people clear it (DL-119).
+            if (await reviews.NeedsReviewAsync(accountId, cancellationToken).ConfigureAwait(false))
+            {
+                throw new RequestRefusedException(RequestRefusal.AccountNeedsReview);
             }
 
             RequireTypeAllowed(account.Type, entitlement, requester, item.Beneficiary);
