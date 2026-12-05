@@ -44,13 +44,31 @@ namespace IAM.Persistence.Tests.Parity;
 [Trait("Category", "DatabaseParity")]
 public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBroker broker) : IClassFixture<RabbitMqBroker>, IAsyncDisposable
 {
+    // Contexts disposed with the test. Some tests run two runners at once, each building its own contexts, so every add goes through
+    // Track under a lock: a plain List isn't safe to add to from two threads.
     private readonly List<IAsyncDisposable> _disposables = [];
+    private readonly Lock _disposablesLock = new();
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var disposable in _disposables)
+        IAsyncDisposable[] all;
+        lock (_disposablesLock)
+        {
+            all = [.. _disposables];
+            _disposables.Clear();
+        }
+
+        foreach (var disposable in all)
         {
             await disposable.DisposeAsync();
+        }
+    }
+
+    private void Track(params IAsyncDisposable[] items)
+    {
+        lock (_disposablesLock)
+        {
+            _disposables.AddRange(items);
         }
     }
 
@@ -442,7 +460,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     private PersonLinks PersonLinkReader()
     {
         var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
-        _disposables.Add(identity);
+        Track(identity);
         return new PersonLinks(identity);
     }
 
@@ -453,7 +471,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString);
         var policy = TestSupport.CreatePolicy(db.Provider, db.PolicyAppConnectionString);
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
-        _disposables.AddRange([provisioning, identity, lifecycle, policy, catalog]);
+        Track(provisioning, identity, lifecycle, policy, catalog);
         return new AccessConflicts(provisioning, new PersonLinks(identity), new JoinerPlanItems(lifecycle),
             new SodRuleDirectory(new BirthrightChecks(new EntitlementDirectory(catalog), new AnyWorkgroup(), policy)));
     }
@@ -498,7 +516,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     private RequestItemSource ItemSource()
     {
         var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
-        _disposables.Add(request);
+        Track(request);
         return new RequestItemSource(request);
     }
 

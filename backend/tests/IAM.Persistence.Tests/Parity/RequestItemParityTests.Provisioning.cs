@@ -477,7 +477,7 @@ public sealed partial class RequestItemParityTests
     private RequestItemApprovals Starter(ApprovalWorkflowService workflow)
     {
         var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
-        _disposables.Add(request);
+        Track(request);
         return new RequestItemApprovals(workflow, new RequestItemSource(request));
     }
 
