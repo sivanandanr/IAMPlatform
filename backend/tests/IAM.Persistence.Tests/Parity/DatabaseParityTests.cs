@@ -39,8 +39,8 @@ public sealed class DatabaseParityTests(ParityDatabase db)
             .Order(StringComparer.Ordinal)
             .ToList();
         string[] expected = db.Provider == DatabaseProvider.SqlServer
-            ? ["AttributeDefinition", "AttributeDefinitionVersion", "AttributeDefinitionVersionOperator", "AttributePublishRequest", "Person", "PersonAnonymisationRequest", "PersonAttributeHistory", "PersonAttributeValue", "PersonEvent", "PersonLinkRequest", "__EFMigrationsHistory"]
-            : ["__ef_migrations_history", "attribute_definition", "attribute_definition_version", "attribute_definition_version_operator", "attribute_publish_request", "person", "person_anonymisation_request", "person_attribute_history", "person_attribute_value", "person_event", "person_link_request"];
+            ? ["AttributeDefinition", "AttributeDefinitionVersion", "AttributeDefinitionVersionOperator", "AttributePublishRequest", "Person", "PersonAnonymisationRequest", "PersonAttributeHistory", "PersonAttributeValue", "PersonEvent", "PersonLinkEndRequest", "PersonLinkRequest", "__EFMigrationsHistory"]
+            : ["__ef_migrations_history", "attribute_definition", "attribute_definition_version", "attribute_definition_version_operator", "attribute_publish_request", "person", "person_anonymisation_request", "person_attribute_history", "person_attribute_value", "person_event", "person_link_end_request", "person_link_request"];
         tables.ShouldBe(expected.Order(StringComparer.Ordinal).ToList());
     }
 

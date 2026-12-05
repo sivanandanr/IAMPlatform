@@ -120,6 +120,23 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     }
 
     [Fact]
+    public async Task ABirthrightItemTakenForASignInIdWhoseLinkWasEndedIsStoppedBeforeTheRun()
+    {
+        var world = new World();
+        var grant = world.Grant();
+        world.Link(grant.PersonId, "linked-" + Guid.NewGuid().ToString("N")[..8]);
+        (await IntakeAsync(world)).ShouldBe(1);
+        (await ItemAsync(grant.PlanItemId)).Item.Beneficiary.ShouldStartWith("linked-");
+
+        // The link is ended before the run (DL-118): the item is stopped for a person, never moved to the HR person's own owner.
+        world.EndLink(grant.PersonId);
+        (await RunAsync(world, grant.PlanItemId)).ShouldBeTrue();
+        (await ItemAsync(grant.PlanItemId)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Failed), i => i.Problem.ShouldBe(nameof(BlockReason.LinkEnded)));
+        (await new ConnectorTarget(world.Mock).ExistsAsync(ProvisioningPlanner.AccountObject, ProvisioningPlanner.NewAccountTarget(world.AccountName, world.Binding), Ct))
+            .ShouldBe(false, "nothing reached the target");
+    }
+
+    [Fact]
     public async Task TheRunnerStopsABirthrightItemThatNowBreaksAnSoDRuleBeforeTouchingTheTarget()
     {
         var world = new World();
@@ -203,7 +220,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var runner = new ProvisioningRunner(
             context, Writer(), new AuditTrail(audit), TimeProvider.System, new Targets(new ConnectorTarget(world.Mock)), Recorder(accounts), new AccountDirectory(accounts),
-            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), Birthright(world, accounts)),
+            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, Birthright(world, accounts)),
             new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
             TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
         return await runner.RunItemAsync(itemId, Ct);
@@ -257,6 +274,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private sealed class World : IJoinerPlanItems, IPersonDirectory, IBirthrightEvaluator, IEntitlementDirectory, IAccountNaming, IPersonLinks, IAccessConflicts
     {
         private readonly Dictionary<Guid, string> _links = [];
+        private readonly Dictionary<string, DateTimeOffset> _ended = new(StringComparer.Ordinal);
         private readonly HashSet<Guid> _conflicting = [];
         private readonly Dictionary<Guid, JoinerPlanGrant> _grants = [];
         private readonly Dictionary<Guid, PersonRecord> _people = [];
@@ -365,6 +383,18 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
             Task.FromResult<Guid?>(_links.Where(l => l.Value == signInId).Select(l => (Guid?)l.Key).SingleOrDefault());
 
         public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_links.GetValueOrDefault(personId));
+
+        /// <summary>Ends the person's link, as an approved end request would (DL-118).</summary>
+        public void EndLink(Guid person)
+        {
+            _ended[_links[person]] = DateTimeOffset.UtcNow;
+            _links.Remove(person);
+        }
+
+        public Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(_links.TryGetValue(personId, out var s) ? [s] : []);
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(_ended.TryGetValue(signInId, out var at) ? at : null);
 
         Task<PersonRecord?> IPersonDirectory.FindAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_people.GetValueOrDefault(personId));
 

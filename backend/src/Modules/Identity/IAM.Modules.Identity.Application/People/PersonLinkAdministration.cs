@@ -2,9 +2,24 @@ using IAM.Modules.Identity.Domain.People;
 
 namespace IAM.Modules.Identity.Application.People;
 
-/// <summary>A person link request (DL-116): ids and who decided, never values or employee ids.</summary>
+/// <summary>A person link request (DL-116): ids and who decided, never values or employee ids; ended links say by which end request (DL-118).</summary>
 public sealed record PersonLinkView(
-    Guid Id, Guid PersonId, string SignInId, string Maker, string Reason, DateTimeOffset ProposedAtUtc, string State, string? Checker, string? DecisionReason, DateTimeOffset? DecidedAtUtc);
+    Guid Id,
+    Guid PersonId,
+    string SignInId,
+    string Maker,
+    string Reason,
+    DateTimeOffset ProposedAtUtc,
+    string State,
+    string? Checker,
+    string? DecisionReason,
+    DateTimeOffset? DecidedAtUtc,
+    Guid? EndRequestId = null,
+    DateTimeOffset? EndedAtUtc = null);
+
+/// <summary>A request to end a person link (DL-118): ids and who decided.</summary>
+public sealed record PersonLinkEndView(
+    Guid Id, Guid LinkId, Guid PersonId, string SignInId, string Maker, string Reason, DateTimeOffset ProposedAtUtc, string State, string? Checker, string? DecisionReason, DateTimeOffset? DecidedAtUtc);
 
 /// <summary>
 /// Linking a person recorded from HR to a sign-in id (DL-116): one person proposes, a different person approves; neither is the person
@@ -21,6 +36,18 @@ public interface IPersonLinkAdministration
     Task<PersonLinkView> RejectAsync(Guid requestId, string reason, CancellationToken cancellationToken);
 
     Task<PersonLinkView> WithdrawAsync(Guid requestId, string? reason, CancellationToken cancellationToken);
+
+    /// <summary>Proposes ending an approved link still in force (DL-118): the same two-person rules as making one.</summary>
+    Task<PersonLinkEndView> ProposeEndAsync(Guid linkId, string reason, CancellationToken cancellationToken);
+
+    Task<PersonLinkEndView?> FindEndAsync(Guid endRequestId, CancellationToken cancellationToken);
+
+    /// <summary>Approves the end: the link is marked ended in the same transaction and never changes again.</summary>
+    Task<PersonLinkEndView> ApproveEndAsync(Guid endRequestId, string? reason, CancellationToken cancellationToken);
+
+    Task<PersonLinkEndView> RejectEndAsync(Guid endRequestId, string reason, CancellationToken cancellationToken);
+
+    Task<PersonLinkEndView> WithdrawEndAsync(Guid endRequestId, string? reason, CancellationToken cancellationToken);
 }
 
 public sealed class PersonLinkNotFoundException : Exception
@@ -77,7 +104,7 @@ public static class PersonLinkApi
                 {
                     PersonLinkRefusal.NotAllowed or PersonLinkRefusal.MakerCannotDecide or PersonLinkRefusal.NotMaker or PersonLinkRefusal.MakerNoLongerAllowed or PersonLinkRefusal.SelfLink => 403,
                     PersonLinkRefusal.NotProposed or PersonLinkRefusal.AlreadyPending or PersonLinkRefusal.PersonAnonymised
-                        or PersonLinkRefusal.PersonAlreadyLinked or PersonLinkRefusal.SignInAlreadyLinked => 409,
+                        or PersonLinkRefusal.PersonAlreadyLinked or PersonLinkRefusal.SignInAlreadyLinked or PersonLinkRefusal.LinkNotActive => 409,
                     PersonLinkRefusal.InvalidRecord or null => 503,
                     _ => 422,
                 };

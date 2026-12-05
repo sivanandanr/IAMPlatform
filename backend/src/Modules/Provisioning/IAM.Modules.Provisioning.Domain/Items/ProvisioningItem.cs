@@ -72,6 +72,12 @@ public enum BlockReason
 
     /// <summary>An approved or birthright item: the entitlement would break an active SoD rule with what the person holds or has planned (DL-116).</summary>
     SodConflict = 18,
+
+    /// <summary>
+    /// The person link the item relied on was ended by a second person (DL-118): a birthright item taken for the linked sign-in id, or
+    /// an approved item for a sign-in id whose link ended after it was submitted (it was routed and named by that link's HR data).
+    /// </summary>
+    LinkEnded = 19,
 }
 
 /// <summary>
@@ -295,7 +301,7 @@ public sealed class ProvisioningItem
     public static IReadOnlySet<BlockReason> BirthrightReasons { get; } = new HashSet<BlockReason>
     {
         BlockReason.PlanChanged, BlockReason.PersonAnonymised, BlockReason.NoLongerAutomatic, BlockReason.PolicyChanged, BlockReason.AccountNameUnavailable,
-        BlockReason.EntitlementChanged, BlockReason.AccountChanged, BlockReason.NameInUse, BlockReason.ManualWork, BlockReason.AccountTaken, BlockReason.EntitlementOutOfScope, BlockReason.SodConflict,
+        BlockReason.EntitlementChanged, BlockReason.AccountChanged, BlockReason.NameInUse, BlockReason.ManualWork, BlockReason.AccountTaken, BlockReason.EntitlementOutOfScope, BlockReason.SodConflict, BlockReason.LinkEnded,
     };
 
     public static ProvisioningItem Block(Guid itemId, int? approvalActions, BlockReason reason, string? integrityProblem, ItemDetails? details, DateTimeOffset now) =>

@@ -24,6 +24,15 @@ Since DL-116 the API also needs `ConnectionStrings:lifecycle`, for reading joine
 
 The API ignores the caller's `traceparent`, so its traces no longer join the BFF's. The DL-116 migrations were changed before merge: recreate any local database that applied them earlier.
 
+## Ending a link made in error (DL-118)
+1. A person with `identity.people.link` proposes the end: `POST /api/identity/person-link-requests/{linkId}/end-requests` with a reason. A different person with `identity.people.approve-link` approves it: `POST /api/identity/person-link-end-requests/{id}/approve`. Neither may be the person whose sign-in id it is. Reject or withdraw instead if the link is right.
+2. From the approval on, the link links nothing: the sign-in id gets no HR values, SoD stops counting the other side, and new birthright accounts are owned by `person:<id>`.
+3. Review what was done under the link; nothing is removed automatically:
+   - the person's trace (`GET /api/audit/trace?personId=...`) shows the requests and provisioning made while the link was in force;
+   - the accounts of the sign-in id in each application (`GET /api/account/applications/{applicationId}/accounts?owner=<sign-in id>`, `account.accounts.read`);
+   - items blocked as `LinkEnded` (`GET /api/provisioning/items?state=Blocked` and `Failed`): birthright items taken for the sign-in id, and approved items submitted before the end.
+4. Remove access that belonged to the wrong person by hand in the target system (only the mock connector exists), then link the person and the sign-in id correctly with a new two-person link if needed.
+
 ## 1. The joiner arrives from HR
 Put one synthetic joiner in the mock file (`Lifecycle:MockHr:Path`), with a start date a few days ahead:
 ```json

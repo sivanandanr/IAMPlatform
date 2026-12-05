@@ -35,6 +35,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
 
     public DbSet<PersonLinkRequestRow> PersonLinkRequests => Set<PersonLinkRequestRow>();
 
+    public DbSet<PersonLinkEndRequestRow> PersonLinkEndRequests => Set<PersonLinkEndRequestRow>();
+
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
         ConfigurePeople(modelBuilder);
@@ -171,6 +173,20 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         link.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
         link.HasIndex(x => new { x.PersonId, x.State });
         link.HasIndex(x => new { x.SignInId, x.State });
+
+        // DL-118: a request to end a link, decided by a second person; approved, it marks its link ended (once, never again).
+        var end = modelBuilder.Entity<PersonLinkEndRequestRow>();
+        end.ToTable("PersonLinkEndRequest", t => t.HasTrigger("TR_PersonLinkEndRequest_DecidedImmutable"));
+        end.HasKey(x => x.Id);
+        end.Property(x => x.SignInId).IsRequired().IsCode(AuditColumns.ActorMaxLength);
+        end.Property(x => x.Maker).IsRequired().IsCode(AuditColumns.ActorMaxLength);
+        end.Property(x => x.Reason).IsRequired().HasMaxLength(1000);
+        end.Property(x => x.State).IsRequired().IsCode(16);
+        end.Property(x => x.Checker).IsCode(AuditColumns.ActorMaxLength);
+        end.Property(x => x.DecisionReason).HasMaxLength(1000);
+        end.HasOne<PersonLinkRequestRow>().WithMany().HasForeignKey(x => x.LinkId).OnDelete(DeleteBehavior.Restrict);
+        end.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        end.HasIndex(x => new { x.LinkId, x.State });
     }
 }
 
@@ -230,6 +246,37 @@ public sealed class PersonAnonymisationRequestRow
 public sealed class PersonLinkRequestRow
 {
     public required Guid Id { get; init; }
+
+    public required Guid PersonId { get; init; }
+
+    public required string SignInId { get; init; }
+
+    public required string Maker { get; init; }
+
+    public required string Reason { get; init; }
+
+    public required DateTimeOffset ProposedAtUtc { get; init; }
+
+    public required string State { get; set; }
+
+    public string? Checker { get; set; }
+
+    public string? DecisionReason { get; set; }
+
+    public DateTimeOffset? DecidedAtUtc { get; set; }
+
+    /// <summary>The approved end request that ended the link (DL-118); set once, with <see cref="EndedAtUtc"/>.</summary>
+    public Guid? EndRequestId { get; set; }
+
+    public DateTimeOffset? EndedAtUtc { get; set; }
+}
+
+/// <summary>A stored request to end a person link (DL-118), rebuilt with <c>PersonLinkEndRequest.Restore</c>.</summary>
+public sealed class PersonLinkEndRequestRow
+{
+    public required Guid Id { get; init; }
+
+    public required Guid LinkId { get; init; }
 
     public required Guid PersonId { get; init; }
 

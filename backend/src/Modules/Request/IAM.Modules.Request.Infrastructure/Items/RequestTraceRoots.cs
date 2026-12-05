@@ -13,14 +13,16 @@ public sealed class RequestTraceRoots(RequestDbContext db, IPersonLinks links) :
 {
     public async Task<IReadOnlyList<string>> CorrelationIdsAsync(Guid personId, int max, CancellationToken cancellationToken)
     {
-        if (await links.FindSignInAsync(personId, cancellationToken).ConfigureAwait(false) is not { } signIn)
+        // Every sign-in id the person was ever linked to (DL-118): requests made while a link was in force stay in their history.
+        var signIns = await links.SignInHistoryAsync(personId, cancellationToken).ConfigureAwait(false);
+        if (signIns.Count == 0)
         {
             return [];
         }
 
         // One row per correlation id, newest first, ties by the id (a binary-collated code, so both engines agree) (DL-117).
         return await db.Items.AsNoTracking()
-            .Where(i => i.Beneficiary == signIn && i.CorrelationId != null)
+            .Where(i => signIns.Contains(i.Beneficiary) && i.CorrelationId != null)
             .GroupBy(i => i.CorrelationId!)
             .Select(g => new { CorrelationId = g.Key, Latest = g.Max(i => i.SubmittedAtUtc) })
             .OrderByDescending(g => g.Latest).ThenBy(g => g.CorrelationId)

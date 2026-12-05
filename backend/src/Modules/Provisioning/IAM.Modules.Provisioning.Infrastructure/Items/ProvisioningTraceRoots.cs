@@ -13,11 +13,8 @@ public sealed class ProvisioningTraceRoots(ProvisioningDbContext db, IPersonLink
 {
     public async Task<IReadOnlyList<string>> CorrelationIdsAsync(Guid personId, int max, CancellationToken cancellationToken)
     {
-        List<string> owners = [BirthrightDecider.Owner(personId)];
-        if (await links.FindSignInAsync(personId, cancellationToken).ConfigureAwait(false) is { } signIn)
-        {
-            owners.Add(signIn);
-        }
+        // The HR person's own owner id and every sign-in id they were ever linked to (DL-118: an ended link's items stay in the history).
+        List<string> owners = [BirthrightDecider.Owner(personId), .. await links.SignInHistoryAsync(personId, cancellationToken).ConfigureAwait(false)];
 
         // One row per correlation id (many items share one, such as a birthright plan's), newest first, ties by the id (DL-117): taking
         // rows first and removing duplicates after could hide older ids behind one busy one.

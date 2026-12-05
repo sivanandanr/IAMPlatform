@@ -387,6 +387,113 @@ public sealed partial class RequestItemParityTests
     }
 
     [Fact]
+    public async Task ALinkIsEndedByTwoOtherPeopleThenLinksNothingAndEitherSideCanBeLinkedAgain()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var (attribute, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", "00125", key, Department, Guid.NewGuid().ToString("N"));
+        var signIn = $"ended-{tag}";
+        await LinkAsync(person, signIn);
+        var link = await ActiveLinkAsync(signIn);
+
+        // Not by the person themself, not twice at once, not decided by the proposer or the person.
+        await using (var scope = Links(signIn, (signIn, AccessActions.PeopleLink)))
+        {
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeEndAsync(link, "Not me", Ct))).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        }
+
+        Guid rejected, end;
+        await using (var scope = Links(LinkMaker))
+        {
+            rejected = (await scope.Service.ProposeEndAsync(link, "Wrong person?", Ct)).Id;
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeEndAsync(link, "Again", Ct))).Refusal.ShouldBe(PersonLinkRefusal.AlreadyPending);
+        }
+
+        await using (var scope = Links(LinkChecker))
+        {
+            (await scope.Service.RejectEndAsync(rejected, "It is the right person", Ct)).State.ShouldBe("Rejected");
+        }
+
+        (await ActiveLinkAsync(signIn)).ShouldBe(link, "a rejected end leaves the link in force");
+        await using (var scope = Links(LinkMaker))
+        {
+            end = (await scope.Service.ProposeEndAsync(link, "HR says this sign-in id is someone else's", Ct)).Id;
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ApproveEndAsync(end, null, Ct))).Refusal.ShouldBe(PersonLinkRefusal.MakerCannotDecide);
+        }
+
+        await using (var scope = Links(signIn, (signIn, AccessActions.PeopleApproveLink), (LinkMaker, AccessActions.PeopleLink)))
+        {
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ApproveEndAsync(end, null, Ct))).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        }
+
+        await using (var scope = Links(LinkChecker))
+        {
+            (await scope.Service.ApproveEndAsync(end, "Confirmed with HR", Ct)).State.ShouldBe("Approved");
+        }
+
+        // From now on the link links nothing: no HR values, no person either way; its history stays.
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        {
+            var links = new PersonLinks(identity);
+            (await links.FindPersonAsync(signIn, Ct)).ShouldBeNull();
+            (await links.FindSignInAsync(person, Ct)).ShouldBeNull();
+            (await links.SignInHistoryAsync(person, Ct)).ShouldBe([signIn]);
+            (await links.LastEndedAsync(signIn, Ct)).ShouldNotBeNull();
+            (await new LinkedPersonAttributeSource(links, Registry(identity)).FindAsync(signIn, Ct)).ShouldBeEmpty();
+        }
+
+        await using (var scope = Links(LinkMaker))
+        {
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeEndAsync(link, "Again", Ct))).Refusal.ShouldBe(PersonLinkRefusal.LinkNotActive);
+        }
+
+        (await AuditCountAsync(person.ToString(), PersonLinkAuditActions.Ended, "Succeeded")).ShouldBe(1);
+
+        // The database refuses any other change: an ended link stays ended, a link isn't ended without its end, decided ends never change.
+        var linkTable = IdentityTable("PersonLinkRequest");
+        var endTable = IdentityTable("PersonLinkEndRequest");
+        var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
+        foreach (var sql in new[]
+        {
+            $"UPDATE {linkTable} SET {Col("EndRequestId")} = NULL, {Col("EndedAtUtc")} = NULL WHERE {Col("Id")} = '{link}'",
+            $"UPDATE {linkTable} SET {Col("EndedAtUtc")} = {now} WHERE {Col("Id")} = '{link}'",
+            $"UPDATE {endTable} SET {Col("State")} = 'Rejected', {Col("DecisionReason")} = 'x' WHERE {Col("Id")} = '{end}'",
+            $"DELETE FROM {endTable} WHERE {Col("Id")} = '{rejected}'",
+        })
+        {
+            (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldMatch(
+                "(?i)(DL-116|DL-118|CK_PersonLinkRequest|ck_person_link_request|UX_|ux_|duplicate key|unique)", sql);
+        }
+
+        // Either side may be linked anew by a new two-person link.
+        await LinkAsync(person, signIn);
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        {
+            (await new PersonLinks(identity).FindPersonAsync(signIn, Ct)).ShouldBe(person);
+        }
+
+        _ = attribute;
+    }
+
+    [Fact]
+    public async Task AnApprovedItemIsBlockedWhenTheBeneficiarysLinkWasEndedAfterItWasSubmitted()
+    {
+        var world = await WorldAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var (_, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", "00126", key, Department, Guid.NewGuid().ToString("N"));
+        await LinkAsync(person, world.Beneficiary);
+
+        // Submitted and approved while linked; then the link is ended as a mistake before the item is planned.
+        var reports = await ApprovedAsync(world, new SubmitItem(world.Beneficiary, world.ServiceAllowed, null, "Service", $"svc-{tag}", null));
+        await EndLinkAsync(await ActiveLinkAsync(world.Beneficiary));
+        (await HandleAsync(world, await WorkflowEnvelopeAsync(reports, ApprovalAuthorized.MessageType))).ShouldBe(IAM.BuildingBlocks.Messaging.MessageOutcome.Processed);
+        (await PlannedAsync(reports)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.LinkEnded)));
+    }
+
+    [Fact]
     public async Task ALinkIsMadeByTwoOtherPeopleNeverChangesAndIsGuardedByTheDatabase()
     {
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -696,6 +803,27 @@ public sealed partial class RequestItemParityTests
         }
     }
 
+    private async Task<Guid> ActiveLinkAsync(string signIn)
+    {
+        await using var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
+        return await identity.PersonLinkRequests.AsNoTracking()
+            .Where(r => r.SignInId == signIn && r.State == "Approved" && r.EndedAtUtc == null).Select(r => r.Id).SingleAsync(Ct);
+    }
+
+    private async Task EndLinkAsync(Guid link)
+    {
+        Guid end;
+        await using (var scope = Links(LinkMaker))
+        {
+            end = (await scope.Service.ProposeEndAsync(link, "Linked in error", Ct)).Id;
+        }
+
+        await using (var scope = Links(LinkChecker))
+        {
+            (await scope.Service.ApproveEndAsync(end, null, Ct)).State.ShouldBe("Approved");
+        }
+    }
+
     private Scoped<PersonLinkService> Links(string actor, params (string Person, string Action)[] grants)
     {
         var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
@@ -798,7 +926,7 @@ public sealed partial class RequestItemParityTests
         try
         {
             var decider = new ProvisioningDecider(new ApprovalIntegrityCheck(workflow, new AuditTrail(audit)), new RequestItemSource(request), new EntitlementDirectory(catalog),
-                new AccountDirectory(accounts), AccountRecorder(accounts), new ConnectorBindings(Bound(world)), Conflicts(), birthright);
+                new AccountDirectory(accounts), AccountRecorder(accounts), new ConnectorBindings(Bound(world)), Conflicts(), PersonLinkReader(), birthright);
             var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
             var runner = new ProvisioningRunner(
                 context, writer, new AuditTrail(audit), TimeProvider.System, new Targets(target), AccountRecorder(accounts), new AccountDirectory(accounts),
@@ -840,6 +968,10 @@ public sealed partial class RequestItemParityTests
         public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
         public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
     }
 
     private sealed class Linked(Guid person, string signIn) : IPersonLinks
@@ -847,6 +979,10 @@ public sealed partial class RequestItemParityTests
         public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(signInId == signIn ? person : null);
 
         public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(personId == person ? signIn : null);
+
+        public Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(personId == person ? [signIn] : []);
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
     }
 
     private sealed class FixedRoots(IReadOnlyList<string> ids) : IPersonTraceRoots

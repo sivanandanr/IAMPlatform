@@ -54,6 +54,9 @@ internal static class PersonLinkEndpoints
 {
     public const string RequestsPrefix = IdentityModule.RoutePrefix + "/person-link-requests";
 
+    /// <summary>Requests to end a link (DL-118).</summary>
+    public const string EndRequestsPrefix = IdentityModule.RoutePrefix + "/person-link-end-requests";
+
     public static void Map(IEndpointRouteBuilder endpoints, RouteGroupBuilder group)
     {
         var people = group.MapGroup("/people")
@@ -81,6 +84,29 @@ internal static class PersonLinkEndpoints
             .AddEndpointFilter<AttributeValidationFilter<PublishReasonBody>>()
             .RequirePermission(AccessActions.PeopleLink)
             .WithName("Identity.WithdrawPersonLink");
+
+        // DL-118: ending a link made in error, with the same two-person rules and permissions as making one.
+        decisions.MapPost("/{id:guid}/end-requests", ProposeEndAsync)
+            .AddEndpointFilterFactory(ReasonRequired)
+            .RequirePermission(AccessActions.PeopleLink)
+            .WithName("Identity.ProposePersonLinkEnd");
+        var ends = endpoints.MapGroup(EndRequestsPrefix).RequireAuthorization();
+        ends.MapGet("/{id:guid}", GetEndAsync).RequirePermission(AccessActions.PeopleApproveLink).WithName("Identity.GetPersonLinkEnd");
+        var endDecisions = ends.MapGroup(string.Empty)
+            .RequireBodyLimit(AttributeApiLimits.MaxBodyBytes)
+            .RequireRateLimiting(IamRateLimits.AdministrationWrites);
+        endDecisions.MapPost("/{id:guid}/approve", ApproveEndAsync)
+            .AddEndpointFilter<AttributeValidationFilter<PublishReasonBody>>()
+            .RequirePermission(AccessActions.PeopleApproveLink)
+            .WithName("Identity.ApprovePersonLinkEnd");
+        endDecisions.MapPost("/{id:guid}/reject", RejectEndAsync)
+            .AddEndpointFilterFactory(ReasonRequired)
+            .RequirePermission(AccessActions.PeopleApproveLink)
+            .WithName("Identity.RejectPersonLinkEnd");
+        endDecisions.MapPost("/{id:guid}/withdraw", WithdrawEndAsync)
+            .AddEndpointFilter<AttributeValidationFilter<PublishReasonBody>>()
+            .RequirePermission(AccessActions.PeopleLink)
+            .WithName("Identity.WithdrawPersonLinkEnd");
     }
 
     private static readonly Func<EndpointFilterFactoryContext, EndpointFilterDelegate, EndpointFilterDelegate> ReasonRequired = (factory, next) =>
@@ -106,4 +132,22 @@ internal static class PersonLinkEndpoints
 
     private static async Task<Ok<PersonLinkView>> WithdrawAsync(Guid id, PublishReasonBody body, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
         TypedResults.Ok(await links.WithdrawAsync(id, body.Reason, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<Created<PersonLinkEndView>> ProposeEndAsync(Guid id, PublishReasonBody body, IPersonLinkAdministration links, CancellationToken cancellationToken)
+    {
+        var request = await links.ProposeEndAsync(id, body.Reason!, cancellationToken).ConfigureAwait(false);
+        return TypedResults.Created($"{EndRequestsPrefix}/{request.Id}", request);
+    }
+
+    private static async Task<Results<Ok<PersonLinkEndView>, NotFound>> GetEndAsync(Guid id, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
+        await links.FindEndAsync(id, cancellationToken).ConfigureAwait(false) is { } view ? TypedResults.Ok(view) : TypedResults.NotFound();
+
+    private static async Task<Ok<PersonLinkEndView>> ApproveEndAsync(Guid id, PublishReasonBody body, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await links.ApproveEndAsync(id, body.Reason, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<Ok<PersonLinkEndView>> RejectEndAsync(Guid id, PublishReasonBody body, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await links.RejectEndAsync(id, body.Reason!, cancellationToken).ConfigureAwait(false));
+
+    private static async Task<Ok<PersonLinkEndView>> WithdrawEndAsync(Guid id, PublishReasonBody body, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await links.WithdrawEndAsync(id, body.Reason, cancellationToken).ConfigureAwait(false));
 }
