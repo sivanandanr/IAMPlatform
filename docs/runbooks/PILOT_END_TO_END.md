@@ -35,7 +35,12 @@ The API ignores the caller's `traceparent`, so its traces no longer join the BFF
    - accounts a failed birthright run made before the end, which are not undone automatically;
    - requests the sign-in id made for other people while wrongly linked: they don't appear in this person's trace (traces follow the beneficiary). They were routed by this person's HR data as requester and are blocked before provisioning if still waiting; ones already provisioned need checking by requester.
    Approvals for affected items keep running until the item is blocked before provisioning; approvers may still be asked to decide.
-4. Remove access that belonged to the wrong person by hand in the target system (only the mock connector exists), then link the person and the sign-in id correctly with a new two-person link if needed.
+4. Review each account the sign-in id got while the link was in force (DL-119). Until then the account gets nothing more: requests naming it are refused as `AccountNeedsReview` (409), approved and birthright items for it are blocked as `AccountNeedsReview`, and the HR person gets no new Primary account.
+   - See which ended links an account still waits for: `GET /api/account/accounts/{id}/review-needs` (`account.accounts.read`).
+   - An account admin with `account.accounts.manage` proposes the review with the link id and a reason: `POST /api/account/accounts/{id}/reviews` with `{"linkId": "...", "reason": "..."}`. A different admin with `account.accounts.approve` approves it: `POST /api/account/account-reviews/{reviewId}/approve`. Neither may be the account's owner. Reject or withdraw it instead if the account is not yet understood.
+   - Approving clears the account for the sign-in id's real owner. It removes nothing: first remove what belonged to the wrong person by hand in the target system. The HR person's next birthright grant then makes an account of their own.
+   - Refusals: `OwnerCannotDecide`, `MakerCannotDecide`, `NotMaker`, `MakerNoLongerAllowed` and `NotAllowed` (403); `ReviewNotNeeded`, `AlreadyPending` and `NotProposed` (409).
+5. Remove access that belonged to the wrong person by hand in the target system (only the mock connector exists), then link the person and the sign-in id correctly with a new two-person link if needed.
 
 ## 1. The joiner arrives from HR
 Put one synthetic joiner in the mock file (`Lifecycle:MockHr:Path`), with a start date a few days ahead:

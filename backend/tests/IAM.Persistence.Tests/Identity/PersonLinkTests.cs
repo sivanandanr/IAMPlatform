@@ -160,6 +160,9 @@ public sealed class PersonLinkTests
         public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(false);
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+        public Task<IReadOnlyList<IAM.Modules.Identity.Contracts.EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IAM.Modules.Identity.Contracts.EndedPersonLink>>([]);
     }
 
     private sealed class Directory(IAM.Modules.Identity.Contracts.PersonRecord record) : IAM.Modules.Identity.Contracts.IPersonDirectory

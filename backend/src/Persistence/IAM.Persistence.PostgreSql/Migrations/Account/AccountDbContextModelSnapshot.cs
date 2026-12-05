@@ -468,6 +468,119 @@ namespace IAM.Persistence.PostgreSql.Migrations.Account
                         });
                 });
 
+            modelBuilder.Entity("IAM.Modules.Account.Infrastructure.Persistence.AccountReviewRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("account_id");
+
+                    b.Property<string>("Checker")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("checker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DecidedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("decided_at_utc");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("decision_reason");
+
+                    b.Property<Guid>("LinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("link_id");
+
+                    b.Property<string>("Maker")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("maker")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ModifiedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("modified_at_utc");
+
+                    b.Property<string>("ModifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("modified_by");
+
+                    b.Property<string>("Owner")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("owner")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<DateTimeOffset>("ProposedAtUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("proposed_at_utc");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_account_review");
+
+                    b.HasIndex("AccountId", "LinkId", "State")
+                        .HasDatabaseName("ix_account_review_account_id_link_id_state");
+
+                    b.ToTable("account_review", "account", t =>
+                        {
+                            t.HasTrigger("tr_account_review_decided_immutable");
+
+                            t.HasCheckConstraint("ck_account_review_checker_code", "\"checker\" <> '' AND \"checker\" = btrim(\"checker\")");
+
+                            t.HasCheckConstraint("ck_account_review_maker_code", "\"maker\" <> '' AND \"maker\" = btrim(\"maker\")");
+
+                            t.HasCheckConstraint("ck_account_review_owner_code", "\"owner\" <> '' AND \"owner\" = btrim(\"owner\")");
+
+                            t.HasCheckConstraint("ck_account_review_state_code", "\"state\" <> '' AND \"state\" = btrim(\"state\")");
+                        });
+                });
+
             modelBuilder.Entity("IAM.Modules.Account.Infrastructure.Persistence.NamingRuleChangeRequestRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -615,6 +728,16 @@ namespace IAM.Persistence.PostgreSql.Migrations.Account
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_naming_rule_version_naming_rule_naming_rule_id");
+                });
+
+            modelBuilder.Entity("IAM.Modules.Account.Infrastructure.Persistence.AccountReviewRow", b =>
+                {
+                    b.HasOne("IAM.Modules.Account.Domain.Accounts.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_account_review_account_account_id");
                 });
 
             modelBuilder.Entity("IAM.Modules.Account.Infrastructure.Persistence.NamingRuleChangeRequestRow", b =>

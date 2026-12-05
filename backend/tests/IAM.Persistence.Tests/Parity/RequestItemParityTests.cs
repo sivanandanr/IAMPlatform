@@ -450,9 +450,12 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
                 ? new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount), (actor, AccessActions.RequestItemsForOthers))
                 : new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount)),
             new EntitlementDirectory(catalog), new AccountDirectory(accounts), new AccountNaming(accounts), people ?? new UnavailablePersonAttributeSource(), matrix,
-            new ApprovalStageChecks(workflow), Conflicts(), links ?? PersonLinkReader());
+            new ApprovalStageChecks(workflow), Conflicts(), links ?? PersonLinkReader(), ReviewGate(accounts));
         return new RequestScope(service, context, catalog, accounts, workflowContext);
     }
+
+    /// <summary>Whether an account waits for a review after its link ended (DL-119): the Account login, links read with the Identity login.</summary>
+    private AccountReviewGate ReviewGate(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => new(accounts, _reviewLinks ?? PersonLinkReader());
 
     /// <summary>Person links read with the Identity login (DL-116, DL-118); its context is disposed with the test.</summary>
     private PersonLinks PersonLinkReader()

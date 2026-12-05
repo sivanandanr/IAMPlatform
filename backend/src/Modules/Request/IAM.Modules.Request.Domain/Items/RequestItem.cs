@@ -80,6 +80,12 @@ public enum RequestRefusal
 
     /// <summary>A person link changed while the item was being routed (DL-118 i): nothing is submitted; submit again.</summary>
     LinkChanged = 22,
+
+    /// <summary>
+    /// The account was made under a person link that has since ended and two people have not cleared it for its owner yet (DL-119):
+    /// nothing more is added to it until they do.
+    /// </summary>
+    AccountNeedsReview = 23,
 }
 
 /// <summary>A request was refused by a rule (see <see cref="RequestRefusal"/>).</summary>

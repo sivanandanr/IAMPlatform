@@ -76,3 +76,16 @@ public interface IAccountProvisioning
     /// <summary>The account already recorded for a provisioning item, or null (DL-096).</summary>
     Task<Guid?> FindRecordedAsync(Guid provisioningItemId, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// Whether an account waits for a two-person review because it was made under a person link that was later ended (DL-119). Until it is
+/// cleared, no new access is added onto it (Request and Provisioning refuse or block) and birthright doesn't reuse it.
+/// </summary>
+public interface IAccountReviewGate
+{
+    /// <summary>Whether the account needs a review: made while an ended link of its owner was in force, and not yet cleared for it.</summary>
+    Task<bool> NeedsReviewAsync(Guid accountId, CancellationToken cancellationToken);
+
+    /// <summary>Whether any live account of the owner in the application needs a review (DL-119).</summary>
+    Task<bool> AnyNeedsReviewAsync(Guid applicationId, string owner, CancellationToken cancellationToken);
+}

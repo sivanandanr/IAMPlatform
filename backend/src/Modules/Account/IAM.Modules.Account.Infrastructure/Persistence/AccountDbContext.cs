@@ -28,6 +28,8 @@ public sealed class AccountDbContext(DbContextOptions<AccountDbContext> options)
 
     public DbSet<NamingRuleChangeRequestRow> NamingRequests => Set<NamingRuleChangeRequestRow>();
 
+    public DbSet<AccountReviewRow> Reviews => Set<AccountReviewRow>();
+
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
         var account = modelBuilder.Entity<AccountEntity>();
@@ -44,6 +46,19 @@ public sealed class AccountDbContext(DbContextOptions<AccountDbContext> options)
         account.HasOne<AccountLinkRequestRow>().WithMany().HasForeignKey(x => x.LinkRequestId).OnDelete(DeleteBehavior.Restrict);
         account.HasIndex(x => new { x.ApplicationId, x.Owner });
         account.HasIndex(x => x.ProvisioningItemId).IsUnique();
+
+        // DL-119: a two-person review of an account made under a person link that was later ended; decided rows never change.
+        var review = modelBuilder.Entity<AccountReviewRow>();
+        review.ToTable("AccountReview", t => t.HasTrigger("TR_AccountReview_DecidedImmutable"));
+        review.HasKey(x => x.Id);
+        review.Property(x => x.Owner).IsRequired().IsCode(AuditColumns.ActorMaxLength);
+        review.Property(x => x.Maker).IsRequired().IsCode(AuditColumns.ActorMaxLength);
+        review.Property(x => x.Reason).IsRequired().HasMaxLength(1000);
+        review.Property(x => x.State).IsRequired().IsCode(16);
+        review.Property(x => x.Checker).IsCode(AuditColumns.ActorMaxLength);
+        review.Property(x => x.DecisionReason).HasMaxLength(1000);
+        review.HasOne<AccountEntity>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Restrict);
+        review.HasIndex(x => new { x.AccountId, x.LinkId, x.State });
 
         // One Primary per person, unique live names and target ids: filtered unique indexes, hand-written in the migrations.
         var link = modelBuilder.Entity<AccountLinkRequestRow>();
@@ -140,6 +155,32 @@ public sealed class NamingRuleChangeRequestRow
     public required int VersionNumber { get; init; }
 
     public required string ContentHash { get; init; }
+
+    public required string Maker { get; init; }
+
+    public required string Reason { get; init; }
+
+    public required DateTimeOffset ProposedAtUtc { get; init; }
+
+    public required string State { get; set; }
+
+    public string? Checker { get; set; }
+
+    public string? DecisionReason { get; set; }
+
+    public DateTimeOffset? DecidedAtUtc { get; set; }
+}
+
+/// <summary>A stored account review (DL-119), rebuilt with <c>AccountReview.Restore</c>.</summary>
+public sealed class AccountReviewRow
+{
+    public required Guid Id { get; init; }
+
+    public required Guid AccountId { get; init; }
+
+    public required Guid LinkId { get; init; }
+
+    public required string Owner { get; init; }
 
     public required string Maker { get; init; }
 

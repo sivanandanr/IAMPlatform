@@ -28,7 +28,16 @@ public interface IPersonLinks
 
     /// <summary>When a link of the sign-in id was last ended (DL-118), or null when none ever was; for items that recorded no link ids.</summary>
     Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The ended links of a sign-in id, each with the time it was in force (DL-119): an account the sign-in id got while one of them was
+    /// in force needs a two-person review. Includes links of people later anonymised; at most 20, newest first.
+    /// </summary>
+    Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken);
 }
+
+/// <summary>An ended link of a sign-in id: which link, and from its approval until its end.</summary>
+public sealed record EndedPersonLink(Guid LinkId, DateTimeOffset FromUtc, DateTimeOffset ToUtc);
 
 /// <summary>A sign-in id a person was linked to, from the link's approval until it ended (null while in force).</summary>
 public sealed record PersonLinkWindow(string SignInId, DateTimeOffset FromUtc, DateTimeOffset? ToUtc);

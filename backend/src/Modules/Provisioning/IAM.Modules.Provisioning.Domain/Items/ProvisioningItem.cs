@@ -78,6 +78,12 @@ public enum BlockReason
     /// an approved item for a sign-in id whose link ended after it was submitted (it was routed and named by that link's HR data).
     /// </summary>
     LinkEnded = 19,
+
+    /// <summary>
+    /// The account was made under a person link that has since ended and two people have not cleared it for its owner (DL-119); or, for
+    /// a birthright plan, an account of the sign-in id the person was once linked to still waits for that review.
+    /// </summary>
+    AccountNeedsReview = 20,
 }
 
 /// <summary>
@@ -302,6 +308,7 @@ public sealed class ProvisioningItem
     {
         BlockReason.PlanChanged, BlockReason.PersonAnonymised, BlockReason.NoLongerAutomatic, BlockReason.PolicyChanged, BlockReason.AccountNameUnavailable,
         BlockReason.EntitlementChanged, BlockReason.AccountChanged, BlockReason.NameInUse, BlockReason.ManualWork, BlockReason.AccountTaken, BlockReason.EntitlementOutOfScope, BlockReason.SodConflict, BlockReason.LinkEnded,
+        BlockReason.AccountNeedsReview,
     };
 
     public static ProvisioningItem Block(Guid itemId, int? approvalActions, BlockReason reason, string? integrityProblem, ItemDetails? details, DateTimeOffset now) =>

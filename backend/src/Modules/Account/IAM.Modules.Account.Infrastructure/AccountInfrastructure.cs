@@ -21,6 +21,14 @@ public static class AccountInfrastructure
         services.TryAddScoped<IAccountDirectory, AccountDirectory>();
         services.TryAddScoped<IAccountNaming, AccountNaming>();
         services.TryAddScoped<IAccountProvisioning, AccountProvisioningService>();
+        services.TryAddScoped<AccountReviewGate>();
+        services.TryAddScoped<IAccountReviewGate>(sp => sp.GetRequiredService<AccountReviewGate>());
+        services.TryAddScoped<IAccountReviews, AccountReviewService>();
+        foreach (var action in AccountReviewAuditActions.All)
+        {
+            services.AddSingleton(new AuditActionRegistration(action));
+        }
+
         services.AddSingleton(new AuditActionRegistration(AccountProvisioningService.Created));
         foreach (var action in AccountAuditActions.All)
         {
