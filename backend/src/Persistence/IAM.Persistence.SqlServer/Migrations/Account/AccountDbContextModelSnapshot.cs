@@ -43,6 +43,10 @@ namespace IAM.Persistence.SqlServer.Migrations.Account
                     b.Property<Guid?>("LinkRequestId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("MadeFromUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)");
+
                     b.Property<DateTimeOffset>("ModifiedAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("datetimeoffset(6)");
@@ -127,6 +131,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Account
                     b.ToTable("Account", "account", t =>
                         {
                             t.HasTrigger("TR_Account_Guarded");
+
+                            t.HasTrigger("TR_Account_MadeFrom");
 
                             t.HasCheckConstraint("CK_Account_NameKey_Code", "DATALENGTH([NameKey]) > 0 AND DATALENGTH([NameKey]) = DATALENGTH(LTRIM(RTRIM([NameKey])))");
 

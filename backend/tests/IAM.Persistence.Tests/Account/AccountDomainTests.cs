@@ -214,6 +214,7 @@ public sealed class AccountDomainTests
             [AccountRefusal.TargetInUse] = AccountFailureKind.WrongState,
             [AccountRefusal.OwnerNotSignInId] = AccountFailureKind.WrongState,
             [AccountRefusal.ReviewNotNeeded] = AccountFailureKind.WrongState,
+            [AccountRefusal.PersonAccountNeedsReview] = AccountFailureKind.WrongState,
             [AccountRefusal.InvalidRecord] = AccountFailureKind.Unavailable,
             [AccountRefusal.InvalidReason] = AccountFailureKind.Invalid,
             [AccountRefusal.NoNamingRuleForType] = AccountFailureKind.Invalid,

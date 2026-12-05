@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using IAM.BuildingBlocks.Messaging;
 using IAM.BuildingBlocks.Persistence;
+using IAM.Modules.Account.Contracts;
 using IAM.Modules.Account.Domain.Accounts;
 using IAM.Modules.Account.Infrastructure.Accounts;
 using IAM.Modules.Administration.Contracts;
@@ -71,6 +73,98 @@ public sealed partial class RequestItemParityTests
         (await Should.ThrowAsync<AccountRefusedException>(() => Reviews(Admin).ProposeAsync(world.Primary, linkId, "Again", Ct))).Refusal.ShouldBe(AccountRefusal.ReviewNotNeeded);
     }
 
+    [Fact]
+    public async Task WithRealLinksAnAccountRecordedAfterTheEndWaitsAndThePersonGetsNoSecondPrimary()
+    {
+        // DL-119 h, against the Identity module's own links (no fake): the sign-in id is linked to an HR person, an item is received
+        // while the link is in force, the link is ended, and only then is the account recorded.
+        var world = await WorldAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var (_, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", "00141", key, Department, Guid.NewGuid().ToString("N"));
+        await LinkAsync(person, world.Beneficiary);
+        var received = DateTimeOffset.UtcNow;
+        var link = await ActiveLinkAsync(world.Beneficiary);
+        await EndLinkAsync(link);
+
+        // The person is then linked to a sign-in id of their own, and a new Primary for it is approved while nothing waits yet.
+        var own = $"own-{tag}";
+        await LinkAsync(person, own);
+        var named = new FixedMatrix(Route(Stage("EntitlementOwner"), Stage("EntitlementOwner", sequence: 2, kind: "Action", fields: ["AccountName"])));
+        var primary = await ApprovedAsync(world, new SubmitItem(own, world.Standard, null, "Primary", null, null), named, requester: own);
+        await NameAndCompleteAsync(world, primary, named, $"own.{tag}");
+
+        Guid late;
+        await using (var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning"))))
+        {
+            late = await AccountRecorder(accounts).RecordCreatedAsync(
+                new CreatedAccount(Guid.CreateVersion7(), world.Application, "Secondary", $"late.{tag}", $"CN=late-{tag},OU=Users,DC=corp,DC=test", world.Beneficiary, received),
+                ActivityTraceId.CreateRandom().ToHexString(), Ct);
+        }
+
+        _reviewLinks = null;
+        (await Reviews(Admin).NeedsAsync(late, Ct)).ShouldBe([link], "its making began while the link was in force");
+        (await Reviews(Admin).NeedsAsync(world.Primary, Ct)).ShouldBeEmpty("made before the link");
+
+        // While the old account waits the approved Primary is blocked before provisioning, and a new request for one is refused.
+        (await HandleAsync(world, await WorkflowEnvelopeAsync(primary, ApprovalClosed.MessageType))).ShouldBe(MessageOutcome.Processed);
+        (await PlannedAsync(primary)).Item.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.AccountNeedsReview)));
+        var matrix = new FixedMatrix(Route(Stage("EntitlementOwner")));
+        await using (var scope = Service(own, matrix))
+        {
+            (await Should.ThrowAsync<RequestRefusedException>(() => scope.Service.SubmitAsync(new SubmitItem(own, world.Standard, null, "Primary", null, null), Ct)))
+                .Refusal.ShouldBe(RequestRefusal.AccountNeedsReview);
+        }
+
+        // Two account admins clear the old account for its owner; the new Primary then gets past this check.
+        var proposed = await Reviews(Admin).ProposeAsync(late, link, "Made for the sign-in id's real owner", Ct);
+        await Reviews(Checker).ApproveAsync(proposed.Id, null, Ct);
+        await using (var scope = Service(own, matrix))
+        {
+            try
+            {
+                await scope.Service.SubmitAsync(new SubmitItem(own, world.Standard, null, "Primary", null, null), Ct);
+            }
+            catch (RequestRefusedException refused)
+            {
+                refused.Refusal.ShouldNotBe(RequestRefusal.AccountNeedsReview);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TheRealEndedLinksQueryAnswersOnlyLinksInForceInTheTimeAskedAbout()
+    {
+        // DL-119 h, the Identity query itself: in force at some time in [from, to] means approved by `to` and ended after `from`.
+        var world = await WorldAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var (_, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", "00151", key, Department, Guid.NewGuid().ToString("N"));
+        var signIn = $"edge-{tag}";
+        await LinkAsync(person, signIn);
+        var link = await ActiveLinkAsync(signIn);
+        await EndLinkAsync(link);
+
+        DateTimeOffset decided, ended;
+        await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
+        {
+            var row = await identity.PersonLinkRequests.AsNoTracking().Where(r => r.Id == link).Select(r => new { r.DecidedAtUtc, r.EndedAtUtc }).SingleAsync(Ct);
+            (decided, ended) = (row.DecidedAtUtc!.Value, row.EndedAtUtc!.Value);
+        }
+
+        var tick = TimeSpan.FromTicks(10);
+        var links = PersonLinkReader();
+        (await links.EndedLinksAsync(signIn, decided, decided, Ct)).Select(l => l.LinkId).ShouldBe([link], "approved exactly at the end of the time asked about");
+        (await links.EndedLinksAsync(signIn, ended - tick, ended - tick, Ct)).Select(l => l.LinkId).ShouldBe([link], "still in force just before its end");
+        (await links.EndedLinksAsync(signIn, ended, ended.AddDays(1), Ct)).ShouldBeEmpty("ended by the start of the time asked about");
+        (await links.EndedLinksAsync(signIn, decided.AddDays(-1), decided - tick, Ct)).ShouldBeEmpty("approved only after it");
+        (await links.EndedLinksAsync(world.Beneficiary, decided, ended, Ct)).ShouldBeEmpty("another sign-in id's links");
+        (await links.EndedSignInIdsAsync(person, Ct)).ShouldBe([signIn]);
+    }
+
     /// <summary>Account reviews (DL-119) with the Account login; the gate reads <see cref="_reviewLinks"/>.</summary>
     private AccountReviewService Reviews(string actor, bool ownerIsAdmin = false)
     {
@@ -99,7 +193,9 @@ public sealed partial class RequestItemParityTests
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
 
-        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<EndedPersonLink>>(signInId == signIn ? [new(linkId, DateTimeOffset.MinValue, DateTimeOffset.MaxValue)] : []);
     }
 }

@@ -136,7 +136,7 @@ public sealed partial class RequestItemParityTests
     public async Task ACreatedAccountIsRecordedOnceVerifiedAndNeverOverAnother()
     {
         var world = await WorldAsync();
-        var created = new CreatedAccount(Guid.CreateVersion7(), world.Application, "Secondary", $"adm.{Guid.NewGuid():N}"[..18], $"CN=adm-{Guid.NewGuid():N},OU=Users,DC=corp,DC=test", world.Beneficiary);
+        var created = new CreatedAccount(Guid.CreateVersion7(), world.Application, "Secondary", $"adm.{Guid.NewGuid():N}"[..18], $"CN=adm-{Guid.NewGuid():N},OU=Users,DC=corp,DC=test", world.Beneficiary, DateTimeOffset.UtcNow.AddMinutes(-1));
         var correlation = ActivityTraceId.CreateRandom().ToHexString();
         Guid first;
         await using (var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning"))))
@@ -268,7 +268,8 @@ public sealed partial class RequestItemParityTests
         new(accounts,
             new AuditWriter(TestSupport.ProviderFor(db.Provider), clock ?? TimeProvider.System, new FixedActor("system:provisioning"), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
             clock ?? TimeProvider.System,
-            TestSupport.ProviderFor(db.Provider));
+            TestSupport.ProviderFor(db.Provider),
+            ReviewGate(accounts));
 
     private sealed class Targets(IProvisioningTarget? target) : IProvisioningTargets
     {

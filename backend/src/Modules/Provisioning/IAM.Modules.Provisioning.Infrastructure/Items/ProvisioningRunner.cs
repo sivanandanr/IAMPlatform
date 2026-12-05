@@ -332,9 +332,9 @@ public sealed partial class ProvisioningRunner(
             await RenewOrStopAsync(item, cancellationToken).ConfigureAwait(false);
             try
             {
-                // From the decided facts, never the runner's own row alone (DL-099).
+                // From the decided facts, never the runner's own row alone (DL-099); made from when the item was received (DL-119 h).
                 recorded = await accounts.RecordCreatedAsync(
-                    new CreatedAccount(item.Id, facts.ApplicationId!.Value, facts.NewAccountType, facts.AccountName!, plan[0].TargetId, facts.Beneficiary!),
+                    new CreatedAccount(item.Id, facts.ApplicationId!.Value, facts.NewAccountType, facts.AccountName!, plan[0].TargetId, facts.Beneficiary!, item.ReceivedAtUtc),
                     item.CorrelationId ?? MessageCorrelation.Current(),
                     cancellationToken).ConfigureAwait(false);
             }

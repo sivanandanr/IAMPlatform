@@ -2,6 +2,7 @@ using System.Globalization;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
 using IAM.Modules.Account.Application.Accounts;
+using IAM.Modules.Account.Contracts;
 using IAM.Modules.Account.Domain.Accounts;
 using IAM.Modules.Account.Infrastructure.Accounts;
 using IAM.Modules.Account.Infrastructure.Persistence;
@@ -9,6 +10,7 @@ using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Catalog.Contracts;
 using IAM.Modules.Identity.Contracts;
+using Microsoft.EntityFrameworkCore;
 using Shouldly;
 
 namespace IAM.Persistence.Tests.Parity;
@@ -41,8 +43,8 @@ public sealed class AccountParityTests(ParityDatabase db)
     public async Task TheMigrationAppliesOnce()
     {
         db.AccountFirstRunApplied[0].ShouldEndWith("_Accounts");
-        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 6 : 5, "SQL Server has the hyphen fix (DL-091)");
-        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountReviews");
+        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 7 : 6, "SQL Server has the hyphen fix (DL-091)");
+        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountMadeFrom");
         db.AccountSecondRunPending.ShouldBeEmpty();
         var tables = IsSqlServer
             ? "SELECT STRING_AGG(TABLE_NAME, ',') FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'account'"
@@ -388,6 +390,180 @@ public sealed class AccountParityTests(ParityDatabase db)
         }
     }
 
+    [Fact]
+    public async Task AnAccountRecordedAfterTheLinkEndedStillWaitsWhenItsMakingBeganBefore()
+    {
+        // DL-119 h: an item received while the link was in force, whose account is recorded only after the link ended.
+        var app = Guid.CreateVersion7();
+        var owner = NewName("hal");
+        var link = Guid.CreateVersion7();
+        var now = DateTimeOffset.UtcNow;
+        var account = await RecordCreatedAsync(app, owner, now.AddMinutes(-10));
+        var links = new EndedLinks(owner, (link, now.AddMinutes(-20), now.AddMinutes(-5)));
+        await using (var scope = Reviews(Admin, links))
+        {
+            (await scope.Gate.NeedsAsync(account, Ct)).ShouldBe([link], "its making began while the link was in force");
+        }
+
+        // Made only after the link ended: it is the sign-in id's own.
+        var later = await RecordCreatedAsync(app, owner, now.AddMinutes(-1));
+        await using (var scope = Reviews(Admin, links))
+        {
+            (await scope.Gate.NeedsReviewAsync(later, Ct)).ShouldBeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task TooManyAccountsOrLinksToJudgeCountsAsWaiting()
+    {
+        var app = Guid.CreateVersion7();
+        var owner = NewName("ivy");
+        var first = (await ApproveAsync((await ProposeAsync(app, "Primary", NewName("ivy"), owner)).Id)).AccountId!.Value;
+        var now = DateTimeOffset.UtcNow;
+
+        // More ended links answered than are judged one by one: waiting, even though none of these was in force when it was made.
+        var many = Enumerable.Range(0, IPersonLinks.EndedLinksLimit + 1).Select(_ => (Guid.CreateVersion7(), now.AddDays(-3), now.AddDays(-2))).ToArray();
+        await using (var scope = Reviews(Admin, new EndedLinks(owner, many) { Unfiltered = true }))
+        {
+            (await scope.Gate.NeedsReviewAsync(first, Ct)).ShouldBeTrue();
+            (await scope.Gate.AnyNeedsReviewAsync(app, owner, Ct)).ShouldBeTrue();
+        }
+
+        // 100 live accounts are judged; the 101st makes the owner count as waiting.
+        for (var i = 1; i < 100; i++)
+        {
+            await ApproveAsync((await ProposeAsync(app, "Secondary", NewName("ivy"), owner)).Id);
+        }
+
+        await using (var scope = Reviews(Admin, new EndedLinks(owner)))
+        {
+            (await scope.Gate.AnyNeedsReviewAsync(app, owner, Ct)).ShouldBeFalse();
+        }
+
+        await ApproveAsync((await ProposeAsync(app, "Secondary", NewName("ivy"), owner)).Id);
+        await using (var scope = Reviews(Admin, new EndedLinks(owner)))
+        {
+            (await scope.Gate.AnyNeedsReviewAsync(app, owner, Ct)).ShouldBeTrue("more than 100 accounts are not judged one by one");
+        }
+    }
+
+    [Fact]
+    public async Task TheDatabaseKeepsWhenACreatedAccountsMakingBegan()
+    {
+        var app = Guid.CreateVersion7();
+        var owner = NewName("jo");
+        var account = await RecordCreatedAsync(app, owner, DateTimeOffset.UtcNow.AddMinutes(-1));
+        foreach (var login in Logins)
+        {
+            foreach (var sql in new[]
+            {
+                CreatedInsert(app, owner, "NULL"),
+                CreatedInsert(app, owner, "'2999-01-01T00:00:00+00:00'"),
+                $"UPDATE {Table("Account")} SET {Col("MadeFromUtc")} = '2026-12-05T00:00:00+00:00' WHERE {Col("Id")} = '{account}'",
+                $"UPDATE {Table("Account")} SET {Col("MadeFromUtc")} = NULL WHERE {Col("Id")} = '{account}'",
+                $"UPDATE {Table("Account")} SET {Col("CreatedAtUtc")} = '2000-01-01T00:00:00+00:00' WHERE {Col("Id")} = '{account}'",
+            })
+            {
+                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, sql, Ct), sql)).Message.ShouldMatch("DL-119 h", sql);
+            }
+
+            if (IsSqlServer)
+            {
+                // One MERGE that updates a row and inserts another: SQL Server fires the insert checks for the inserted row too.
+                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, Merge(account, app, owner, "NULL", delete: false), Ct))).Message.ShouldMatch("DL-119 h");
+            }
+        }
+
+        if (IsSqlServer)
+        {
+            // A MERGE that deletes a row while inserting another is still a delete (the owner login, which may delete, is refused too).
+            (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.MigratorConnectionString, Merge(account, app, owner, "'2026-12-04T00:00:00+00:00'", delete: true), Ct))).Message.ShouldMatch("DL-089");
+        }
+
+        // The same forged shape with a start time no later than its record time is accepted: the refusals above are the start time's.
+        await db.ExecuteAsync(db.AccountAppConnectionString, CreatedInsert(app, owner, "'2026-12-04T00:00:00+00:00'"), Ct);
+    }
+
+    [Fact]
+    public async Task APersonGetsNoPrimaryByLinkOrRecordWhileAnAccountOfTheirOldSignInIdWaits()
+    {
+        // DL-119 h: the person's old sign-in id has an account made under its since-ended link; the person is now linked to their own.
+        var app = Guid.CreateVersion7();
+        var old = NewName("kim");
+        var own = NewName("kim");
+        await ApproveAsync((await ProposeAsync(app, "Primary", NewName("kim"), old)).Id);
+        var now = DateTimeOffset.UtcNow;
+        var links = new EndedLinks(old, (Guid.CreateVersion7(), now.AddDays(-1), now.AddDays(1))) { Person = Guid.CreateVersion7(), LinkedNow = own };
+
+        // No Primary for them by a link request, at proposal or at approval.
+        var name = NewName("kim");
+        await using (var scope = Service(Admin, links: links))
+        {
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ProposeLinkAsync(app, "Primary", name, "CN=" + name, own, "Matches HR", Ct)))
+                .Refusal.ShouldBe(AccountRefusal.PersonAccountNeedsReview);
+        }
+
+        var proposed = await ProposeAsync(app, "Primary", name, own);
+        await using (var scope = Service(Checker, links: links))
+        {
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ApproveLinkAsync(proposed.Id, "Checked", Ct)))
+                .Refusal.ShouldBe(AccountRefusal.PersonAccountNeedsReview);
+        }
+
+        // Nor by provisioning: checked again just before the account is recorded.
+        (await Should.ThrowAsync<AccountNotRecordedException>(() => RecordCreatedAsync(app, own, now.AddMinutes(-1), "Primary", links))).Code.ShouldBe("AccountNeedsReview");
+
+        // A Secondary is not a second Primary; and nothing waits for someone with no ended link.
+        await RecordCreatedAsync(app, own, now.AddMinutes(-1), "Secondary", links);
+        await RecordCreatedAsync(app, NewName("lee"), now.AddMinutes(-1), "Primary", links);
+    }
+
+    [Fact]
+    public async Task ACreatedAccountNeedsAStartTimeAndOneAheadOfTheClockIsTakenAsNow()
+    {
+        var app = Guid.CreateVersion7();
+        (await Should.ThrowAsync<AccountNotRecordedException>(() => RecordCreatedAsync(app, NewName("max"), null))).Code.ShouldBe("InvalidAccount");
+
+        // A node whose clock runs ahead received the item: the account is still recorded, its start no later than its record.
+        var account = await RecordCreatedAsync(app, NewName("max"), DateTimeOffset.UtcNow.AddHours(1));
+        await using var context = Context(Admin);
+        var times = await context.Accounts.AsNoTracking().Where(a => a.Id == account)
+            .Select(a => new { a.MadeFromUtc, Created = EF.Property<DateTimeOffset>(a, AuditColumns.CreatedAtUtc) }).SingleAsync(Ct);
+        times.MadeFromUtc.ShouldNotBeNull();
+        times.MadeFromUtc!.Value.ShouldBeLessThanOrEqualTo(times.Created);
+    }
+
+    private string Merge(Guid existing, Guid app, string owner, string madeFrom, bool delete)
+    {
+        string[] columns = ["Id", "ApplicationId", "Type", "Name", "NameKey", "TargetId", "TargetIdKey", "Owner", "Status", "Origin", "ProvisioningItemId", "Verified", "MadeFromUtc", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
+        var name = NewName("merged");
+        var values = $"s.[Id], '{app}', 'Secondary', '{name}', '{name}', 'CN={name}', 'cn={name}', '{owner}', 'Active', 'Created', '{Guid.CreateVersion7()}', 1, {madeFrom}, '2026-12-05T00:00:00+00:00', 't', '2026-12-05T00:00:00+00:00', 't', 1";
+        var matched = delete ? "DELETE" : "UPDATE SET t.[ModifiedBy] = 'merge'";
+        return $"MERGE [account].[Account] AS t USING (VALUES ('{existing}'), ('{Guid.CreateVersion7()}')) AS s([Id]) ON t.[Id] = s.[Id] "
+            + $"WHEN MATCHED THEN {matched} WHEN NOT MATCHED THEN INSERT ({string.Join(", ", columns.Select(Col))}) VALUES ({values});";
+    }
+
+    /// <summary>Records an account provisioning created (DL-094), its making begun at <paramref name="madeFrom"/>.</summary>
+    private async Task<Guid> RecordCreatedAsync(Guid app, string owner, DateTimeOffset? madeFrom, string type = "Secondary", IPersonLinks? links = null)
+    {
+        await using var context = Context("system:provisioning");
+        var recorder = new AccountProvisioningService(context,
+            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:provisioning"), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(context, links ?? new EndedLinks("nobody")));
+        var name = NewName("made");
+        return await recorder.RecordCreatedAsync(
+            new CreatedAccount(Guid.CreateVersion7(), app, type, name, $"CN={name},OU=Users,DC=corp,DC=test", owner, madeFrom),
+            System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString(), Ct);
+    }
+
+    private string CreatedInsert(Guid app, string owner, string madeFrom)
+    {
+        string[] columns = ["Id", "ApplicationId", "Type", "Name", "NameKey", "TargetId", "TargetIdKey", "Owner", "Status", "Origin", "ProvisioningItemId", "Verified", "MadeFromUtc", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
+        var name = NewName("forged");
+        var verified = IsSqlServer ? "1" : "TRUE";
+        return $"INSERT INTO {Table("Account")} ({string.Join(", ", columns.Select(Col))}) VALUES ('{Guid.CreateVersion7()}', '{app}', 'Secondary', '{name}', '{name}', 'CN={name}', 'cn={name}', '{owner}', 'Active', 'Created', '{Guid.CreateVersion7()}', {verified}, {madeFrom}, '2026-12-05T00:00:00+00:00', 't', '2026-12-05T00:00:00+00:00', 't', 1)";
+    }
+
     private string ReviewInsert(Guid account, Guid link, string owner, string maker, string state, string? checker)
     {
         string[] columns = ["Id", "AccountId", "LinkId", "Owner", "Maker", "Reason", "ProposedAtUtc", "State", "Checker", "DecidedAtUtc", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
@@ -417,7 +593,12 @@ public sealed class AccountParityTests(ParityDatabase db)
     /// <summary>One sign-in id's ended links, each with the time it was in force (DL-119).</summary>
     private sealed class EndedLinks(string signIn, params (Guid Id, DateTimeOffset From, DateTimeOffset To)[] ended) : IPersonLinks
     {
-        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+        /// <summary>The HR person the ended links belonged to, now linked to <see cref="LinkedNow"/> (DL-119 h).</summary>
+        public Guid? Person { get; init; }
+
+        public string? LinkedNow { get; init; }
+
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult(signInId == LinkedNow ? Person : null);
 
         public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
@@ -429,8 +610,13 @@ public sealed class AccountParityTests(ParityDatabase db)
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
 
-        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<EndedPersonLink>>(signInId == signIn ? [.. ended.Select(e => new EndedPersonLink(e.Id, e.From, e.To))] : []);
+        public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(personId == Person ? [signIn] : []);
+
+        /// <summary>Answers every link whatever the time asked about, as a query that hit its limit would.</summary>
+        public bool Unfiltered { get; init; }
+
+        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<EndedPersonLink>>(signInId == signIn ? [.. ended.Where(e => Unfiltered || (e.From <= toUtc && e.To > fromUtc)).Select(e => new EndedPersonLink(e.Id, e.From, e.To))] : []);
     }
 
     private static readonly IReadOnlyList<NamePartText?> FirstDotLast =
@@ -482,13 +668,14 @@ public sealed class AccountParityTests(ParityDatabase db)
     private AccountDbContext Context(string actor) =>
         TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
 
-    private Scope Service(string actor, FakePermissions? permissions = null)
+    private Scope Service(string actor, FakePermissions? permissions = null, IPersonLinks? links = null)
     {
         var context = Context(actor);
         var writer = new AuditWriter(
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new Scope(context, new AccountAdministrationService(
-            context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions ?? DefaultPermissions, new FakeApplications(), new FakeAttributes()));
+            context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions ?? DefaultPermissions, new FakeApplications(), new FakeAttributes(),
+            new AccountReviewGate(context, links ?? new EndedLinks("nobody"))));
     }
 
     /// <summary>Every application is active except <see cref="InactiveApp"/>.</summary>

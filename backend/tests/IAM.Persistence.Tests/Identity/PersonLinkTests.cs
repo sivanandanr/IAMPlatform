@@ -161,7 +161,9 @@ public sealed class PersonLinkTests
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
 
-        public Task<IReadOnlyList<IAM.Modules.Identity.Contracts.EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<IReadOnlyList<IAM.Modules.Identity.Contracts.EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<IAM.Modules.Identity.Contracts.EndedPersonLink>>([]);
     }
 

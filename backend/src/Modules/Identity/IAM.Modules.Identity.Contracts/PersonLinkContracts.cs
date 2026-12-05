@@ -30,10 +30,21 @@ public interface IPersonLinks
     Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The ended links of a sign-in id, each with the time it was in force (DL-119): an account the sign-in id got while one of them was
-    /// in force needs a two-person review. Includes links of people later anonymised; at most 20, newest first.
+    /// The ended links of a sign-in id that were in force at any time from <paramref name="fromUtc"/> to <paramref name="toUtc"/>, each
+    /// with the time it was in force (DL-119): an account the sign-in id was getting while one of them was in force needs a two-person
+    /// review. Includes links of people later anonymised. At most <see cref="EndedLinksLimit"/> plus one, oldest first: one more than the
+    /// limit means there were too many to judge, which the caller treats as waiting (fails closed).
     /// </summary>
-    Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The sign-in ids the person was linked to by a link that has since ended (DL-119 h), including when the person was anonymised. At
+    /// most <see cref="EndedLinksLimit"/> plus one: one more than the limit means too many to judge (fails closed).
+    /// </summary>
+    Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken);
+
+    /// <summary>How many ended links or sign-in ids are judged one by one; more is treated as waiting (DL-119 h).</summary>
+    const int EndedLinksLimit = 50;
 }
 
 /// <summary>An ended link of a sign-in id: which link, and from its approval until its end.</summary>

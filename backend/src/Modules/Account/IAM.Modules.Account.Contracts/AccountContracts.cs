@@ -45,7 +45,7 @@ public interface IAccountNaming
 /// An account provisioning created and the target confirmed (DL-094): who it belongs to, its type and name, and the target's own
 /// identifier. The provisioning item that created it identifies it, so recording it again changes nothing.
 /// </summary>
-public sealed record CreatedAccount(Guid ProvisioningItemId, Guid ApplicationId, string Type, string Name, string TargetId, string Owner)
+public sealed record CreatedAccount(Guid ProvisioningItemId, Guid ApplicationId, string Type, string Name, string TargetId, string Owner, DateTimeOffset? MadeFromUtc = null)
 {
     /// <summary>The ids only: logging this object must not expose a person or a login.</summary>
     public override string ToString() => $"{nameof(CreatedAccount)} {ProvisioningItemId}";
@@ -86,6 +86,15 @@ public interface IAccountReviewGate
     /// <summary>Whether the account needs a review: made while an ended link of its owner was in force, and not yet cleared for it.</summary>
     Task<bool> NeedsReviewAsync(Guid accountId, CancellationToken cancellationToken);
 
-    /// <summary>Whether any live account of the owner in the application needs a review (DL-119).</summary>
+    /// <summary>Whether any live account of the owner in the application needs a review (DL-119); more than 100 counts as waiting.</summary>
     Task<bool> AnyNeedsReviewAsync(Guid applicationId, string owner, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether, in the application, an account of a sign-in id the person was once linked to still waits for a review (DL-119 h): if so
+    /// no new Primary account is made for them, by birthright or by request, so they never hold two. Too many to judge counts as waiting.
+    /// </summary>
+    Task<bool> PersonAccountWaitsAsync(Guid applicationId, Guid personId, CancellationToken cancellationToken);
+
+    /// <summary>The same for the person the sign-in id is linked to now; false when it is linked to no one.</summary>
+    Task<bool> LinkedAccountWaitsAsync(Guid applicationId, string signInId, CancellationToken cancellationToken);
 }

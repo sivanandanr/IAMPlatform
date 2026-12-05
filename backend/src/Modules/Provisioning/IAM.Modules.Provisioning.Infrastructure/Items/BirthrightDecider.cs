@@ -140,15 +140,9 @@ public sealed class BirthrightDecider(
             return Blocked(BlockReason.AccountNeedsReview, null, match.EvidenceJson);
         }
 
-        if (existing is null)
+        if (existing is null && await reviews.PersonAccountWaitsAsync(entitlement.ApplicationId, person.PersonId, cancellationToken).ConfigureAwait(false))
         {
-            foreach (var window in await links.LinkHistoryAsync(person.PersonId, cancellationToken).ConfigureAwait(false))
-            {
-                if (window.ToUtc is not null && await reviews.AnyNeedsReviewAsync(entitlement.ApplicationId, window.SignInId, cancellationToken).ConfigureAwait(false))
-                {
-                    return Blocked(BlockReason.AccountNeedsReview, null, match.EvidenceJson);
-                }
-            }
+            return Blocked(BlockReason.AccountNeedsReview, null, match.EvidenceJson);
         }
 
         var owner = existing?.Owner ?? (heldOwner is not null && owners.Contains(heldOwner, StringComparer.Ordinal) ? heldOwner : owners[0]);

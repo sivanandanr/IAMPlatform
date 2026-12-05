@@ -53,10 +53,16 @@ public sealed class Account
     public bool Verified { get; private set; }
 
     /// <summary>
+    /// For an account provisioning created, when the item that made it was received (DL-119 h): the account was being made from then
+    /// until it was recorded, so a person link in force at any time in between makes it wait for a review. Null for a linked account.
+    /// </summary>
+    public DateTimeOffset? MadeFromUtc { get; private set; }
+
+    /// <summary>
     /// Records an account provisioning created, once the target confirmed it (DL-094): active and verified, from the
     /// provisioning item that created it. The values are checked as a link's are.
     /// </summary>
-    public static Account FromProvisioning(Guid provisioningItemId, Guid applicationId, AccountType type, string name, string targetId, string owner)
+    public static Account FromProvisioning(Guid provisioningItemId, Guid applicationId, AccountType type, string name, string targetId, string owner, DateTimeOffset? madeFromUtc = null)
     {
         if (provisioningItemId == Guid.Empty || applicationId == Guid.Empty)
         {
@@ -81,6 +87,7 @@ public sealed class Account
             Origin = AccountOrigin.Created,
             ProvisioningItemId = provisioningItemId,
             Verified = true,
+            MadeFromUtc = madeFromUtc,
         };
     }
 

@@ -191,6 +191,13 @@ public sealed class ProvisioningDecider(
             return Correlated(ProvisioningPlanner.ForExistingAccount(itemId, actions, details, account.TargetId, entitlement.TechnicalName, binding, now), item);
         }
 
+        // DL-119 h: no new Primary while an account of a sign-in id the beneficiary's person was once linked to waits for its review.
+        if (item.NewAccountType == "Primary"
+            && await reviews.LinkedAccountWaitsAsync(item.ApplicationId, item.Beneficiary, cancellationToken).ConfigureAwait(false))
+        {
+            return Blocked(BlockReason.AccountNeedsReview);
+        }
+
         // A name a level gave that no completion recorded (an approval completed before DL-099) never falls back to the
         // proposal (DL-100).
         if (approvedName is null && item.NameGiven)

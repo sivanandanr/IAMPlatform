@@ -4,6 +4,7 @@ using IAM.BuildingBlocks.Abstractions.SecondPerson;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
 using IAM.Modules.Account.Application.Accounts;
+using IAM.Modules.Account.Contracts;
 using IAM.Modules.Account.Domain.Accounts;
 using IAM.Modules.Account.Domain.Naming;
 using IAM.Modules.Account.Infrastructure.Persistence;
@@ -58,7 +59,8 @@ public sealed class AccountAdministrationService(
     IAuditActorAccessor actorAccessor,
     IPermissionEvaluator permissions,
     IApplicationApproverDirectory applications,
-    IAttributeCatalog attributes) : IAccountAdministration
+    IAttributeCatalog attributes,
+    IAccountReviewGate reviews) : IAccountAdministration
 {
     private const string ProposedState = nameof(SecondPersonState.Proposed);
     private const int MaxListed = 500;
@@ -445,6 +447,13 @@ public sealed class AccountAdministrationService(
             && await live.AnyAsync(a => a.Type == AccountType.Primary && a.Owner == request.Owner, cancellationToken).ConfigureAwait(false))
         {
             throw new AccountRefusedException(AccountRefusal.PrimaryExists);
+        }
+
+        // DL-119 h: no Primary is recorded for a person, by link either, while an account of a sign-in id they were once linked to waits.
+        if (request.Type == AccountType.Primary
+            && await reviews.LinkedAccountWaitsAsync(request.ApplicationId, request.Owner, cancellationToken).ConfigureAwait(false))
+        {
+            throw new AccountRefusedException(AccountRefusal.PersonAccountNeedsReview);
         }
 
         var key = AccountRules.NameKey(request.Name);
