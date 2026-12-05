@@ -439,20 +439,29 @@ public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
         return found.Count == 1 ? found[0] : null;
     }
 
-    public async Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken)
     {
         if (!SignInIds.IsSignInId(signInId))
         {
             return [];
         }
 
+        // In force at some time in [fromUtc, toUtc]: approved by its end and ended after its start. Filtered in the query, so an account
+        // made long ago is judged against its own links however many came later (DL-119 h).
         var found = await db.PersonLinkRequests.AsNoTracking()
-            .Where(l => l.SignInId == signInId && l.State == ApprovedState && l.DecidedAtUtc != null && l.EndedAtUtc != null)
-            .OrderByDescending(l => l.EndedAtUtc).ThenByDescending(l => l.Id)
+            .Where(l => l.SignInId == signInId && l.State == ApprovedState && l.DecidedAtUtc != null && l.EndedAtUtc != null
+                && l.DecidedAtUtc <= toUtc && l.EndedAtUtc > fromUtc)
+            .OrderBy(l => l.DecidedAtUtc).ThenBy(l => l.Id)
             .Select(l => new { l.Id, From = l.DecidedAtUtc!.Value, To = l.EndedAtUtc!.Value })
-            .Take(20).ToListAsync(cancellationToken).ConfigureAwait(false);
+            .Take(IPersonLinks.EndedLinksLimit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
         return [.. found.Select(l => new EndedPersonLink(l.Id, l.From, l.To))];
     }
+
+    public async Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) =>
+        await db.PersonLinkRequests.AsNoTracking()
+            .Where(l => l.PersonId == personId && l.State == ApprovedState && l.DecidedAtUtc != null && l.EndedAtUtc != null)
+            .Select(l => l.SignInId).Distinct().OrderBy(s => s)
+            .Take(IPersonLinks.EndedLinksLimit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
 
     public async Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) =>
         !await db.PersonLinkRequests.AsNoTracking()

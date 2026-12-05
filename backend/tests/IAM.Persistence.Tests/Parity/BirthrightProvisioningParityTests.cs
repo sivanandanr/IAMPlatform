@@ -160,7 +160,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
             i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.AccountNeedsReview)), i => i.Basis.ShouldBe(ProvisioningBasis.Birthright));
 
         // One account admin proposes and another approves: the account is cleared for the sign-in id's real owner.
-        var linkId = (await world.EndedLinksAsync(signIn, Ct)).ShouldHaveSingleItem().LinkId;
+        var linkId = (await world.EndedLinksAsync(signIn, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, Ct)).ShouldHaveSingleItem().LinkId;
         Guid reviewId;
         await using (var accounts = ReviewContext("acct-admin"))
         {
@@ -278,8 +278,8 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         await using var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(Actor)));
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var runner = new ProvisioningRunner(
-            context, Writer(), new AuditTrail(audit), TimeProvider.System, new Targets(new ConnectorTarget(world.Mock)), Recorder(accounts), new AccountDirectory(accounts),
-            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, new AccountReviewGate(accounts, world), Birthright(world, accounts)),
+            context, Writer(), new AuditTrail(audit), TimeProvider.System, new Targets(new ConnectorTarget(world.Mock)), Recorder(world, accounts), new AccountDirectory(accounts),
+            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(world, accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, new AccountReviewGate(accounts, world), Birthright(world, accounts)),
             new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
             TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
         return await runner.RunItemAsync(itemId, Ct);
@@ -288,11 +288,11 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private BirthrightDecider Decider(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => Birthright(world, accounts);
 
     private BirthrightDecider Birthright(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
-        new(world, world, world, world, new AccountDirectory(accounts), Recorder(accounts), world, new ConnectorBindings([world.Binding]), world, world, new AccountReviewGate(accounts, world));
+        new(world, world, world, world, new AccountDirectory(accounts), Recorder(world, accounts), world, new ConnectorBindings([world.Binding]), world, world, new AccountReviewGate(accounts, world));
 
-    private AccountProvisioningService Recorder(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
+    private AccountProvisioningService Recorder(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
         new(accounts, new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
-            TimeProvider.System, TestSupport.ProviderFor(db.Provider));
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(accounts, world));
 
     private AuditWriter Writer() =>
         new(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
@@ -472,9 +472,12 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(_ended.TryGetValue(signInId, out var at) ? at : null);
 
-        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<EndedPersonLink>>([.. _history.Where(h => h.SignIn == signInId && _ended.ContainsKey(signInId))
-                .Select(h => new EndedPersonLink(_linkIds[signInId], h.From, _ended[signInId]))]);
+                .Select(h => new EndedPersonLink(_linkIds[signInId], h.From, _ended[signInId])).Where(l => l.FromUtc <= toUtc && l.ToUtc > fromUtc)]);
+
+        public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>([.. _history.Where(h => h.Person == personId && _ended.ContainsKey(h.SignIn)).Select(h => h.SignIn).Distinct()]);
 
         Task<PersonRecord?> IPersonDirectory.FindAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_people.GetValueOrDefault(personId));
 

@@ -10,6 +10,7 @@ using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Identity.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using AccountEntity = IAM.Modules.Account.Domain.Accounts.Account;
 
 namespace IAM.Modules.Account.Infrastructure.Accounts;
 
@@ -33,25 +34,33 @@ public static class AccountReviewAuditActions
 public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links) : IAccountReviewGate
 {
     private const string ApprovedState = nameof(SecondPersonState.Approved);
+    private const int AccountsLimit = 100;
 
-    public async Task<bool> NeedsReviewAsync(Guid accountId, CancellationToken cancellationToken) =>
-        (await NeedsAsync(accountId, cancellationToken).ConfigureAwait(false)).Count > 0;
+    public async Task<bool> NeedsReviewAsync(Guid accountId, CancellationToken cancellationToken)
+    {
+        var judged = await JudgeAsync(db.Accounts.AsNoTracking().Where(a => a.Id == accountId), cancellationToken).ConfigureAwait(false);
+        return judged.TooMany || judged.Waiting.Count > 0;
+    }
 
     public async Task<bool> AnyNeedsReviewAsync(Guid applicationId, string owner, CancellationToken cancellationToken)
     {
-        var accounts = await db.Accounts.AsNoTracking()
-            .Where(a => a.ApplicationId == applicationId && a.Owner == owner && a.Status != AccountStatus.Closed)
-            .Select(a => a.Id).Take(101).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var judged = await JudgeAsync(
+            db.Accounts.AsNoTracking().Where(a => a.ApplicationId == applicationId && a.Owner == owner && a.Status != AccountStatus.Closed),
+            cancellationToken).ConfigureAwait(false);
+        return judged.TooMany || judged.Waiting.Count > 0;
+    }
 
-        // Too many to judge one by one: treated as waiting, so a new account is never made beside one that was not checked.
-        if (accounts.Count > 100)
+    public async Task<bool> PersonAccountWaitsAsync(Guid applicationId, Guid personId, CancellationToken cancellationToken)
+    {
+        var signIns = await links.EndedSignInIdsAsync(personId, cancellationToken).ConfigureAwait(false);
+        if (signIns.Count > IPersonLinks.EndedLinksLimit)
         {
             return true;
         }
 
-        foreach (var id in accounts)
+        foreach (var signIn in signIns)
         {
-            if (await NeedsReviewAsync(id, cancellationToken).ConfigureAwait(false))
+            if (await AnyNeedsReviewAsync(applicationId, signIn, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }
@@ -60,31 +69,72 @@ public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links) :
         return false;
     }
 
-    /// <summary>The ended links the account still needs a review for, oldest first.</summary>
-    public async Task<IReadOnlyList<Guid>> NeedsAsync(Guid accountId, CancellationToken cancellationToken)
+    public async Task<bool> LinkedAccountWaitsAsync(Guid applicationId, string signInId, CancellationToken cancellationToken) =>
+        await links.FindPersonAsync(signInId, cancellationToken).ConfigureAwait(false) is { } personId
+        && await PersonAccountWaitsAsync(applicationId, personId, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>
+    /// The ended links the account still needs a review for, oldest first; empty for an unknown account. When there were too many
+    /// links to judge the account still waits (<see cref="NeedsReviewAsync"/>), though no review can clear it.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> NeedsAsync(Guid accountId, CancellationToken cancellationToken) =>
+        (await JudgeAsync(db.Accounts.AsNoTracking().Where(a => a.Id == accountId), cancellationToken).ConfigureAwait(false))
+            .Waiting.GetValueOrDefault(accountId) ?? [];
+
+    /// <summary>
+    /// Judges up to 100 accounts of one owner with three queries (DL-119 h): the accounts, the owner's ended links in force at any time
+    /// while one of them was being made, and the approved reviews. An account was being made from when its provisioning item was received
+    /// (or, for a linked account, when it was recorded) until it was recorded. More than 100 accounts, or too many links, fails closed.
+    /// </summary>
+    private async Task<Judged> JudgeAsync(IQueryable<AccountEntity> query, CancellationToken cancellationToken)
     {
-        var account = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId)
-            .Select(a => new { a.Owner, Created = EF.Property<DateTimeOffset>(a, AuditColumns.CreatedAtUtc) })
-            .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
-        if (account is null)
+        var accounts = await query
+            .Select(a => new { a.Id, a.Owner, a.MadeFromUtc, Created = EF.Property<DateTimeOffset>(a, AuditColumns.CreatedAtUtc) })
+            .OrderBy(a => a.Id).Take(AccountsLimit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (accounts.Count > AccountsLimit)
         {
-            return [];
+            return new Judged(true, []);
         }
 
-        // An HR person's own accounts (person:<id>) belong to them whatever their links; only a sign-in id's accounts are judged.
-        var ended = (await links.EndedLinksAsync(account.Owner, cancellationToken).ConfigureAwait(false))
-            .Where(l => account.Created >= l.FromUtc && account.Created < l.ToUtc).ToList();
-        if (ended.Count == 0)
+        var waiting = new Dictionary<Guid, IReadOnlyList<Guid>>();
+        foreach (var owner in accounts.GroupBy(a => a.Owner, StringComparer.Ordinal))
         {
-            return [];
+            // An HR person's own accounts (person:<id>) belong to them whatever their links: the query answers none for them.
+            var from = owner.Min(a => a.MadeFromUtc is { } made && made < a.Created ? made : a.Created);
+            var to = owner.Max(a => a.Created);
+            var ended = await links.EndedLinksAsync(owner.Key, from, to, cancellationToken).ConfigureAwait(false);
+            if (ended.Count > IPersonLinks.EndedLinksLimit)
+            {
+                return new Judged(true, []);
+            }
+
+            if (ended.Count == 0)
+            {
+                continue;
+            }
+
+            var ids = owner.Select(a => a.Id).ToList();
+            var cleared = (await db.Reviews.AsNoTracking()
+                    .Where(r => ids.Contains(r.AccountId) && r.State == ApprovedState)
+                    .Select(r => new { r.AccountId, r.LinkId }).ToListAsync(cancellationToken).ConfigureAwait(false))
+                .Select(r => (r.AccountId, r.LinkId)).ToHashSet();
+            foreach (var account in owner)
+            {
+                var made = account.MadeFromUtc is { } start && start < account.Created ? start : account.Created;
+                var needed = ended
+                    .Where(l => made < l.ToUtc && account.Created >= l.FromUtc && !cleared.Contains((account.Id, l.LinkId)))
+                    .OrderBy(l => l.FromUtc).Select(l => l.LinkId).ToList();
+                if (needed.Count > 0)
+                {
+                    waiting[account.Id] = needed;
+                }
+            }
         }
 
-        var linkIds = ended.Select(l => l.LinkId).ToList();
-        var cleared = await db.Reviews.AsNoTracking()
-            .Where(r => r.AccountId == accountId && r.State == ApprovedState && linkIds.Contains(r.LinkId))
-            .Select(r => r.LinkId).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return [.. ended.OrderBy(l => l.FromUtc).Select(l => l.LinkId).Where(id => !cleared.Contains(id))];
+        return new Judged(false, waiting);
     }
+
+    private sealed record Judged(bool TooMany, Dictionary<Guid, IReadOnlyList<Guid>> Waiting);
 }
 
 /// <summary>

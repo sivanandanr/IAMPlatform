@@ -85,6 +85,9 @@ public enum AccountRefusal
     /// <summary>The account doesn't need a review for that link (DL-119): it wasn't made under it while it was in force, or the link
     /// hasn't ended, or it is already cleared.</summary>
     ReviewNotNeeded = 19,
+
+    /// <summary>A new Primary for a person while an account of a sign-in id they were once linked to waits for its review (DL-119 h).</summary>
+    PersonAccountNeedsReview = 20,
 }
 
 /// <summary>An account change was refused by a rule (see <see cref="AccountRefusal"/>).</summary>

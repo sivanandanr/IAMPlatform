@@ -48,6 +48,11 @@ namespace IAM.Persistence.PostgreSql.Migrations.Account
                         .HasColumnType("uuid")
                         .HasColumnName("link_request_id");
 
+                    b.Property<DateTimeOffset?>("MadeFromUtc")
+                        .HasPrecision(6)
+                        .HasColumnType("timestamp(6) with time zone")
+                        .HasColumnName("made_from_utc");
+
                     b.Property<DateTimeOffset>("ModifiedAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("timestamp(6) with time zone")
@@ -148,6 +153,8 @@ namespace IAM.Persistence.PostgreSql.Migrations.Account
                     b.ToTable("account", "account", t =>
                         {
                             t.HasTrigger("tr_account_guarded");
+
+                            t.HasTrigger("tr_account_made_from");
 
                             t.HasCheckConstraint("ck_account_name_code", "\"name\" <> '' AND \"name\" = btrim(\"name\")");
 

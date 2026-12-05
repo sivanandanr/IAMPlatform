@@ -17,7 +17,7 @@ namespace IAM.Modules.Account.Infrastructure.Accounts;
 /// transaction with the request's correlation id. No permission check: the caller is the provisioning module acting on a
 /// verified, authorised approval.
 /// </summary>
-public sealed class AccountProvisioningService(AccountDbContext db, IAuditWriter audit, TimeProvider clock, IIamDatabaseProvider provider) : IAccountProvisioning
+public sealed class AccountProvisioningService(AccountDbContext db, IAuditWriter audit, TimeProvider clock, IIamDatabaseProvider provider, IAccountReviewGate reviews) : IAccountProvisioning
 {
     public const string Created = "account.account.created";
     public const string Target = "account.account";
@@ -49,6 +49,16 @@ public sealed class AccountProvisioningService(AccountDbContext db, IAuditWriter
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(correlationId);
+
+        // When its making began is required to record it (DL-119 h): without it a link ended part way through could go unseen.
+        if (account.MadeFromUtc is not { } madeFrom)
+        {
+            throw new AccountNotRecordedException("InvalidAccount");
+        }
+
+        // No later than now, so a clock ahead on the node that received the item never makes the record fail (DL-119 h).
+        var now = UtcMicrosecondConverter.TruncateToMicroseconds(clock.GetUtcNow());
+        account = account with { MadeFromUtc = madeFrom < now ? madeFrom : now };
         var created = Build(account);
         if (await db.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.ProvisioningItemId == account.ProvisioningItemId, cancellationToken).ConfigureAwait(false) is { } existing)
         {
@@ -58,6 +68,14 @@ public sealed class AccountProvisioningService(AccountDbContext db, IAuditWriter
         if (await RefusalAsync(created, cancellationToken).ConfigureAwait(false) is { } refusal)
         {
             throw new AccountNotRecordedException(refusal);
+        }
+
+        // DL-119 h: checked again just before a Primary is recorded, so an old account recorded while this one was being made still
+        // stops it; the runner then takes the access away on the target.
+        if (created.Type == AccountType.Primary
+            && await reviews.LinkedAccountWaitsAsync(created.ApplicationId, created.Owner, cancellationToken).ConfigureAwait(false))
+        {
+            throw new AccountNotRecordedException("AccountNeedsReview");
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -116,7 +134,7 @@ public sealed class AccountProvisioningService(AccountDbContext db, IAuditWriter
 
         try
         {
-            return AccountEntity.FromProvisioning(account.ProvisioningItemId, account.ApplicationId, Enum.Parse<AccountType>(account.Type), account.Name, account.TargetId, account.Owner);
+            return AccountEntity.FromProvisioning(account.ProvisioningItemId, account.ApplicationId, Enum.Parse<AccountType>(account.Type), account.Name, account.TargetId, account.Owner, account.MadeFromUtc);
         }
         catch (AccountRejectedException)
         {

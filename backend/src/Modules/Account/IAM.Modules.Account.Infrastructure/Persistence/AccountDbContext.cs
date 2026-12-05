@@ -33,7 +33,11 @@ public sealed class AccountDbContext(DbContextOptions<AccountDbContext> options)
     protected override void ConfigureModel(ModelBuilder modelBuilder)
     {
         var account = modelBuilder.Entity<AccountEntity>();
-        account.ToTable("Account", t => t.HasTrigger("TR_Account_Guarded"));
+        account.ToTable("Account", t =>
+        {
+            t.HasTrigger("TR_Account_Guarded");
+            t.HasTrigger("TR_Account_MadeFrom");
+        });
         account.HasKey(x => x.Id);
         account.Property(x => x.Type).HasConversion<string>().IsRequired().IsCode(16);
         account.Property(x => x.Name).IsRequired().IsCode(AccountRules.NameMaxLength);

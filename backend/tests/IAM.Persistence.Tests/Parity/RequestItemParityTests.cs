@@ -499,7 +499,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new AccountScope(
-            new AccountAdministrationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions, new ApplicationApproverDirectory(catalog), new NoAttributes()),
+            new AccountAdministrationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions, new ApplicationApproverDirectory(catalog), new NoAttributes(), ReviewGate(context)),
             context, catalog);
     }
 

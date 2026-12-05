@@ -338,6 +338,12 @@ public sealed class RequestItemService(
             throw new RequestRefusedException(RequestRefusal.PrimaryExists);
         }
 
+        // DL-119 h: no new Primary while an account of a sign-in id the beneficiary's person was once linked to waits for its review.
+        if (type == "Primary" && await reviews.LinkedAccountWaitsAsync(entitlement.ApplicationId, item.Beneficiary, cancellationToken).ConfigureAwait(false))
+        {
+            throw new RequestRefusedException(RequestRefusal.AccountNeedsReview);
+        }
+
         if (type is "Service" or "Shared")
         {
             // The owner names a Service or Shared account; a name is not access (rule 11).
