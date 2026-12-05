@@ -14,11 +14,21 @@ public interface IPersonLinks
     Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Every sign-in id the person has been linked to, in force or ended (DL-118), for their audit trace: requests made while a link
-    /// was in force stay in the person's history. At most a handful; none for an anonymised person.
+    /// Every link the person has had, in force or ended, with the time it was in force (DL-118): their audit trace follows a sign-in id
+    /// only for that time, so a sign-in id later linked to someone else never brings that person's records into this one's trace. The
+    /// newest 20, newest first; none for an anonymised person.
     /// </summary>
-    Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken);
 
-    /// <summary>When a link of the sign-in id was last ended (DL-118), or null when none ever was.</summary>
+    /// <summary>The id of the link in force for the sign-in id (DL-118 i), recorded on what it gave HR values to; null when there is none.</summary>
+    Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken);
+
+    /// <summary>Whether the link is no longer in force (DL-118 i): ended, or not found (which counts as ended, so it fails closed).</summary>
+    Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken);
+
+    /// <summary>When a link of the sign-in id was last ended (DL-118), or null when none ever was; for items that recorded no link ids.</summary>
     Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken);
 }
+
+/// <summary>A sign-in id a person was linked to, from the link's approval until it ended (null while in force).</summary>
+public sealed record PersonLinkWindow(string SignInId, DateTimeOffset FromUtc, DateTimeOffset? ToUtc);

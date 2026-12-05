@@ -437,7 +437,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
 
     // ---- Services ------------------------------------------------------------------------------------------------------
 
-    private RequestScope Service(string actor, IApprovalMatrix matrix, IPersonAttributeSource? people = null)
+    private RequestScope Service(string actor, IApprovalMatrix matrix, IPersonAttributeSource? people = null, bool forOthers = false, IPersonLinks? links = null)
     {
         var context = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
@@ -446,16 +446,14 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(RequestAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var service = new RequestItemService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
-            new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount)),
+            forOthers
+                ? new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount), (actor, AccessActions.RequestItemsForOthers))
+                : new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount)),
             new EntitlementDirectory(catalog), new AccountDirectory(accounts), new AccountNaming(accounts), people ?? new UnavailablePersonAttributeSource(), matrix,
-            new ApprovalStageChecks(workflow), Conflicts());
+            new ApprovalStageChecks(workflow), Conflicts(), links ?? PersonLinkReader());
         return new RequestScope(service, context, catalog, accounts, workflowContext);
     }
 
-    /// <summary>
-    /// The real SoD check (DL-116), each module read with its own login: provisioning items, approved person links, joiner plans and the
-    /// active SoD rules. Its contexts are disposed with the test.
-    /// </summary>
     /// <summary>Person links read with the Identity login (DL-116, DL-118); its context is disposed with the test.</summary>
     private PersonLinks PersonLinkReader()
     {
@@ -464,6 +462,10 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         return new PersonLinks(identity);
     }
 
+    /// <summary>
+    /// The real SoD check (DL-116), each module read with its own login: provisioning items, approved person links, joiner plans and the
+    /// active SoD rules. Its contexts are disposed with the test.
+    /// </summary>
     private AccessConflicts Conflicts()
     {
         var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString);

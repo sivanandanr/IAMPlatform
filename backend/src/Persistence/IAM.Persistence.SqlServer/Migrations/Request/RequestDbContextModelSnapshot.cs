@@ -242,6 +242,9 @@ namespace IAM.Persistence.SqlServer.Migrations.Request
                         .UseCollation("Latin1_General_100_BIN2")
                         .HasAnnotation("Iam:Code", true);
 
+                    b.Property<Guid?>("BeneficiaryLinkId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("CorrelationId")
                         .HasMaxLength(32)
                         .HasColumnType("nchar(32)")
@@ -278,6 +281,9 @@ namespace IAM.Persistence.SqlServer.Migrations.Request
                     b.Property<string>("Evidence")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("LinksRecorded")
+                        .HasColumnType("bit");
 
                     b.Property<Guid>("MatchedRuleId")
                         .HasColumnType("uniqueidentifier");
@@ -327,6 +333,9 @@ namespace IAM.Persistence.SqlServer.Migrations.Request
                         .HasColumnType("nvarchar(200)")
                         .UseCollation("Latin1_General_100_BIN2")
                         .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid?>("RequesterLinkId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Route")
                         .IsRequired()

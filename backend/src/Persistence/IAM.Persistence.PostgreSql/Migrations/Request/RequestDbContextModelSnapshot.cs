@@ -279,6 +279,10 @@ namespace IAM.Persistence.PostgreSql.Migrations.Request
                         .UseCollation("C")
                         .HasAnnotation("Iam:Code", true);
 
+                    b.Property<Guid?>("BeneficiaryLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("beneficiary_link_id");
+
                     b.Property<string>("CorrelationId")
                         .HasMaxLength(32)
                         .HasColumnType("character(32)")
@@ -323,6 +327,10 @@ namespace IAM.Persistence.PostgreSql.Migrations.Request
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("evidence");
+
+                    b.Property<bool>("LinksRecorded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("links_recorded");
 
                     b.Property<Guid>("MatchedRuleId")
                         .HasColumnType("uuid")
@@ -381,6 +389,10 @@ namespace IAM.Persistence.PostgreSql.Migrations.Request
                         .HasColumnName("requester")
                         .UseCollation("C")
                         .HasAnnotation("Iam:Code", true);
+
+                    b.Property<Guid?>("RequesterLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("requester_link_id");
 
                     b.Property<string>("Route")
                         .IsRequired()

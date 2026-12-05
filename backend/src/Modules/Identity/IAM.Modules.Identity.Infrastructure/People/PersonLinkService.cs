@@ -164,7 +164,7 @@ public sealed class PersonLinkService(
         }
         catch (PersonLinkRefusedException refusal)
         {
-            await RefuseAsync(tx, linkRow.PersonId, "end-propose", refusal, linkId, cancellationToken).ConfigureAwait(false);
+            await RefuseAsync(tx, linkRow.PersonId, "end-propose", refusal, linkId, cancellationToken, "linkId").ConfigureAwait(false);
             throw;
         }
 
@@ -234,7 +234,7 @@ public sealed class PersonLinkService(
         }
         catch (PersonLinkRefusedException refusal)
         {
-            await RefuseAsync(tx, row.PersonId, step, refusal, endRequestId, cancellationToken).ConfigureAwait(false);
+            await RefuseAsync(tx, row.PersonId, step, refusal, endRequestId, cancellationToken, "endRequestId").ConfigureAwait(false);
             throw;
         }
 
@@ -242,14 +242,17 @@ public sealed class PersonLinkService(
         row.Checker = request.Checker;
         row.DecisionReason = request.DecisionReason;
         row.DecidedAtUtc = request.DecidedAtUtc;
+
+        // The end request first, then the link: the database ends a link only by its own approved end request (DL-118 i).
+        await SaveAsync(cancellationToken).ConfigureAwait(false);
         if (link.EndRequestId is { } ended && linkRow.EndRequestId is null)
         {
             linkRow.EndRequestId = ended;
             linkRow.EndedAtUtc = link.EndedAtUtc;
+            await SaveAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        await SaveAsync(cancellationToken).ConfigureAwait(false);
-        await audit.AppendAsync(tx.GetDbTransaction(), EndEvent(action, request, request.DecisionReason), cancellationToken).ConfigureAwait(false);
+        await audit.AppendAsync(tx.GetDbTransaction(), EndEvent(action, request, request.DecisionReason, link.EndedAtUtc), cancellationToken).ConfigureAwait(false);
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         return EndView(request);
     }
@@ -321,13 +324,14 @@ public sealed class PersonLinkService(
         }
     }
 
-    private async Task RefuseAsync(IDbContextTransaction tx, Guid personId, string step, PersonLinkRefusedException refusal, Guid? requestId, CancellationToken cancellationToken)
+    private async Task RefuseAsync(
+        IDbContextTransaction tx, Guid personId, string step, PersonLinkRefusedException refusal, Guid? requestId, CancellationToken cancellationToken, string idField = "requestId")
     {
         db.ChangeTracker.Clear();
         List<AuditPayloadField> payload = [Field("step", step), Field("refusal", (refusal.Refusal ?? PersonLinkRefusal.InvalidRecord).ToString())];
         if (requestId is { } id)
         {
-            payload.Add(Field("requestId", id.ToString()));
+            payload.Add(Field(idField, id.ToString()));
         }
 
         await audit.AppendAsync(tx.GetDbTransaction(), new AuditEventRecord
@@ -361,7 +365,7 @@ public sealed class PersonLinkService(
         ],
     };
 
-    private AuditEventRecord EndEvent(string action, PersonLinkEndRequest request, string? reason) => new()
+    private AuditEventRecord EndEvent(string action, PersonLinkEndRequest request, string? reason, DateTimeOffset? endedAtUtc = null) => new()
     {
         Action = action,
         TargetType = PersonAuditActions.Target,
@@ -377,6 +381,7 @@ public sealed class PersonLinkService(
             Field("signInId", request.SignInId),
             Field("maker", request.Maker),
             Field("state", request.State.ToString()),
+            Field("endedAtUtc", endedAtUtc is { } at ? at.ToString("O", System.Globalization.CultureInfo.InvariantCulture) : "none"),
         ],
     };
 
@@ -414,11 +419,29 @@ public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
         return found.Count == 1 && SignInIds.IsSignInId(found[0]) ? found[0] : null;
     }
 
-    public async Task<IReadOnlyList<string>> SignInHistoryAsync(Guid personId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken)
     {
-        var found = await Approved().Where(l => l.PersonId == personId).OrderBy(l => l.DecidedAtUtc).Select(l => l.SignInId).Take(20).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return [.. found.Where(SignInIds.IsSignInId).Distinct(StringComparer.Ordinal)];
+        var found = await Approved().Where(l => l.PersonId == personId && l.DecidedAtUtc != null)
+            .OrderByDescending(l => l.DecidedAtUtc).ThenByDescending(l => l.Id)
+            .Select(l => new { l.SignInId, From = l.DecidedAtUtc!.Value, To = l.EndedAtUtc })
+            .Take(20).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return [.. found.Where(l => SignInIds.IsSignInId(l.SignInId)).Select(l => new PersonLinkWindow(l.SignInId, l.From, l.To))];
     }
+
+    public async Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken)
+    {
+        if (!SignInIds.IsSignInId(signInId))
+        {
+            return null;
+        }
+
+        var found = await Linked().Where(l => l.SignInId == signInId).Select(l => l.Id).Take(2).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return found.Count == 1 ? found[0] : null;
+    }
+
+    public async Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) =>
+        !await db.PersonLinkRequests.AsNoTracking()
+            .AnyAsync(l => l.Id == linkId && l.State == ApprovedState && l.EndedAtUtc == null, cancellationToken).ConfigureAwait(false);
 
     public async Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken)
     {

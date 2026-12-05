@@ -21,7 +21,10 @@ public sealed record ProvisionableItem(
     string? AccountName,
     string? CorrelationId = null,
     bool NameGiven = false,
-    DateTimeOffset? SubmittedAtUtc = null)
+    DateTimeOffset? SubmittedAtUtc = null,
+    Guid? BeneficiaryLinkId = null,
+    Guid? RequesterLinkId = null,
+    bool LinksRecorded = false)
 {
     /// <summary>The item id only: logging this object must not expose a person or a login.</summary>
     public override string ToString() => $"{nameof(ProvisionableItem)} {ItemId}";
