@@ -422,7 +422,7 @@ public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
     public async Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken)
     {
         var found = await Approved().Where(l => l.PersonId == personId && l.DecidedAtUtc != null)
-            .OrderBy(l => l.DecidedAtUtc).ThenBy(l => l.Id)
+            .OrderByDescending(l => l.DecidedAtUtc).ThenByDescending(l => l.Id)
             .Select(l => new { l.SignInId, From = l.DecidedAtUtc!.Value, To = l.EndedAtUtc })
             .Take(20).ToListAsync(cancellationToken).ConfigureAwait(false);
         return [.. found.Where(l => SignInIds.IsSignInId(l.SignInId)).Select(l => new PersonLinkWindow(l.SignInId, l.From, l.To))];

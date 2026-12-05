@@ -10,18 +10,28 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // DL-118 i: a link is ended only by its own approved end request, at that request's decision time; end requests start as
-            // Proposed and are decided at the database's present time, so an end can't be forged, pointed elsewhere or backdated by SQL.
+            // DL-118 i: links start as Proposed and not ended; a link is ended only once, after approval, by its own approved end request at
+            // that request's decision time; end requests start as Proposed and are decided at the database's present time. This stops an end
+            // being pointed elsewhere, backdated or written onto a link that was never approved. Someone with the Identity login can still make
+            // up a maker and checker for a new end request: slice 10.8 checks ends against their audit records (R-046).
             migrationBuilder.Sql(@"DROP TRIGGER [identity].[TR_PersonLinkRequest_DecidedImmutable];");
             migrationBuilder.Sql(@"CREATE TRIGGER [identity].[TR_PersonLinkRequest_DecidedImmutable] ON [identity].[PersonLinkRequest]
-AFTER UPDATE, DELETE
+AFTER INSERT, UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF NOT EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted)
+    IF NOT EXISTS (SELECT 1 FROM deleted)
+    BEGIN
+        IF EXISTS (SELECT 1 FROM inserted WHERE [State] <> N'Proposed' OR [EndRequestId] IS NOT NULL OR [EndedAtUtc] IS NOT NULL)
+            THROW 51638, 'identity.PersonLinkRequest rows start as Proposed and not ended (DL-116, DL-118).', 1;
+        RETURN;
+    END;
+    IF NOT EXISTS (SELECT 1 FROM inserted)
         THROW 51630, 'identity.PersonLinkRequest rows are never deleted (DL-116).', 1;
     IF UPDATE([Id]) OR UPDATE([PersonId]) OR UPDATE([SignInId]) OR UPDATE([Maker]) OR UPDATE([Reason]) OR UPDATE([ProposedAtUtc])
         THROW 51631, 'identity.PersonLinkRequest proposal fields are immutable (DL-116).', 1;
+    IF EXISTS (SELECT 1 FROM deleted d JOIN inserted i ON i.[Id] = d.[Id] WHERE d.[State] = N'Proposed' AND (i.[EndRequestId] IS NOT NULL OR i.[EndedAtUtc] IS NOT NULL))
+        THROW 51632, 'A link is ended only after it was approved, by its own approved end request (DL-118).', 1;
     IF EXISTS (SELECT 1 FROM deleted d JOIN inserted i ON i.[Id] = d.[Id] WHERE d.[State] <> N'Proposed' AND NOT (
             d.[State] = N'Approved' AND i.[State] = N'Approved' AND d.[EndRequestId] IS NULL AND i.[EndRequestId] IS NOT NULL AND i.[EndedAtUtc] IS NOT NULL
             AND i.[Checker] = d.[Checker] AND i.[DecidedAtUtc] = d.[DecidedAtUtc]

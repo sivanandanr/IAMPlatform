@@ -481,6 +481,9 @@ public sealed class RequestItemService(
             Field("matrixContentHash", item.MatrixContentHash),
             Field("matchedRuleId", item.MatchedRuleId.ToString()),
             Field("route", item.Route),
+            // DL-118 i: the links that gave the beneficiary's and the requester's HR values, part of what the item was decided on.
+            Field("beneficiaryLinkId", item.BeneficiaryLinkId?.ToString() ?? "none"),
+            Field("requesterLinkId", item.RequesterLinkId?.ToString() ?? "none"),
         ],
     };
 

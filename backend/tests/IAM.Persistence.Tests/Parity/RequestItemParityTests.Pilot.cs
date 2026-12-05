@@ -619,6 +619,13 @@ public sealed partial class RequestItemParityTests
         }
 
         await EndLinkAsync(other);
+        var third = await RecordJoinerAsync(source, "e-3", "00138", key, Department, Guid.NewGuid().ToString("N"));
+        Guid waiting;
+        await using (var scope = Links(LinkMaker))
+        {
+            waiting = (await scope.Service.ProposeAsync(third, $"forge-c-{tag}", "New joiner", Ct)).Id;
+        }
+
         await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
         {
             var otherEnd = await identity.PersonLinkRequests.AsNoTracking().Where(r => r.Id == other).Select(r => r.EndRequestId).SingleAsync(Ct);
@@ -636,6 +643,12 @@ public sealed partial class RequestItemParityTests
                     + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{link}', '{first}', 'forge-a-{tag}', 'a', 'r', {now}, 'Approved', 'b', {now}, {now}, 'x', {now}, 'x', 1)",
                     "start as Proposed"),
                 ($"UPDATE {endTable} SET {Col("State")} = 'Approved', {Col("Checker")} = 'b', {Col("DecidedAtUtc")} = {old} WHERE {Col("Id")} = '{proposed}'", "within five minutes"),
+                // A waiting link approved and ended in one step, and a link inserted already ended: never.
+                ($"UPDATE {linkTable} SET {Col("State")} = 'Approved', {Col("Checker")} = 'b', {Col("DecidedAtUtc")} = {now}, {Col("EndRequestId")} = '{otherEnd}', {Col("EndedAtUtc")} = {now} WHERE {Col("Id")} = '{waiting}'",
+                    "ended only after it was approved"),
+                ($"INSERT INTO {linkTable} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("ProposedAtUtc")}, {Col("State")}, {Col("Checker")}, {Col("DecidedAtUtc")}, {Col("EndRequestId")}, {Col("EndedAtUtc")}, "
+                    + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{third}', 'forge-d-{tag}', 'a', 'r', {old}, 'Approved', 'b', {old}, '{otherEnd}', {now}, {now}, 'x', {now}, 'x', 1)",
+                    "start as Proposed and not ended"),
             })
             {
                 (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldContain(guard, Case.Sensitive, sql);
@@ -643,6 +656,34 @@ public sealed partial class RequestItemParityTests
 
             (await identity.PersonLinkRequests.AsNoTracking().Where(r => r.Id == link).Select(r => r.EndedAtUtc).SingleAsync(Ct)).ShouldBeNull("the link is still in force");
         }
+    }
+
+    [Fact]
+    public async Task ASubmissionWhoseLinkChangedWhileItWasRoutedIsRefusedAndNothingIsSaved()
+    {
+        var world = await WorldAsync();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var requester = $"req-{tag}";
+        var route = new FixedMatrix(Route(Stage("EntitlementOwner")));
+
+        // The beneficiary's link, then the requester's, read as one link before naming and routing and as another after.
+        foreach (var (actor, changing, forOthers) in new[] { (world.Beneficiary, world.Beneficiary, false), (requester, requester, true) })
+        {
+            await using (var scope = Service(actor, route, forOthers: forOthers, links: new ChangingLinks(changing)))
+            {
+                (await Should.ThrowAsync<RequestRefusedException>(() => scope.Service.SubmitAsync(new SubmitItem(world.Beneficiary, world.Standard, world.Primary, null, null, null), Ct)))
+                    .Refusal.ShouldBe(RequestRefusal.LinkChanged, actor);
+            }
+
+            await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
+            {
+                (await audit.Events.AsNoTracking().CountAsync(e => e.Action == RequestAuditActions.Refused && e.ActorId == actor && e.PayloadCanonical.Contains("LinkChanged"), Ct))
+                    .ShouldBe(1, $"the refusal is audited: {actor}");
+            }
+        }
+
+        await using var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
+        (await request.Items.AsNoTracking().AnyAsync(i => i.Beneficiary == world.Beneficiary, Ct)).ShouldBeFalse("nothing is submitted");
     }
 
     [Fact]
@@ -1140,6 +1181,27 @@ public sealed partial class RequestItemParityTests
             Task.FromResult<IReadOnlyList<PersonLinkWindow>>(personId == person ? [new(signIn, DateTimeOffset.MinValue, null)] : []);
 
         public Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+    }
+
+    /// <summary>A sign-in id whose link id reads one way the first time and another the next, as if it changed mid-submission.</summary>
+    private sealed class ChangingLinks(string signIn) : IPersonLinks
+    {
+        private readonly Guid _first = Guid.CreateVersion7();
+        private readonly Guid _second = Guid.CreateVersion7();
+        private int _reads;
+
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<PersonLinkWindow>>([]);
+
+        public Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken) =>
+            Task.FromResult<Guid?>(signInId == signIn ? (Interlocked.Increment(ref _reads) == 1 ? _first : _second) : null);
 
         public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(false);
 

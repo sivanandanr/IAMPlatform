@@ -15,8 +15,8 @@ public interface IPersonLinks
 
     /// <summary>
     /// Every link the person has had, in force or ended, with the time it was in force (DL-118): their audit trace follows a sign-in id
-    /// only for that time, so a sign-in id later linked to someone else never brings that person's records into this one's trace. At
-    /// most 20; none for an anonymised person.
+    /// only for that time, so a sign-in id later linked to someone else never brings that person's records into this one's trace. The
+    /// newest 20, newest first; none for an anonymised person.
     /// </summary>
     Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken);
 
