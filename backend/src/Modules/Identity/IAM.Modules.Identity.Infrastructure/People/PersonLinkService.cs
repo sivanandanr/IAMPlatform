@@ -70,7 +70,7 @@ public sealed class PersonLinkService(
         {
             await RequireAsync(actor, AccessActions.PeopleLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
             request = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, signInId, actor, reason, evidenceNote, Now());
-            await RequireNotSamePersonAsync(actor, personId, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, personId, cancellationToken, signInId: request.SignInId).ConfigureAwait(false);
             await RequireFreeAsync(request, cancellationToken).ConfigureAwait(false);
             if (await db.PersonLinkRequests.AnyAsync(r => (r.PersonId == personId || r.SignInId == request.SignInId) && r.State == ProposedState, cancellationToken).ConfigureAwait(false))
             {
@@ -141,7 +141,7 @@ public sealed class PersonLinkService(
             }
 
             request.RequireDecider(actor);
-            await RequireNotSamePersonAsync(actor, row.PersonId, cancellationToken, row.Maker).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, row.PersonId, cancellationToken, row.Maker, row.SignInId).ConfigureAwait(false);
             person = await directory.FindAsync(row.PersonId, cancellationToken).ConfigureAwait(false) ?? throw new PersonLinkRefusedException(PersonLinkRefusal.InvalidRecord);
             if (person.Anonymised)
             {
@@ -162,7 +162,7 @@ public sealed class PersonLinkService(
             var definition = await catalog.FindPublishedByKeyAsync(key, cancellationToken).ConfigureAwait(false);
             var held = person.Values.FirstOrDefault(v => string.Equals(v.Key, key, StringComparison.Ordinal));
             values.Add(definition is null || !ShownSensitivities.Contains(definition.Sensitivity)
-                ? new PersonLinkEvidenceValue(key, null, held?.Current ?? false, Withheld: true)
+                ? new PersonLinkEvidenceValue(key, null, false, Withheld: true)
                 : new PersonLinkEvidenceValue(key, held?.Value, held?.Current ?? false));
         }
 
@@ -190,7 +190,7 @@ public sealed class PersonLinkService(
         {
             request.RequireDecider(actor);
             await RequireAsync(actor, AccessActions.PeopleApproveLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
-            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken, request.Maker).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken, request.Maker, request.SignInId).ConfigureAwait(false);
             await RequireAsync(request.Maker, AccessActions.PeopleLink, PersonLinkRefusal.MakerNoLongerAllowed, cancellationToken).ConfigureAwait(false);
             var person = await db.People.AsNoTracking().SingleOrDefaultAsync(p => p.Id == request.PersonId, cancellationToken).ConfigureAwait(false)
                 ?? throw new PersonLinkRefusedException(PersonLinkRefusal.InvalidRecord);
@@ -203,7 +203,7 @@ public sealed class PersonLinkService(
         {
             request.RequireDecider(actor);
             await RequireAsync(actor, AccessActions.PeopleApproveLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
-            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken, request.Maker, request.SignInId).ConfigureAwait(false);
             request.Reject(actor, reason, Now());
         }, cancellationToken);
 
@@ -251,7 +251,7 @@ public sealed class PersonLinkService(
         {
             await RequireAsync(actor, AccessActions.PeopleLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
             request = PersonLinkEndRequest.Propose(Guid.CreateVersion7(), Restore(linkRow), actor, reason, Now());
-            await RequireNotSamePersonAsync(actor, linkRow.PersonId, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, linkRow.PersonId, cancellationToken, signInId: linkRow.SignInId).ConfigureAwait(false);
             if (await db.PersonLinkEndRequests.AnyAsync(r => r.LinkId == linkId && r.State == ProposedState, cancellationToken).ConfigureAwait(false))
             {
                 throw new PersonLinkRefusedException(PersonLinkRefusal.AlreadyPending);
@@ -292,7 +292,7 @@ public sealed class PersonLinkService(
         {
             request.RequireDecider(actor);
             await RequireAsync(actor, AccessActions.PeopleApproveLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
-            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken, request.Maker).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken, request.Maker, request.SignInId).ConfigureAwait(false);
             await RequireAsync(request.Maker, AccessActions.PeopleLink, PersonLinkRefusal.MakerNoLongerAllowed, cancellationToken).ConfigureAwait(false);
             request.Approve(actor, reason, link, Now());
         }, cancellationToken);
@@ -302,7 +302,7 @@ public sealed class PersonLinkService(
         {
             request.RequireDecider(actor);
             await RequireAsync(actor, AccessActions.PeopleApproveLink, PersonLinkRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
-            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, request.PersonId, cancellationToken, request.Maker, request.SignInId).ConfigureAwait(false);
             request.Reject(actor, reason, Now());
         }, cancellationToken);
 
@@ -399,19 +399,25 @@ public sealed class PersonLinkService(
     /// <summary>
     /// DL-120 d and h: the actor's sign-in id must never have been linked, by an approved link in force or ended, to the HR person the step is
     /// about, so a person's former sign-in id can't link, approve, read or end their own record. When a maker is named, the actor and the
-    /// maker must not have been linked to one same HR person either: the two people of a decision are two people. A sign-in id that was
-    /// never linked is not known to be anyone (R-046).
+    /// maker must not have been linked to one same HR person either: the two people of a decision are two people. DL-120 i: when the sign-in
+    /// id being linked or ended is named, neither the actor nor the maker may have been linked to one same HR person as it, so nobody links
+    /// or decides about their own other sign-in id. A sign-in id that was never linked is not known to be anyone (R-046).
     /// </summary>
-    private async Task RequireNotSamePersonAsync(string actor, Guid personId, CancellationToken cancellationToken, string? maker = null)
+    private async Task RequireNotSamePersonAsync(string actor, Guid personId, CancellationToken cancellationToken, string? maker = null, string? signInId = null)
     {
         var approved = db.PersonLinkRequests.AsNoTracking().Where(l => l.State == ApprovedState);
         if (await approved.AnyAsync(l => l.SignInId == actor && l.PersonId == personId, cancellationToken).ConfigureAwait(false)
-            || (maker is not null && await approved
-                .AnyAsync(l => l.SignInId == actor && approved.Any(m => m.SignInId == maker && m.PersonId == l.PersonId), cancellationToken).ConfigureAwait(false)))
+            || (maker is not null && await SharePersonAsync(approved, actor, maker, cancellationToken).ConfigureAwait(false))
+            || (signInId is not null && await SharePersonAsync(approved, actor, signInId, cancellationToken).ConfigureAwait(false))
+            || (signInId is not null && maker is not null && await SharePersonAsync(approved, maker, signInId, cancellationToken).ConfigureAwait(false)))
         {
             throw new PersonLinkRefusedException(PersonLinkRefusal.SamePerson);
         }
     }
+
+    /// <summary>Whether two sign-in ids were ever linked, by an approved link in force or ended, to one same HR person.</summary>
+    private static Task<bool> SharePersonAsync(IQueryable<PersonLinkRequestRow> approved, string first, string second, CancellationToken cancellationToken) =>
+        approved.AnyAsync(l => l.SignInId == first && approved.Any(m => m.SignInId == second && m.PersonId == l.PersonId), cancellationToken);
 
     private async Task RequireAsync(string person, string action, PersonLinkRefusal refusal, CancellationToken cancellationToken)
     {

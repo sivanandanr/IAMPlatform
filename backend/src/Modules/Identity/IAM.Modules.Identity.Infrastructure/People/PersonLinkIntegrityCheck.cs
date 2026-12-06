@@ -61,6 +61,12 @@ public sealed partial class PersonLinkIntegrityCheck(IdentityDbContext db, IAudi
         }
         catch (AuditTrailTooLongException)
         {
+            // DL-120 i: a flood of decision records naming the link is logged too.
+            if (logger is not null)
+            {
+                LogUntrusted(logger, linkId, "AuditTooLong");
+            }
+
             return "AuditTooLong";
         }
 
@@ -87,6 +93,13 @@ public sealed partial class PersonLinkIntegrityCheck(IdentityDbContext db, IAudi
         if (row.EndedAtUtc is not null || row.EndRequestId is not null)
         {
             return "Ended";
+        }
+
+        // DL-120 i: the database allows the erased marker only once the person is anonymised; such a link is never trusted, and this is
+        // not a sign of tampering.
+        if (string.Equals(row.EvidenceNote, PersonLinkEvidence.Erased, StringComparison.Ordinal))
+        {
+            return "PersonAnonymised";
         }
 
         var linkRecords = entries.Where(e => LinkActions.Contains(e.Action)).ToList();
