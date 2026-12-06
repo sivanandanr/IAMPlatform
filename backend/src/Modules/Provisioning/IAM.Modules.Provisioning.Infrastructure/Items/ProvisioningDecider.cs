@@ -35,6 +35,7 @@ public sealed class ProvisioningDecider(
     IAccessConflicts conflicts,
     IPersonLinks links,
     IAccountReviewGate reviews,
+    IPersonLinkIntegrity linkIntegrity,
     BirthrightDecider? birthright = null)
 {
     /// <summary>
@@ -151,11 +152,26 @@ public sealed class ProvisioningDecider(
                     return Blocked(BlockReason.LinkEnded);
                 }
             }
+
+            // DL-120: the links still in force must agree with their audit records (the check is read through the audit login).
+            foreach (var link in new[] { item.BeneficiaryLinkId, item.RequesterLinkId })
+            {
+                if (link is { } id && await linkIntegrity.ProblemAsync(id, cancellationToken).ConfigureAwait(false) is not null)
+                {
+                    return Blocked(BlockReason.LinkUnverified);
+                }
+            }
         }
         else if (await links.LastEndedAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false) is { } ended
             && (item.SubmittedAtUtc is not { } submitted || ended >= submitted))
         {
             return Blocked(BlockReason.LinkEnded);
+        }
+        else if (await links.FindLinkIdAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false) is { } current
+            && await linkIntegrity.ProblemAsync(current, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            // An item from before DL-118 i recorded no links: the beneficiary's link in force is the one its HR values came by.
+            return Blocked(BlockReason.LinkUnverified);
         }
 
         if (bindings.For(item.ApplicationId) is not { } binding)

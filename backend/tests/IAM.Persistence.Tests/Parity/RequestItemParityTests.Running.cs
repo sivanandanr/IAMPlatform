@@ -230,7 +230,7 @@ public sealed partial class RequestItemParityTests
         const string actor = "system:provisioning";
         clock ??= TimeProvider.System;
         await using var context = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString, new AuditingSaveChangesInterceptor(clock, new FixedActor(actor)));
-        await using var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(clock, new FixedActor(actor)));
+        await using var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor))); // DL-120: the database takes an account only at its own present time
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), clock, new FixedActor(actor),
             new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
         // The runner decides again before it runs (DL-096), with the binding the item was planned with.

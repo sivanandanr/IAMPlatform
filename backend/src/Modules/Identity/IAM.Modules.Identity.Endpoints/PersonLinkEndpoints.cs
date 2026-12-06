@@ -14,9 +14,9 @@ using Microsoft.AspNetCore.Routing;
 
 namespace IAM.Modules.Identity.Endpoints;
 
-/// <summary>Proposing a link: the sign-in id and a reason; nothing else is taken.</summary>
+/// <summary>Proposing a link: the sign-in id, a reason and what the maker checked (DL-120 c); nothing else is taken.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ProposePersonLinkBody(string? SignInId, string? Reason);
+public sealed record ProposePersonLinkBody(string? SignInId, string? Reason, string? EvidenceNote);
 
 public sealed class ProposePersonLinkBodyValidator : AbstractValidator<ProposePersonLinkBody>
 {
@@ -24,6 +24,8 @@ public sealed class ProposePersonLinkBodyValidator : AbstractValidator<ProposePe
     {
         RuleFor(b => b.SignInId).NotEmpty().Must(SignInIds.IsSignInId).WithMessage("must be one person's sign-in id");
         RuleFor(b => b.Reason).NotEmpty().MaximumLength(AttributeApiLimits.ReasonLength);
+        RuleFor(b => b.EvidenceNote).Must(PersonLinkEvidenceRules.IsValid)
+            .WithMessage($"must say what was checked: plain text, not padded, at most {PersonLinkEvidenceRules.MaxLength} characters");
     }
 }
 
@@ -69,6 +71,12 @@ internal static class PersonLinkEndpoints
 
         var requests = endpoints.MapGroup(RequestsPrefix).RequireAuthorization();
         requests.MapGet("/{id:guid}", GetAsync).RequirePermission(AccessActions.PeopleApproveLink).WithName("Identity.GetPersonLink");
+
+        // DL-120 c: the evidence a checker reads before deciding; each read is audited, so it is rate limited like a write.
+        requests.MapGet("/{id:guid}/evidence", GetEvidenceAsync)
+            .RequireRateLimiting(IamRateLimits.AdministrationWrites)
+            .RequirePermission(AccessActions.PeopleApproveLink)
+            .WithName("Identity.GetPersonLinkEvidence");
         var decisions = requests.MapGroup(string.Empty)
             .RequireBodyLimit(AttributeApiLimits.MaxBodyBytes)
             .RequireRateLimiting(IamRateLimits.AdministrationWrites);
@@ -117,12 +125,15 @@ internal static class PersonLinkEndpoints
 
     private static async Task<Created<PersonLinkView>> ProposeAsync(Guid id, ProposePersonLinkBody body, IPersonLinkAdministration links, CancellationToken cancellationToken)
     {
-        var request = await links.ProposeAsync(id, body.SignInId!, body.Reason!, cancellationToken).ConfigureAwait(false);
+        var request = await links.ProposeAsync(id, body.SignInId!, body.Reason!, body.EvidenceNote!, cancellationToken).ConfigureAwait(false);
         return TypedResults.Created($"{RequestsPrefix}/{request.Id}", request);
     }
 
     private static async Task<Results<Ok<PersonLinkView>, NotFound>> GetAsync(Guid id, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
         await links.FindAsync(id, cancellationToken).ConfigureAwait(false) is { } view ? TypedResults.Ok(view) : TypedResults.NotFound();
+
+    private static async Task<Results<Ok<PersonLinkEvidenceView>, NotFound>> GetEvidenceAsync(Guid id, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
+        await links.EvidenceAsync(id, cancellationToken).ConfigureAwait(false) is { } view ? TypedResults.Ok(view) : TypedResults.NotFound();
 
     private static async Task<Ok<PersonLinkView>> ApproveAsync(Guid id, PublishReasonBody body, IPersonLinkAdministration links, CancellationToken cancellationToken) =>
         TypedResults.Ok(await links.ApproveAsync(id, body.Reason, cancellationToken).ConfigureAwait(false));

@@ -148,8 +148,11 @@ public sealed class AccountReviewService(
     TimeProvider clock,
     IIamDatabaseProvider databaseProvider,
     IAuditActorAccessor actorAccessor,
-    IPermissionEvaluator permissions) : IAccountReviews
+    IPermissionEvaluator permissions,
+    IPersonLinks links) : IAccountReviews
 {
+    private const string PersonOwnerPrefix = "person:";
+
     private const string ProposedState = nameof(SecondPersonState.Proposed);
 
     public async Task<IReadOnlyList<Guid>> NeedsAsync(Guid accountId, CancellationToken cancellationToken)
@@ -169,6 +172,7 @@ public sealed class AccountReviewService(
         {
             await RequireAsync(actor, AccountAuditActions.ManageAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
             review = AccountReview.Propose(Guid.CreateVersion7(), accountId, linkId, owner, actor, reason, Now());
+            await RequireNotSamePersonAsync(actor, review, cancellationToken).ConfigureAwait(false);
             if (!(await gate.NeedsAsync(accountId, cancellationToken).ConfigureAwait(false)).Contains(linkId))
             {
                 throw new AccountRefusedException(AccountRefusal.ReviewNotNeeded);
@@ -214,6 +218,7 @@ public sealed class AccountReviewService(
         {
             review.RequireDecider(actor);
             await RequireAsync(actor, AccountAuditActions.ApproveAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, review, cancellationToken).ConfigureAwait(false);
             await RequireAsync(review.Maker, AccountAuditActions.ManageAction, AccountRefusal.MakerNoLongerAllowed, cancellationToken).ConfigureAwait(false);
             review.Approve(actor, reason, Now());
         }, cancellationToken);
@@ -223,6 +228,7 @@ public sealed class AccountReviewService(
         {
             review.RequireDecider(actor);
             await RequireAsync(actor, AccountAuditActions.ApproveAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, review, cancellationToken).ConfigureAwait(false);
             review.Reject(actor, reason, Now());
         }, cancellationToken);
 
@@ -271,6 +277,26 @@ public sealed class AccountReviewService(
             _ => 0,
         },
         row.Checker, row.DecisionReason, row.DecidedAtUtc);
+
+    /// <summary>
+    /// DL-120 d: someone whose own sign-in id is linked to the HR person who owns the account, or to the person of the link the review is
+    /// about, is that person under another sign-in id and may not propose or decide it.
+    /// </summary>
+    private async Task RequireNotSamePersonAsync(string actor, AccountReview review, CancellationToken cancellationToken)
+    {
+        if (await links.FindPersonAsync(actor, cancellationToken).ConfigureAwait(false) is not { } actorPerson)
+        {
+            return;
+        }
+
+        var ownerPerson = review.Owner.StartsWith(PersonOwnerPrefix, StringComparison.Ordinal)
+            ? Guid.TryParse(review.Owner.AsSpan(PersonOwnerPrefix.Length), out var person) ? person : (Guid?)null
+            : await links.FindPersonAsync(review.Owner, cancellationToken).ConfigureAwait(false);
+        if (ownerPerson == actorPerson || await links.LinkPersonAsync(review.LinkId, cancellationToken).ConfigureAwait(false) == actorPerson)
+        {
+            throw new AccountRefusedException(AccountRefusal.OwnerCannotDecide);
+        }
+    }
 
     private async Task RequireAsync(string person, string action, AccountRefusal refusal, CancellationToken cancellationToken)
     {

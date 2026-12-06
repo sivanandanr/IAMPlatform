@@ -31,7 +31,7 @@ public sealed class AuditTrail(AuditDbContext db) : IAuditTrail
             throw new AuditTrailTooLongException("The target has more audit events than allowed.");
         }
 
-        return [.. rows.Select(r => new AuditTrailEntry(r.Id, r.Seq, r.Action, r.Outcome, Payload(r.PayloadCanonical, out var parsed), parsed && Intact(r)))];
+        return [.. rows.Select(r => new AuditTrailEntry(r.Id, r.Seq, r.Action, r.Outcome, Payload(r.PayloadCanonical, out var parsed), parsed && Intact(r), r.ActorId))];
     }
 
     internal static bool Intact(AuditEventRow r) =>

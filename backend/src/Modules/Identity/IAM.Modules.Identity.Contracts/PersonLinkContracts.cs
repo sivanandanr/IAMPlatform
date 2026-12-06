@@ -43,6 +43,12 @@ public interface IPersonLinks
     /// </summary>
     Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The HR person of an approved link, in force or ended (DL-120 d), or null when there is no such link: who must not decide a review
+    /// of an account made under it.
+    /// </summary>
+    Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken);
+
     /// <summary>How many ended links or sign-in ids are judged one by one; more is treated as waiting (DL-119 h).</summary>
     const int EndedLinksLimit = 50;
 }
@@ -52,3 +58,13 @@ public sealed record EndedPersonLink(Guid LinkId, DateTimeOffset FromUtc, DateTi
 
 /// <summary>A sign-in id a person was linked to, from the link's approval until it ended (null while in force).</summary>
 public sealed record PersonLinkWindow(string SignInId, DateTimeOffset FromUtc, DateTimeOffset? ToUtc);
+
+/// <summary>
+/// Checks a link against its audit trail before a decision relies on it (DL-120): the link row and the audit store are written through
+/// two logins, so a link forged or changed in the identity tables alone is not trusted. Only links in force are trusted.
+/// </summary>
+public interface IPersonLinkIntegrity
+{
+    /// <summary>Null when the link is in force and its row agrees with its audit records; otherwise a problem code (fails closed).</summary>
+    Task<string?> ProblemAsync(Guid linkId, CancellationToken cancellationToken);
+}

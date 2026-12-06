@@ -39,7 +39,8 @@ public sealed class BirthrightDecider(
     ConnectorBindings bindings,
     IPersonLinks links,
     IAccessConflicts conflicts,
-    IAccountReviewGate reviews)
+    IAccountReviewGate reviews,
+    IPersonLinkIntegrity linkIntegrity)
 {
     public const string OwnerPrefix = "person:";
     public const string PrimaryAccount = "Primary";
@@ -109,6 +110,13 @@ public sealed class BirthrightDecider(
         List<string> owners = [Owner(person.PersonId)];
         if (await links.FindSignInAsync(person.PersonId, cancellationToken).ConfigureAwait(false) is { } signIn)
         {
+            // DL-120: the link that makes the sign-in id the owner must agree with its audit records; none found now is a change too.
+            if (await links.FindLinkIdAsync(signIn, cancellationToken).ConfigureAwait(false) is not { } linkId
+                || await linkIntegrity.ProblemAsync(linkId, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                return Blocked(BlockReason.LinkUnverified, null, match.EvidenceJson);
+            }
+
             owners.Insert(0, signIn);
         }
 

@@ -152,6 +152,8 @@ namespace IAM.Persistence.PostgreSql.Migrations.Account
 
                     b.ToTable("account", "account", t =>
                         {
+                            t.HasTrigger("tr_account_created_now");
+
                             t.HasTrigger("tr_account_guarded");
 
                             t.HasTrigger("tr_account_made_from");

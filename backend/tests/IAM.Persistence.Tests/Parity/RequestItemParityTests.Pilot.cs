@@ -10,6 +10,7 @@ using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Catalog.Infrastructure.Entitlements;
 using IAM.Modules.Identity.Application.Attributes;
+using IAM.Modules.Identity.Application.People;
 using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Identity.Domain.People;
 using IAM.Modules.Identity.Infrastructure.Attributes;
@@ -46,6 +47,7 @@ namespace IAM.Persistence.Tests.Parity;
 public sealed partial class RequestItemParityTests
 {
     private const string LinkMaker = "pilot-link-maker";
+    private const string LinkEvidence = "Checked the HR start date and the manager with the joiner";
     private const string LinkChecker = "pilot-link-checker";
     private const string AttributeAuthor = "pilot-attr-author";
     private const string AttributeChecker = "pilot-attr-checker";
@@ -623,7 +625,7 @@ public sealed partial class RequestItemParityTests
         Guid waiting;
         await using (var scope = Links(LinkMaker))
         {
-            waiting = (await scope.Service.ProposeAsync(third, $"forge-c-{tag}", "New joiner", Ct)).Id;
+            waiting = (await scope.Service.ProposeAsync(third, $"forge-c-{tag}", "New joiner", LinkEvidence, Ct)).Id;
         }
 
         await using (var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString))
@@ -646,8 +648,8 @@ public sealed partial class RequestItemParityTests
                 // A waiting link approved and ended in one step, and a link inserted already ended: never.
                 ($"UPDATE {linkTable} SET {Col("State")} = 'Approved', {Col("Checker")} = 'b', {Col("DecidedAtUtc")} = {now}, {Col("EndRequestId")} = '{otherEnd}', {Col("EndedAtUtc")} = {now} WHERE {Col("Id")} = '{waiting}'",
                     "ended only after it was approved"),
-                ($"INSERT INTO {linkTable} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("ProposedAtUtc")}, {Col("State")}, {Col("Checker")}, {Col("DecidedAtUtc")}, {Col("EndRequestId")}, {Col("EndedAtUtc")}, "
-                    + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{third}', 'forge-d-{tag}', 'a', 'r', {old}, 'Approved', 'b', {old}, '{otherEnd}', {now}, {now}, 'x', {now}, 'x', 1)",
+                ($"INSERT INTO {linkTable} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("EvidenceNote")}, {Col("ProposedAtUtc")}, {Col("State")}, {Col("Checker")}, {Col("DecidedAtUtc")}, {Col("EndRequestId")}, {Col("EndedAtUtc")}, "
+                    + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{third}', 'forge-d-{tag}', 'a', 'r', 'n', {old}, 'Approved', 'b', {old}, '{otherEnd}', {now}, {now}, 'x', {now}, 'x', 1)",
                     "start as Proposed and not ended"),
             })
             {
@@ -699,19 +701,19 @@ public sealed partial class RequestItemParityTests
         // Proposals: not by the person themself, not without the permission.
         await using (var scope = Links(signIn, (signIn, AccessActions.PeopleLink)))
         {
-            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, signIn, "Me", Ct))).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, signIn, "Me", LinkEvidence, Ct))).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
         }
 
         await using (var scope = Links("nobody"))
         {
-            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, signIn, "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.NotAllowed);
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, signIn, "x", LinkEvidence, Ct))).Refusal.ShouldBe(PersonLinkRefusal.NotAllowed);
         }
 
         Guid request;
         await using (var scope = Links(LinkMaker))
         {
-            request = (await scope.Service.ProposeAsync(first, signIn, "New joiner", Ct)).Id;
-            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, signIn, "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.AlreadyPending);
+            request = (await scope.Service.ProposeAsync(first, signIn, "New joiner", LinkEvidence, Ct)).Id;
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, signIn, "x", LinkEvidence, Ct))).Refusal.ShouldBe(PersonLinkRefusal.AlreadyPending);
             (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ApproveAsync(request, null, Ct))).Refusal.ShouldBe(PersonLinkRefusal.MakerCannotDecide);
         }
 
@@ -737,9 +739,9 @@ public sealed partial class RequestItemParityTests
         // A link never changes: neither side can be linked again.
         await using (var scope = Links(LinkMaker))
         {
-            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, $"other-{tag}", "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.PersonAlreadyLinked);
-            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, signIn, "x", Ct))).Refusal.ShouldBe(PersonLinkRefusal.SignInAlreadyLinked);
-            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, IAM.Modules.Provisioning.Infrastructure.Items.BirthrightDecider.Owner(first), "x", Ct))).Refusal
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(first, $"other-{tag}", "x", LinkEvidence, Ct))).Refusal.ShouldBe(PersonLinkRefusal.PersonAlreadyLinked);
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, signIn, "x", LinkEvidence, Ct))).Refusal.ShouldBe(PersonLinkRefusal.SignInAlreadyLinked);
+            (await Should.ThrowAsync<PersonLinkRefusedException>(() => scope.Service.ProposeAsync(second, IAM.Modules.Provisioning.Infrastructure.Items.BirthrightDecider.Owner(first), "x", LinkEvidence, Ct))).Refusal
                 .ShouldBe(PersonLinkRefusal.InvalidSignInId, "an HR person's own owner id is never a sign-in id");
         }
 
@@ -748,8 +750,8 @@ public sealed partial class RequestItemParityTests
         // The database refuses what the service would.
         var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
         string Insert(Guid person, string state, string sign, string maker, string? checker) =>
-            $"INSERT INTO {IdentityTable("PersonLinkRequest")} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("ProposedAtUtc")}, {Col("State")}, {Col("Checker")}, {Col("DecidedAtUtc")}, "
-            + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{person}', '{sign}', '{maker}', 'r', {now}, '{state}', "
+            $"INSERT INTO {IdentityTable("PersonLinkRequest")} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("EvidenceNote")}, {Col("ProposedAtUtc")}, {Col("State")}, {Col("Checker")}, {Col("DecidedAtUtc")}, "
+            + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{person}', '{sign}', '{maker}', 'r', 'n', {now}, '{state}', "
             + $"{(checker is null ? "NULL" : $"'{checker}'")}, {(checker is null ? "NULL" : now)}, {now}, 'x', {now}, 'x', 1)";
         foreach (var sql in new[]
         {
@@ -987,7 +989,7 @@ public sealed partial class RequestItemParityTests
         Guid request;
         await using (var scope = Links(LinkMaker))
         {
-            request = (await scope.Service.ProposeAsync(person, signIn, "New joiner", Ct)).Id;
+            request = (await scope.Service.ProposeAsync(person, signIn, "New joiner", LinkEvidence, Ct)).Id;
         }
 
         await using (var scope = Links(LinkChecker))
@@ -1017,12 +1019,15 @@ public sealed partial class RequestItemParityTests
         }
     }
 
-    private Scoped<PersonLinkService> Links(string actor, params (string Person, string Action)[] grants)
+    private Scoped<PersonLinkService> Links(string actor, params (string Person, string Action)[] grants) => Links(actor, PersonLinkEvidenceSettings.None, grants);
+
+    private Scoped<PersonLinkService> Links(string actor, PersonLinkEvidenceSettings evidence, params (string Person, string Action)[] grants)
     {
         var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var permissions = grants.Length > 0 ? new Grants(grants) : new Grants((LinkMaker, AccessActions.PeopleLink), (LinkChecker, AccessActions.PeopleApproveLink));
-        return new(new PersonLinkService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions), [context]);
+        return new(new PersonLinkService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions,
+            new PersonRegistry(context, new AttributeCatalogReader(context), writer, TimeProvider.System), evidence), [context]);
     }
 
     private async Task AnonymiseAsync(Guid person)
@@ -1082,7 +1087,7 @@ public sealed partial class RequestItemParityTests
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning")));
         var decider = new BirthrightDecider(plans, Registry(identity), plans, new EntitlementDirectory(catalog), new AccountDirectory(accounts), AccountRecorder(accounts),
-            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity), Conflicts(), new AccountReviewGate(accounts, new PersonLinks(identity)));
+            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity), Conflicts(), new AccountReviewGate(accounts, new PersonLinks(identity)), LinkIntegrity());
         return (decider, [identity, catalog, accounts]);
     }
 
@@ -1119,7 +1124,7 @@ public sealed partial class RequestItemParityTests
         try
         {
             var decider = new ProvisioningDecider(new ApprovalIntegrityCheck(workflow, new AuditTrail(audit)), new RequestItemSource(request), new EntitlementDirectory(catalog),
-                new AccountDirectory(accounts), AccountRecorder(accounts), new ConnectorBindings(Bound(world)), Conflicts(), PersonLinkReader(), ReviewGate(accounts), birthright);
+                new AccountDirectory(accounts), AccountRecorder(accounts), new ConnectorBindings(Bound(world)), Conflicts(), PersonLinkReader(), ReviewGate(accounts), LinkIntegrity(), birthright);
             var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
             var runner = new ProvisioningRunner(
                 context, writer, new AuditTrail(audit), TimeProvider.System, new Targets(target), AccountRecorder(accounts), new AccountDirectory(accounts),
@@ -1170,6 +1175,9 @@ public sealed partial class RequestItemParityTests
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
 
+
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<EndedPersonLink>>([]);
@@ -1189,6 +1197,9 @@ public sealed partial class RequestItemParityTests
         public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(false);
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
@@ -1214,6 +1225,9 @@ public sealed partial class RequestItemParityTests
         public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(false);
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 

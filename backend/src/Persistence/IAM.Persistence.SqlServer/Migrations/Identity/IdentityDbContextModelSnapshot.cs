@@ -836,6 +836,10 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                         .HasPrecision(6)
                         .HasColumnType("datetimeoffset(6)");
 
+                    b.Property<string>("EvidenceNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Maker")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -891,6 +895,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                     b.ToTable("PersonLinkRequest", "identity", t =>
                         {
                             t.HasTrigger("TR_PersonLinkRequest_DecidedImmutable");
+
+                            t.HasTrigger("TR_PersonLinkRequest_Evidence");
 
                             t.HasCheckConstraint("CK_PersonLinkRequest_Checker_Code", "DATALENGTH([Checker]) > 0 AND DATALENGTH([Checker]) = DATALENGTH(LTRIM(RTRIM([Checker])))");
 

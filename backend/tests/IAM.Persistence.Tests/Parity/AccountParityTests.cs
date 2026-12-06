@@ -43,8 +43,8 @@ public sealed class AccountParityTests(ParityDatabase db)
     public async Task TheMigrationAppliesOnce()
     {
         db.AccountFirstRunApplied[0].ShouldEndWith("_Accounts");
-        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 7 : 6, "SQL Server has the hyphen fix (DL-091)");
-        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountMadeFrom");
+        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 8 : 7, "SQL Server has the hyphen fix (DL-091)");
+        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountCreatedNow");
         db.AccountSecondRunPending.ShouldBeEmpty();
         var tables = IsSqlServer
             ? "SELECT STRING_AGG(TABLE_NAME, ',') FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'account'"
@@ -485,6 +485,35 @@ public sealed class AccountParityTests(ParityDatabase db)
     }
 
     [Fact]
+    public async Task TheDatabaseRecordsANewAccountAtItsOwnPresentTime()
+    {
+        // DL-120 e: the account login can't backdate (or postdate) a new account past the time a link ended; the review gate compares them.
+        var app = Guid.CreateVersion7();
+        var owner = NewName("lee");
+        foreach (var login in Logins)
+        {
+            foreach (var at in new[] { DateTimeOffset.UtcNow.AddMinutes(-6), DateTimeOffset.UtcNow.AddMinutes(6), new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero) })
+            {
+                var sql = CreatedInsert(app, owner, "'1999-12-31T00:00:00+00:00'", at);
+                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, sql, Ct), sql)).Message.ShouldContain("five minutes of the database clock (DL-120)", Case.Sensitive, sql);
+            }
+        }
+
+        if (IsSqlServer)
+        {
+            // A MERGE inserting a backdated row is an insert too.
+            var existing = await RecordCreatedAsync(app, owner, DateTimeOffset.UtcNow.AddMinutes(-1));
+            (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.AccountAppConnectionString,
+                Merge(existing, app, owner, "'1999-12-31T00:00:00+00:00'", delete: false, createdAt: "2000-01-01T00:00:00+00:00"), Ct)))
+                .Message.ShouldContain("(DL-120)");
+        }
+
+        // Within five minutes either side of the database clock is accepted.
+        await db.ExecuteAsync(db.AccountAppConnectionString, CreatedInsert(app, owner, "'1999-12-31T00:00:00+00:00'", DateTimeOffset.UtcNow.AddMinutes(-4)), Ct);
+        await db.ExecuteAsync(db.AccountAppConnectionString, CreatedInsert(app, owner, "'1999-12-31T00:00:00+00:00'", DateTimeOffset.UtcNow.AddMinutes(4)), Ct);
+    }
+
+    [Fact]
     public async Task APersonGetsNoPrimaryByLinkOrRecordWhileAnAccountOfTheirOldSignInIdWaits()
     {
         // DL-119 h: the person's old sign-in id has an account made under its since-ended link; the person is now linked to their own.
@@ -533,11 +562,11 @@ public sealed class AccountParityTests(ParityDatabase db)
         times.MadeFromUtc!.Value.ShouldBeLessThanOrEqualTo(times.Created);
     }
 
-    private string Merge(Guid existing, Guid app, string owner, string madeFrom, bool delete)
+    private string Merge(Guid existing, Guid app, string owner, string madeFrom, bool delete, string? createdAt = null)
     {
         string[] columns = ["Id", "ApplicationId", "Type", "Name", "NameKey", "TargetId", "TargetIdKey", "Owner", "Status", "Origin", "ProvisioningItemId", "Verified", "MadeFromUtc", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
         var name = NewName("merged");
-        var values = $"s.[Id], '{app}', 'Secondary', '{name}', '{name}', 'CN={name}', 'cn={name}', '{owner}', 'Active', 'Created', '{Guid.CreateVersion7()}', 1, {madeFrom}, '2026-12-05T00:00:00+00:00', 't', '2026-12-05T00:00:00+00:00', 't', 1";
+        var values = $"s.[Id], '{app}', 'Secondary', '{name}', '{name}', 'CN={name}', 'cn={name}', '{owner}', 'Active', 'Created', '{Guid.CreateVersion7()}', 1, {madeFrom}, '{createdAt ?? DatabaseNow}', 't', '{DatabaseNow}', 't', 1";
         var matched = delete ? "DELETE" : "UPDATE SET t.[ModifiedBy] = 'merge'";
         return $"MERGE [account].[Account] AS t USING (VALUES ('{existing}'), ('{Guid.CreateVersion7()}')) AS s([Id]) ON t.[Id] = s.[Id] "
             + $"WHEN MATCHED THEN {matched} WHEN NOT MATCHED THEN INSERT ({string.Join(", ", columns.Select(Col))}) VALUES ({values});";
@@ -556,12 +585,12 @@ public sealed class AccountParityTests(ParityDatabase db)
             System.Diagnostics.ActivityTraceId.CreateRandom().ToHexString(), Ct);
     }
 
-    private string CreatedInsert(Guid app, string owner, string madeFrom)
+    private string CreatedInsert(Guid app, string owner, string madeFrom, DateTimeOffset? createdAt = null)
     {
         string[] columns = ["Id", "ApplicationId", "Type", "Name", "NameKey", "TargetId", "TargetIdKey", "Owner", "Status", "Origin", "ProvisioningItemId", "Verified", "MadeFromUtc", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
         var name = NewName("forged");
         var verified = IsSqlServer ? "1" : "TRUE";
-        return $"INSERT INTO {Table("Account")} ({string.Join(", ", columns.Select(Col))}) VALUES ('{Guid.CreateVersion7()}', '{app}', 'Secondary', '{name}', '{name}', 'CN={name}', 'cn={name}', '{owner}', 'Active', 'Created', '{Guid.CreateVersion7()}', {verified}, {madeFrom}, '2026-12-05T00:00:00+00:00', 't', '2026-12-05T00:00:00+00:00', 't', 1)";
+        return $"INSERT INTO {Table("Account")} ({string.Join(", ", columns.Select(Col))}) VALUES ('{Guid.CreateVersion7()}', '{app}', 'Secondary', '{name}', '{name}', 'CN={name}', 'cn={name}', '{owner}', 'Active', 'Created', '{Guid.CreateVersion7()}', {verified}, {madeFrom}, '{(createdAt is { } at ? Literal(at) : DatabaseNow)}', 't', '{DatabaseNow}', 't', 1)";
     }
 
     private string ReviewInsert(Guid account, Guid link, string owner, string maker, string state, string? checker)
@@ -578,7 +607,7 @@ public sealed class AccountParityTests(ParityDatabase db)
         var gate = new AccountReviewGate(context, links);
         var writer = new AuditWriter(
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
-        return new ReviewScope(context, gate, new AccountReviewService(context, gate, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), DefaultPermissions));
+        return new ReviewScope(context, gate, new AccountReviewService(context, gate, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), DefaultPermissions, links));
     }
 
     private sealed class ReviewScope(AccountDbContext context, AccountReviewGate gate, AccountReviewService service) : IAsyncDisposable
@@ -610,6 +639,8 @@ public sealed class AccountParityTests(ParityDatabase db)
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
 
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(ended.Any(e => e.Id == linkId) ? Person : null);
+
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(personId == Person ? [signIn] : []);
 
         /// <summary>Answers every link whatever the time asked about, as a query that hit its limit would.</summary>
@@ -634,6 +665,11 @@ public sealed class AccountParityTests(ParityDatabase db)
 
     private static string NewName(string prefix) => $"{prefix}.{Guid.NewGuid().ToString("N")[..8]}";
 
+    /// <summary>Now, for rows written by hand: the database keeps a new account's record time within five minutes of its clock (DL-120 e).</summary>
+    private static string DatabaseNow => Literal(DateTimeOffset.UtcNow);
+
+    private static string Literal(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'+00:00'", System.Globalization.CultureInfo.InvariantCulture);
+
     private string Table(string name) => IsSqlServer ? $"[account].[{name}]" : $"account.{IamModelConventions.ToSnakeCase(name)}";
 
     private string Col(string name) => IsSqlServer ? $"[{name}]" : IamModelConventions.ToSnakeCase(name);
@@ -642,7 +678,7 @@ public sealed class AccountParityTests(ParityDatabase db)
     {
         string[] columns = ["Id", "ApplicationId", "Type", "Name", "NameKey", "TargetId", "Owner", "Status", "Origin", "LinkRequestId", "Verified", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
         var verified = IsSqlServer ? "0" : "FALSE";
-        return $"INSERT INTO {Table("Account")} ({string.Join(", ", columns.Select(Col))}) VALUES ('{Guid.CreateVersion7()}', '{app}', '{type}', '{name}', '{name.ToLowerInvariant()}', 'CN={name}', '{owner}', 'Active', 'Linked', '{linkRequestId}', {verified}, '2026-11-16T00:00:00+00:00', 't', '2026-11-16T00:00:00+00:00', 't', 1)";
+        return $"INSERT INTO {Table("Account")} ({string.Join(", ", columns.Select(Col))}) VALUES ('{Guid.CreateVersion7()}', '{app}', '{type}', '{name}', '{name.ToLowerInvariant()}', 'CN={name}', '{owner}', 'Active', 'Linked', '{linkRequestId}', {verified}, '{DatabaseNow}', 't', '{DatabaseNow}', 't', 1)";
     }
 
     private async Task<AccountLinkRequestView> ProposeAsync(Guid app, string type, string name, string owner)

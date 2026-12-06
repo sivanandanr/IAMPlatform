@@ -35,6 +35,53 @@ public enum PersonLinkRefusal
 
     /// <summary>The link to end isn't an approved link that is still in force (DL-118).</summary>
     LinkNotActive = 14,
+
+    /// <summary>
+    /// The person acting is the HR person the link, the end or the review is about (DL-120 d): found through their own link, so a
+    /// person can't approve their own record under a second sign-in id.
+    /// </summary>
+    SamePerson = 15,
+
+    /// <summary>The evidence note is missing, too long or not plain text (DL-120 c).</summary>
+    InvalidEvidence = 16,
+}
+
+/// <summary>
+/// The maker's note of what they checked before proposing a link (DL-120 c): required for new proposals, at most
+/// <see cref="MaxLength"/> characters of plain text, and never changed. The audit records its hash, not its text.
+/// </summary>
+public static class PersonLinkEvidence
+{
+    public const int MaxLength = 500;
+
+    private static readonly System.Text.UTF8Encoding Strict = new(false, true);
+
+    /// <summary>Not blank, not padded, at most <see cref="MaxLength"/>, no control characters but line breaks, and well-formed UTF-16.</summary>
+    public static bool IsValid(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note) || note.Length > MaxLength || note.Trim().Length != note.Length
+            || note.Any(c => char.IsControl(c) && c != '\n' && c != '\r'))
+        {
+            return false;
+        }
+
+        try
+        {
+            _ = Strict.GetByteCount(note);
+            return true;
+        }
+        catch (System.Text.EncoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>SHA-256 of the note's UTF-8 bytes, lower-case hex.</summary>
+    public static string Hash(string note)
+    {
+        ArgumentNullException.ThrowIfNull(note);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(note)));
+    }
 }
 
 public sealed class PersonLinkRefusedException : Exception
@@ -72,9 +119,10 @@ public sealed class PersonLinkRequest
 {
     private readonly SecondPersonDecision _decision;
 
-    private PersonLinkRequest(Guid id, Guid personId, string signInId, SecondPersonDecision decision, Guid? endRequestId = null, DateTimeOffset? endedAtUtc = null)
+    private PersonLinkRequest(Guid id, Guid personId, string signInId, SecondPersonDecision decision, string? evidenceNote, Guid? endRequestId = null, DateTimeOffset? endedAtUtc = null)
     {
         Id = id;
+        EvidenceNote = evidenceNote;
         PersonId = personId;
         SignInId = signInId;
         _decision = decision;
@@ -90,6 +138,9 @@ public sealed class PersonLinkRequest
     public string SignInId { get; }
 
     public string Maker => _decision.Maker;
+
+    /// <summary>What the maker checked (DL-120 c); null only for links proposed before DL-120.</summary>
+    public string? EvidenceNote { get; }
 
     public string Reason => _decision.Reason;
 
@@ -112,7 +163,7 @@ public sealed class PersonLinkRequest
     /// <summary>An approved link that has not been ended: the only kind that links anything (DL-118).</summary>
     public bool IsActive => State == SecondPersonState.Approved && EndedAtUtc is null;
 
-    public static PersonLinkRequest Propose(Guid id, Person person, string signInId, string maker, string? reason, DateTimeOffset now)
+    public static PersonLinkRequest Propose(Guid id, Person person, string signInId, string maker, string? reason, string? evidenceNote, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(person);
         if (id == Guid.Empty)
@@ -135,7 +186,12 @@ public sealed class PersonLinkRequest
             throw new PersonLinkRefusedException(PersonLinkRefusal.PersonAnonymised);
         }
 
-        return new PersonLinkRequest(id, person.Id, signInId, Shared(() => SecondPersonDecision.Propose(maker, reason, now)));
+        if (!PersonLinkEvidence.IsValid(evidenceNote))
+        {
+            throw new PersonLinkRefusedException(PersonLinkRefusal.InvalidEvidence);
+        }
+
+        return new PersonLinkRequest(id, person.Id, signInId, Shared(() => SecondPersonDecision.Propose(maker, reason, now)), evidenceNote);
     }
 
     public static PersonLinkRequest Restore(
@@ -150,9 +206,10 @@ public sealed class PersonLinkRequest
         string? decisionReason,
         DateTimeOffset? decidedAtUtc,
         Guid? endRequestId = null,
-        DateTimeOffset? endedAtUtc = null)
+        DateTimeOffset? endedAtUtc = null,
+        string? evidenceNote = null)
     {
-        if (id == Guid.Empty || personId == Guid.Empty || !SignInIds.IsSignInId(signInId) || string.Equals(signInId, maker, StringComparison.Ordinal)
+        if (id == Guid.Empty || personId == Guid.Empty || (evidenceNote is not null && !PersonLinkEvidence.IsValid(evidenceNote)) || !SignInIds.IsSignInId(signInId) || string.Equals(signInId, maker, StringComparison.Ordinal)
             || (checker is not null && string.Equals(signInId, checker, StringComparison.Ordinal))
             || (endRequestId is null) != (endedAtUtc is null) || endRequestId == Guid.Empty
             || (endRequestId is not null && state != SecondPersonState.Approved))
@@ -162,7 +219,7 @@ public sealed class PersonLinkRequest
 
         try
         {
-            return new PersonLinkRequest(id, personId, signInId, SecondPersonDecision.Restore(maker, reason, proposedAtUtc, state, checker, decisionReason, decidedAtUtc), endRequestId, endedAtUtc);
+            return new PersonLinkRequest(id, personId, signInId, SecondPersonDecision.Restore(maker, reason, proposedAtUtc, state, checker, decisionReason, decidedAtUtc), evidenceNote, endRequestId, endedAtUtc);
         }
         catch (SecondPersonRefusedException ex)
         {

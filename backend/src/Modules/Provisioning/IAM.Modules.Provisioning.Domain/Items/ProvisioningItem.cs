@@ -84,6 +84,12 @@ public enum BlockReason
     /// a birthright plan, an account of the sign-in id the person was once linked to still waits for that review.
     /// </summary>
     AccountNeedsReview = 20,
+
+    /// <summary>
+    /// A person link the item relies on does not agree with its audit records (DL-120): the link row was changed or made outside the
+    /// two-person steps, or its trail is too long to check. A person looks before anything is granted.
+    /// </summary>
+    LinkUnverified = 21,
 }
 
 /// <summary>
@@ -308,7 +314,7 @@ public sealed class ProvisioningItem
     {
         BlockReason.PlanChanged, BlockReason.PersonAnonymised, BlockReason.NoLongerAutomatic, BlockReason.PolicyChanged, BlockReason.AccountNameUnavailable,
         BlockReason.EntitlementChanged, BlockReason.AccountChanged, BlockReason.NameInUse, BlockReason.ManualWork, BlockReason.AccountTaken, BlockReason.EntitlementOutOfScope, BlockReason.SodConflict, BlockReason.LinkEnded,
-        BlockReason.AccountNeedsReview,
+        BlockReason.AccountNeedsReview, BlockReason.LinkUnverified,
     };
 
     public static ProvisioningItem Block(Guid itemId, int? approvalActions, BlockReason reason, string? integrityProblem, ItemDetails? details, DateTimeOffset now) =>
