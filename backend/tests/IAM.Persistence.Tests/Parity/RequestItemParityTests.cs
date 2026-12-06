@@ -47,6 +47,9 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     // Contexts disposed with the test. Some tests run two runners at once, each building its own contexts, so every add goes through
     // Track under a lock: a plain List isn't safe to add to from two threads.
     private readonly List<IAsyncDisposable> _disposables = [];
+
+    /// <summary>When set, the DL-120 check every service and decider uses instead of the real one.</summary>
+    private IPersonLinkIntegrity? _linkIntegrity;
     private readonly Lock _disposablesLock = new();
 
     public async ValueTask DisposeAsync()
@@ -450,7 +453,8 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
                 ? new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount), (actor, AccessActions.RequestItemsForOthers))
                 : new Grants((actor, AccessActions.RequestItemsSubmit), (actor, AccessActions.RequestItemsNameAccount)),
             new EntitlementDirectory(catalog), new AccountDirectory(accounts), new AccountNaming(accounts), people ?? new UnavailablePersonAttributeSource(), matrix,
-            new ApprovalStageChecks(workflow), Conflicts(), links ?? PersonLinkReader(), ReviewGate(accounts));
+            new ApprovalStageChecks(workflow), Conflicts(), links ?? PersonLinkReader(), ReviewGate(accounts),
+            links is null ? LinkIntegrity() : TrustedLinks.Instance);
         return new RequestScope(service, context, catalog, accounts, workflowContext);
     }
 
@@ -463,6 +467,23 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
         Track(identity);
         return new PersonLinks(identity);
+    }
+
+    /// <summary>
+    /// The real DL-120 check: links read with the Identity login, their audit records with the audit login; its contexts are disposed
+    /// with the test.
+    /// </summary>
+    private IPersonLinkIntegrity LinkIntegrity()
+    {
+        if (_linkIntegrity is { } replaced)
+        {
+            return replaced;
+        }
+
+        var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
+        var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
+        Track(identity, audit);
+        return new PersonLinkIntegrityCheck(identity, new AuditTrail(audit));
     }
 
     /// <summary>

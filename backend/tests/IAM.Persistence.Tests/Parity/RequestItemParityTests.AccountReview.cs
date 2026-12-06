@@ -118,8 +118,13 @@ public sealed partial class RequestItemParityTests
                 .Refusal.ShouldBe(RequestRefusal.AccountNeedsReview);
         }
 
+        // DL-120 d: the HR person, now under their own sign-in id, neither proposes nor decides the review of what was made under the
+        // ended link, even as an account admin: the old sign-in id links nobody now, so only the link's own person tells.
+        (await Should.ThrowAsync<AccountRefusedException>(() => Reviews(own, ownerIsAdmin: true).ProposeAsync(late, link, "Mine", Ct))).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
+
         // Two account admins clear the old account for its owner; the new Primary then gets past this check.
         var proposed = await Reviews(Admin).ProposeAsync(late, link, "Made for the sign-in id's real owner", Ct);
+        (await Should.ThrowAsync<AccountRefusedException>(() => Reviews(own, ownerIsAdmin: true).ApproveAsync(proposed.Id, null, Ct))).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
         await Reviews(Checker).ApproveAsync(proposed.Id, null, Ct);
         await using (var scope = Service(own, matrix))
         {
@@ -172,10 +177,12 @@ public sealed partial class RequestItemParityTests
         Track(context);
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
-        return new AccountReviewService(context, new AccountReviewGate(context, _reviewLinks ?? PersonLinkReader()), writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
+        var links = _reviewLinks ?? PersonLinkReader();
+        return new AccountReviewService(context, new AccountReviewGate(context, links), writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
             ownerIsAdmin
                 ? new Grants((actor, AccessActions.AccountsManage), (actor, AccessActions.AccountsApprove))
-                : new Grants((Admin, AccessActions.AccountsManage), (Admin, AccessActions.AccountsRead), (Checker, AccessActions.AccountsApprove), (Checker, AccessActions.AccountsRead)));
+                : new Grants((Admin, AccessActions.AccountsManage), (Admin, AccessActions.AccountsRead), (Checker, AccessActions.AccountsApprove), (Checker, AccessActions.AccountsRead)),
+            links);
     }
 
     /// <summary>One sign-in id whose link was in force at any time and has ended (DL-119); nothing else is linked.</summary>
@@ -192,6 +199,9 @@ public sealed partial class RequestItemParityTests
         public Task<bool> HasEndedAsync(Guid id, CancellationToken cancellationToken) => Task.FromResult(id == linkId);
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 

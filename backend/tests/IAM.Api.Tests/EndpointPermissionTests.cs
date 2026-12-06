@@ -164,6 +164,7 @@ public sealed class EndpointPermissionTests
             ["Identity.WithdrawAnonymisation"] = "identity.people.anonymise",
             ["Identity.ProposePersonLink"] = "identity.people.link",
             ["Identity.GetPersonLink"] = "identity.people.approve-link",
+            ["Identity.GetPersonLinkEvidence"] = "identity.people.approve-link",
             ["Identity.ApprovePersonLink"] = "identity.people.approve-link",
             ["Identity.RejectPersonLink"] = "identity.people.approve-link",
             ["Identity.WithdrawPersonLink"] = "identity.people.link",

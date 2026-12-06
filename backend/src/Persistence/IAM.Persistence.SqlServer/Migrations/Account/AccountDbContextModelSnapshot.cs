@@ -130,6 +130,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Account
 
                     b.ToTable("Account", "account", t =>
                         {
+                            t.HasTrigger("TR_Account_CreatedNow");
+
                             t.HasTrigger("TR_Account_Guarded");
 
                             t.HasTrigger("TR_Account_MadeFrom");

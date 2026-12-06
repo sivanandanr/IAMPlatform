@@ -37,6 +37,7 @@ public sealed class AccountDbContext(DbContextOptions<AccountDbContext> options)
         {
             t.HasTrigger("TR_Account_Guarded");
             t.HasTrigger("TR_Account_MadeFrom");
+            t.HasTrigger("TR_Account_CreatedNow");
         });
         account.HasKey(x => x.Id);
         account.Property(x => x.Type).HasConversion<string>().IsRequired().IsCode(16);

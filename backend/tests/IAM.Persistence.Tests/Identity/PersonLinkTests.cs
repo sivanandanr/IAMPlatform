@@ -8,13 +8,14 @@ namespace IAM.Persistence.Tests.Identity;
 /// <summary>Linking a person to a sign-in id without a database (DL-116): a second person approves; nobody links themselves.</summary>
 public sealed class PersonLinkTests
 {
+    private const string Evidence = "Checked the HR start date with the manager";
     private static readonly DateTimeOffset Now = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
     [Fact]
     public void ASecondPersonWhoIsNotThePersonBeingLinkedApproves()
     {
         var person = NewPerson();
-        var request = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Now);
+        var request = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Evidence, Now);
         request.ShouldSatisfyAllConditions(r => r.SignInId.ShouldBe("jdoe"), r => r.PersonId.ShouldBe(person.Id), r => r.State.ShouldBe(SecondPersonState.Proposed));
         Should.Throw<PersonLinkRefusedException>(() => request.Approve("maker", null, person, Now)).Refusal.ShouldBe(PersonLinkRefusal.MakerCannotDecide);
         Should.Throw<PersonLinkRefusedException>(() => request.Approve("jdoe", null, person, Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
@@ -29,27 +30,27 @@ public sealed class PersonLinkTests
     [Fact]
     public void NobodyProposesTheirOwnLinkOrALinkToAnAnonymisedPersonOrAMalformedId()
     {
-        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "maker", "maker", "Me", Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
-        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), " jdoe", "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId);
-        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), string.Empty, "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId);
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "maker", "maker", "Me", Evidence, Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), " jdoe", "maker", "x", Evidence, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId);
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), string.Empty, "maker", "x", Evidence, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId);
         foreach (var reserved in new[] { "person:" + Guid.CreateVersion7().ToString("D"), "Person:x", "system:provisioning", "SYSTEM:hr-sync" })
         {
-            Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), reserved, "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId, reserved);
+            Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), reserved, "maker", "x", Evidence, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidSignInId, reserved);
             Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Restore(
                 Guid.CreateVersion7(), Guid.CreateVersion7(), reserved, "maker", "r", Now, SecondPersonState.Approved, "checker", null, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidRecord, reserved);
         }
 
-        new IAM.Modules.Identity.Endpoints.ProposePersonLinkBodyValidator().Validate(new IAM.Modules.Identity.Endpoints.ProposePersonLinkBody("person:" + Guid.CreateVersion7().ToString("D"), "x")).IsValid.ShouldBeFalse();
-        new IAM.Modules.Identity.Endpoints.ProposePersonLinkBodyValidator().Validate(new IAM.Modules.Identity.Endpoints.ProposePersonLinkBody("jdoe", "x")).IsValid.ShouldBeTrue();
-        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "jdoe", "maker", null, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidReason);
-        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.Empty, NewPerson(), "jdoe", "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidRecord);
+        new IAM.Modules.Identity.Endpoints.ProposePersonLinkBodyValidator().Validate(new IAM.Modules.Identity.Endpoints.ProposePersonLinkBody("person:" + Guid.CreateVersion7().ToString("D"), "x", "Checked the HR start date")).IsValid.ShouldBeFalse();
+        new IAM.Modules.Identity.Endpoints.ProposePersonLinkBodyValidator().Validate(new IAM.Modules.Identity.Endpoints.ProposePersonLinkBody("jdoe", "x", "Checked the HR start date")).IsValid.ShouldBeTrue();
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "jdoe", "maker", null, Evidence, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidReason);
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.Empty, NewPerson(), "jdoe", "maker", "x", Evidence, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidRecord);
 
         var gone = NewPerson();
         PersonAnonymisationRequest.Propose(Guid.CreateVersion7(), gone, "a", "Data subject request", Now).Approve("b", true, null, gone, Now);
-        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), gone, "jdoe", "maker", "x", Now)).Refusal.ShouldBe(PersonLinkRefusal.PersonAnonymised);
+        Should.Throw<PersonLinkRefusedException>(() => PersonLinkRequest.Propose(Guid.CreateVersion7(), gone, "jdoe", "maker", "x", Evidence, Now)).Refusal.ShouldBe(PersonLinkRefusal.PersonAnonymised);
 
         var person = NewPerson();
-        var request = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "x", Now);
+        var request = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "x", Evidence, Now);
         PersonAnonymisationRequest.Propose(Guid.CreateVersion7(), person, "a", "Data subject request", Now).Approve("b", true, null, person, Now);
         Should.Throw<PersonLinkRefusedException>(() => request.Approve("checker", null, person, Now)).Refusal.ShouldBe(PersonLinkRefusal.PersonAnonymised, "anonymised while waiting");
     }
@@ -57,7 +58,7 @@ public sealed class PersonLinkTests
     [Fact]
     public void OnlyTheMakerWithdrawsARejectionNeedsAReasonAndAStoredSelfLinkIsDamage()
     {
-        var request = PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "jdoe", "maker", "x", Now);
+        var request = PersonLinkRequest.Propose(Guid.CreateVersion7(), NewPerson(), "jdoe", "maker", "x", Evidence, Now);
         Should.Throw<PersonLinkRefusedException>(() => request.Withdraw("someone", null, Now)).Refusal.ShouldBe(PersonLinkRefusal.NotMaker);
         Should.Throw<PersonLinkRefusedException>(() => request.Reject("checker", null, Now)).Refusal.ShouldBe(PersonLinkRefusal.InvalidReason);
         request.Withdraw("maker", null, Now);
@@ -104,7 +105,7 @@ public sealed class PersonLinkTests
     public void ALinkIsEndedByTwoOtherPeopleOnceAndThenLinksNothing()
     {
         var person = NewPerson();
-        var link = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Now);
+        var link = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Evidence, Now);
         Should.Throw<PersonLinkRefusedException>(() => PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Wrong person", Now)).Refusal
             .ShouldBe(PersonLinkRefusal.LinkNotActive, "a link still waiting can't be ended");
         link.Approve("checker", null, person, Now);
@@ -114,7 +115,7 @@ public sealed class PersonLinkTests
         var end = PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Wrong person", Now);
         Should.Throw<PersonLinkRefusedException>(() => end.Approve("maker", null, link, Now)).Refusal.ShouldBe(PersonLinkRefusal.MakerCannotDecide);
         Should.Throw<PersonLinkRefusedException>(() => end.Approve("jdoe", null, link, Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
-        Should.Throw<PersonLinkRefusedException>(() => end.Approve("other", null, PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "x", Now), Now)).Refusal
+        Should.Throw<PersonLinkRefusedException>(() => end.Approve("other", null, PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "x", Evidence, Now), Now)).Refusal
             .ShouldBe(PersonLinkRefusal.InvalidRecord, "only the link it names");
         link.IsActive.ShouldBeTrue("a refusal changes nothing");
 
@@ -135,7 +136,7 @@ public sealed class PersonLinkTests
     public void ARejectedOrWithdrawnEndLeavesTheLinkInForce()
     {
         var person = NewPerson();
-        var link = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Now);
+        var link = PersonLinkRequest.Propose(Guid.CreateVersion7(), person, "jdoe", "maker", "New joiner", Evidence, Now);
         link.Approve("checker", null, person, Now);
         var rejected = PersonLinkEndRequest.Propose(Guid.CreateVersion7(), link, "maker", "Wrong person?", Now);
         Should.Throw<PersonLinkRefusedException>(() => rejected.Reject("jdoe", "No", Now)).Refusal.ShouldBe(PersonLinkRefusal.SelfLink);
@@ -160,6 +161,9 @@ public sealed class PersonLinkTests
         public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(false);
 
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 

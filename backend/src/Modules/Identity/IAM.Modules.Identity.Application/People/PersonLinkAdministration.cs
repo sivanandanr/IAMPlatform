@@ -15,7 +15,57 @@ public sealed record PersonLinkView(
     string? DecisionReason,
     DateTimeOffset? DecidedAtUtc,
     Guid? EndRequestId = null,
-    DateTimeOffset? EndedAtUtc = null);
+    DateTimeOffset? EndedAtUtc = null,
+    bool HasEvidence = false);
+
+/// <summary>
+/// What the checker sees before deciding a link (DL-120 c): the sign-in id, the HR start date, the maker's evidence note and the current
+/// values of the attributes the deployment lists (registered catalog keys only, never the employee id). Reading it is audited.
+/// </summary>
+public sealed record PersonLinkEvidenceView(Guid RequestId, Guid PersonId, string SignInId, DateOnly StartDate, string? EvidenceNote, IReadOnlyList<PersonLinkEvidenceValue> Values);
+
+/// <summary>One listed attribute's value; <see cref="Current"/> false means it isn't current under today's catalog (DL-113).</summary>
+public sealed record PersonLinkEvidenceValue(string Key, string? Value, bool Current);
+
+/// <summary>The evidence note's rules (DL-120 c), for the endpoint's shape check; the domain keeps them.</summary>
+public static class PersonLinkEvidenceRules
+{
+    public const int MaxLength = PersonLinkEvidence.MaxLength;
+
+    public static bool IsValid(string? note) => PersonLinkEvidence.IsValid(note);
+}
+
+/// <summary>
+/// The registered attribute keys whose values the evidence shows (DL-120 c), from deployment settings. At most <see cref="MaxKeys"/>,
+/// each a catalog key shape, no repeats; none by default, so a deployment opts in to showing HR values.
+/// </summary>
+public sealed class PersonLinkEvidenceSettings
+{
+    public const string Section = "Identity:LinkEvidence";
+    public const int MaxKeys = 10;
+
+    private PersonLinkEvidenceSettings(IReadOnlyList<string> keys) => AttributeKeys = keys;
+
+    public static PersonLinkEvidenceSettings None { get; } = new([]);
+
+    public IReadOnlyList<string> AttributeKeys { get; }
+
+    public static PersonLinkEvidenceSettings Create(IReadOnlyList<string>? keys)
+    {
+        keys ??= [];
+        if (keys.Count > MaxKeys || keys.Distinct(StringComparer.Ordinal).Count() != keys.Count)
+        {
+            throw new InvalidOperationException($"{Section}:AttributeKeys must list at most {MaxKeys} keys, each once.");
+        }
+
+        foreach (var key in keys)
+        {
+            IAM.Modules.Identity.Domain.Attributes.AttributeRules.ValidateKey(key);
+        }
+
+        return new([.. keys]);
+    }
+}
 
 /// <summary>A request to end a person link (DL-118): ids and who decided.</summary>
 public sealed record PersonLinkEndView(
@@ -27,9 +77,15 @@ public sealed record PersonLinkEndView(
 /// </summary>
 public interface IPersonLinkAdministration
 {
-    Task<PersonLinkView> ProposeAsync(Guid personId, string signInId, string reason, CancellationToken cancellationToken);
+    Task<PersonLinkView> ProposeAsync(Guid personId, string signInId, string reason, string evidenceNote, CancellationToken cancellationToken);
 
     Task<PersonLinkView?> FindAsync(Guid requestId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The evidence for a waiting link (DL-120 c), for someone who may decide it: not the maker, not the person being linked, and not
+    /// that HR person under another sign-in id. Null when there is no such request. Every read and refusal is audited.
+    /// </summary>
+    Task<PersonLinkEvidenceView?> EvidenceAsync(Guid requestId, CancellationToken cancellationToken);
 
     Task<PersonLinkView> ApproveAsync(Guid requestId, string? reason, CancellationToken cancellationToken);
 
@@ -102,7 +158,8 @@ public static class PersonLinkApi
                 code = refused.Refusal?.ToString();
                 return refused.Refusal switch
                 {
-                    PersonLinkRefusal.NotAllowed or PersonLinkRefusal.MakerCannotDecide or PersonLinkRefusal.NotMaker or PersonLinkRefusal.MakerNoLongerAllowed or PersonLinkRefusal.SelfLink => 403,
+                    PersonLinkRefusal.NotAllowed or PersonLinkRefusal.MakerCannotDecide or PersonLinkRefusal.NotMaker or PersonLinkRefusal.MakerNoLongerAllowed or PersonLinkRefusal.SelfLink
+                        or PersonLinkRefusal.SamePerson => 403,
                     PersonLinkRefusal.NotProposed or PersonLinkRefusal.AlreadyPending or PersonLinkRefusal.PersonAnonymised
                         or PersonLinkRefusal.PersonAlreadyLinked or PersonLinkRefusal.SignInAlreadyLinked or PersonLinkRefusal.LinkNotActive => 409,
                     PersonLinkRefusal.InvalidRecord or null => 503,

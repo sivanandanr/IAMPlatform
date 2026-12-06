@@ -41,6 +41,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddIamPersistence(builder.Configuration);
 builder.Services.AddHealthChecks();
 
+// DL-120 c: which registered HR attributes a link checker sees; none unless the deployment lists them.
+builder.Services.AddSingleton(IAM.Modules.Identity.Application.People.PersonLinkEvidenceSettings.Create(
+    builder.Configuration.GetSection(IAM.Modules.Identity.Application.People.PersonLinkEvidenceSettings.Section).GetSection("AttributeKeys").Get<string[]>()));
 builder.Services.AddIdentityModule();
 builder.Services.AddOrganizationModule();
 builder.Services.AddCatalogModule();

@@ -33,6 +33,8 @@ public static class IdentityInfrastructure
         // People linked to sign-in ids by a second person (DL-116): requests for a linked sign-in id read the person's current HR values.
         services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonLinkAdministration, PersonLinkService>();
         services.TryAddScoped<IPersonLinks, PersonLinks>();
+        services.TryAddScoped<IPersonLinkIntegrity, PersonLinkIntegrityCheck>();
+        services.TryAddSingleton(IAM.Modules.Identity.Application.People.PersonLinkEvidenceSettings.None);
         services.TryAddScoped<IPersonAttributeSource, LinkedPersonAttributeSource>();
         foreach (var action in PersonAuditActions.All.Concat(PersonAnonymisationAuditActions.All).Concat(PersonLinkAuditActions.All))
         {

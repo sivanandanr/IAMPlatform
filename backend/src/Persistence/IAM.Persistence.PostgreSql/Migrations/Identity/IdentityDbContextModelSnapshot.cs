@@ -976,6 +976,11 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         .HasColumnType("timestamp(6) with time zone")
                         .HasColumnName("ended_at_utc");
 
+                    b.Property<string>("EvidenceNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("evidence_note");
+
                     b.Property<string>("Maker")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1043,6 +1048,8 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                     b.ToTable("person_link_request", "identity", t =>
                         {
                             t.HasTrigger("tr_person_link_request_decided_immutable");
+
+                            t.HasTrigger("tr_person_link_request_evidence");
 
                             t.HasCheckConstraint("ck_person_link_request_checker_code", "\"checker\" <> '' AND \"checker\" = btrim(\"checker\")");
 

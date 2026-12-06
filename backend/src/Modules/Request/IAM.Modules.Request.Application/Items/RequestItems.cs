@@ -79,7 +79,8 @@ public static class RequestApi
                 {
                     RequestRefusal.NotAllowed or RequestRefusal.NotForOthers or RequestRefusal.NotAccountOwner or RequestRefusal.NotOnStage => RequestFailureKind.Forbidden,
                     RequestRefusal.AlreadyRequested or RequestRefusal.PrimaryExists or RequestRefusal.NameInUse or RequestRefusal.NameUnchanged or RequestRefusal.SodConflict
-                        or RequestRefusal.LinkChanged or RequestRefusal.AccountNeedsReview => RequestFailureKind.WrongState,
+                        or RequestRefusal.LinkChanged or RequestRefusal.AccountNeedsReview
+                        or RequestRefusal.LinkUnverified => RequestFailureKind.WrongState,
                     RequestRefusal.InvalidRecord or null => RequestFailureKind.Unavailable,
                     _ => RequestFailureKind.Invalid,
                 };

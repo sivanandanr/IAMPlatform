@@ -470,7 +470,8 @@ public sealed partial class RequestItemParityTests
             new ConnectorBindings(bindings),
             Conflicts(),
             PersonLinkReader(),
-            ReviewGate(accounts));
+            ReviewGate(accounts),
+            LinkIntegrity());
         return (decider, [workflow, audit, request, catalog, accounts]);
     }
 

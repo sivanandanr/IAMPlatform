@@ -60,7 +60,8 @@ public sealed class RequestItemService(
     IApprovalStageChecks stages,
     IAccessConflicts conflicts,
     IPersonLinks links,
-    IAccountReviewGate reviews) : IRequestItems
+    IAccountReviewGate reviews,
+    IPersonLinkIntegrity linkIntegrity) : IRequestItems
 {
     private const int MaxMine = 200;
 
@@ -93,6 +94,16 @@ public sealed class RequestItemService(
             // again after; recorded on the item, so ending either link later blocks it before provisioning, with no clocks compared.
             var beneficiaryLink = await links.FindLinkIdAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false);
             var requesterLink = await links.FindLinkIdAsync(requester, cancellationToken).ConfigureAwait(false);
+
+            // DL-120: a link used to route or name the item must agree with its audit records, checked through the audit login.
+            foreach (var link in new[] { beneficiaryLink, requesterLink })
+            {
+                if (link is { } id && await linkIntegrity.ProblemAsync(id, cancellationToken).ConfigureAwait(false) is not null)
+                {
+                    throw new RequestRefusedException(RequestRefusal.LinkUnverified);
+                }
+            }
+
             var (accountType, newAccount) = await TargetAsync(item, requester, entitlement, cancellationToken).ConfigureAwait(false);
             var duration = RequestItem.Duration(entitlement.AccessForMode, entitlement.AccessForDays, entitlement.AccessForDefaultDays, entitlement.AccessForMaxDays, item.DurationDays);
 

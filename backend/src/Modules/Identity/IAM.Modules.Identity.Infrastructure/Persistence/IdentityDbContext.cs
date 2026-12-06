@@ -162,11 +162,16 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         // DL-116: a request to link a person to a sign-in id, decided by a second person. An approved request is the link: one per
         // person and one per sign-in id (filtered unique indexes in the migration), never changed or deleted.
         var link = modelBuilder.Entity<PersonLinkRequestRow>();
-        link.ToTable("PersonLinkRequest", t => t.HasTrigger("TR_PersonLinkRequest_DecidedImmutable"));
+        link.ToTable("PersonLinkRequest", t =>
+        {
+            t.HasTrigger("TR_PersonLinkRequest_DecidedImmutable");
+            t.HasTrigger("TR_PersonLinkRequest_Evidence");
+        });
         link.HasKey(x => x.Id);
         link.Property(x => x.SignInId).IsRequired().IsCode(AuditColumns.ActorMaxLength);
         link.Property(x => x.Maker).IsRequired().IsCode(AuditColumns.ActorMaxLength);
         link.Property(x => x.Reason).IsRequired().HasMaxLength(1000);
+        link.Property(x => x.EvidenceNote).HasMaxLength(PersonLinkEvidence.MaxLength);
         link.Property(x => x.State).IsRequired().IsCode(16);
         link.Property(x => x.Checker).IsCode(AuditColumns.ActorMaxLength);
         link.Property(x => x.DecisionReason).HasMaxLength(1000);
@@ -254,6 +259,9 @@ public sealed class PersonLinkRequestRow
     public required string Maker { get; init; }
 
     public required string Reason { get; init; }
+
+    /// <summary>What the maker checked (DL-120 c): required on new rows, never changed; null only on rows from before DL-120.</summary>
+    public string? EvidenceNote { get; init; }
 
     public required DateTimeOffset ProposedAtUtc { get; init; }
 

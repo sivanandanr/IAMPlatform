@@ -123,9 +123,9 @@ public sealed class AuditRecordRejectedException : Exception
 
 /// <summary>
 /// One stored audit event as a reader sees it (DL-093): its action, outcome, payload fields and whether its stored row hash
-/// still matches its columns. Read with the audit module's own login (<c>iam_audit_reader</c>), never a module's.
+/// still matches its columns, and who acted (DL-120). Read with the audit module's own login (<c>iam_audit_reader</c>), never a module's.
 /// </summary>
-public sealed record AuditTrailEntry(Guid Id, long Seq, string Action, string Outcome, IReadOnlyDictionary<string, string?> Payload, bool Intact)
+public sealed record AuditTrailEntry(Guid Id, long Seq, string Action, string Outcome, IReadOnlyDictionary<string, string?> Payload, bool Intact, string? ActorId = null)
 {
     /// <summary>The id and action only: a payload can name people.</summary>
     public override string ToString() => $"{nameof(AuditTrailEntry)} {Id} {Action}";

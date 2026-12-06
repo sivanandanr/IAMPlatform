@@ -86,6 +86,12 @@ public enum RequestRefusal
     /// nothing more is added to it until they do.
     /// </summary>
     AccountNeedsReview = 23,
+
+    /// <summary>
+    /// A person link that gives the beneficiary's or the requester's HR values does not agree with its audit records (DL-120): nothing
+    /// is routed by it until someone looks.
+    /// </summary>
+    LinkUnverified = 24,
 }
 
 /// <summary>A request was refused by a rule (see <see cref="RequestRefusal"/>).</summary>
