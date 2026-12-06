@@ -122,6 +122,18 @@ public sealed partial class RequestItemParityTests
         // ended link, even as an account admin: the old sign-in id links nobody now, so only the link's own person tells.
         (await Should.ThrowAsync<AccountRefusedException>(() => Reviews(own, ownerIsAdmin: true).ProposeAsync(late, link, "Mine", Ct))).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
 
+        // DL-120 h: nor does their former sign-in id, whose link has ended, act on an account owned by their sign-in id now.
+        Guid ownAccount;
+        await using (var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning"))))
+        {
+            ownAccount = await AccountRecorder(accounts).RecordCreatedAsync(
+                new CreatedAccount(Guid.CreateVersion7(), world.Application, "Secondary", $"mine.{tag}", $"CN=mine-{tag},OU=Users,DC=corp,DC=test", own, DateTimeOffset.UtcNow),
+                ActivityTraceId.CreateRandom().ToHexString(), Ct);
+        }
+
+        (await Should.ThrowAsync<AccountRefusedException>(() => Reviews(world.Beneficiary, ownerIsAdmin: true).ProposeAsync(ownAccount, link, "Former me", Ct)))
+            .Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide, "the ended link still says who the former sign-in id was");
+
         // Two account admins clear the old account for its owner; the new Primary then gets past this check.
         var proposed = await Reviews(Admin).ProposeAsync(late, link, "Made for the sign-in id's real owner", Ct);
         (await Should.ThrowAsync<AccountRefusedException>(() => Reviews(own, ownerIsAdmin: true).ApproveAsync(proposed.Id, null, Ct))).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
@@ -178,7 +190,7 @@ public sealed partial class RequestItemParityTests
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var links = _reviewLinks ?? PersonLinkReader();
-        return new AccountReviewService(context, new AccountReviewGate(context, links), writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
+        return new AccountReviewService(context, new AccountReviewGate(context, links, ProvisioningTimes.AsRecorded), writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
             ownerIsAdmin
                 ? new Grants((actor, AccessActions.AccountsManage), (actor, AccessActions.AccountsApprove))
                 : new Grants((Admin, AccessActions.AccountsManage), (Admin, AccessActions.AccountsRead), (Checker, AccessActions.AccountsApprove), (Checker, AccessActions.AccountsRead)),
@@ -202,6 +214,10 @@ public sealed partial class RequestItemParityTests
 
 
         public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 

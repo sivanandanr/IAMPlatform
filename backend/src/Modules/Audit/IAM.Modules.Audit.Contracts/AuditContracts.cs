@@ -139,6 +139,14 @@ public interface IAuditTrail
 {
     /// <summary>The target's events in order of arrival, at most <paramref name="max"/>; throws if there are more.</summary>
     Task<IReadOnlyList<AuditTrailEntry>> ForTargetAsync(string targetType, string targetId, int max, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The target's events with one of <paramref name="actions"/> whose stored payload mentions <paramref name="mention"/> (a fixed id), in
+    /// order of arrival, at most <paramref name="max"/>; throws if there are more. Filtered in the query, so other events on the target,
+    /// however many, never count against the limit (DL-120 h).
+    /// </summary>
+    Task<IReadOnlyList<AuditTrailEntry>> ForTargetMentioningAsync(
+        string targetType, string targetId, IReadOnlyCollection<string> actions, string mention, int max, CancellationToken cancellationToken);
 }
 
 /// <summary>The target has more audit events than the caller allowed for: nothing is returned, so nothing is checked partly.</summary>

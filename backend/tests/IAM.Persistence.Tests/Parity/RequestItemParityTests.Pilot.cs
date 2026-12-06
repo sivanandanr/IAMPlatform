@@ -946,7 +946,7 @@ public sealed partial class RequestItemParityTests
             new AuditActionCatalog(PersonAuditActions.All.Select(a => new AuditActionRegistration(a)))), TimeProvider.System);
 
     /// <summary>Publishes a Code attribute about the person from the source, with a second person (DL-064).</summary>
-    private async Task<(Guid Id, string Key)> PublishAttributeAsync(string source)
+    private async Task<(Guid Id, string Key)> PublishAttributeAsync(string source, string sensitivity = "Internal")
     {
         var key = $"department_{Guid.NewGuid().ToString("N")[..8]}";
         var permissions = new Grants((AttributeAuthor, AttributeAuditActions.ManageAction), (AttributeChecker, AttributeAuditActions.ApproveAction));
@@ -960,7 +960,7 @@ public sealed partial class RequestItemParityTests
         await using (var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(AttributeAuthor))))
         {
             var author = Catalog(context, AttributeAuthor);
-            await author.RegisterAsync(new RegisterAttributeRequest(key, new AttributeDraftRequest("department", "Code", "Beneficiary", source, "Internal", "None", 1440, 8, ["Equals"])), Ct);
+            await author.RegisterAsync(new RegisterAttributeRequest(key, new AttributeDraftRequest("department", "Code", "Beneficiary", source, sensitivity, "None", 1440, 8, ["Equals"])), Ct);
             id = await context.AttributeDefinitions.Where(d => d.Key == key).Select(d => d.Id).SingleAsync(Ct);
             proposed = await author.ProposePublishAsync(id, "Publish", Ct);
         }
@@ -1027,7 +1027,7 @@ public sealed partial class RequestItemParityTests
         var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var permissions = grants.Length > 0 ? new Grants(grants) : new Grants((LinkMaker, AccessActions.PeopleLink), (LinkChecker, AccessActions.PeopleApproveLink));
         return new(new PersonLinkService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions,
-            new PersonRegistry(context, new AttributeCatalogReader(context), writer, TimeProvider.System), evidence), [context]);
+            new PersonRegistry(context, new AttributeCatalogReader(context), writer, TimeProvider.System), evidence, new AttributeCatalogReader(context)), [context]);
     }
 
     private async Task AnonymiseAsync(Guid person)
@@ -1087,7 +1087,7 @@ public sealed partial class RequestItemParityTests
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning")));
         var decider = new BirthrightDecider(plans, Registry(identity), plans, new EntitlementDirectory(catalog), new AccountDirectory(accounts), AccountRecorder(accounts),
-            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity), Conflicts(), new AccountReviewGate(accounts, new PersonLinks(identity)), LinkIntegrity());
+            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity), Conflicts(), new AccountReviewGate(accounts, new PersonLinks(identity), ProvisioningTimes.AsRecorded), LinkIntegrity());
         return (decider, [identity, catalog, accounts]);
     }
 
@@ -1178,6 +1178,10 @@ public sealed partial class RequestItemParityTests
 
         public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
+
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<EndedPersonLink>>([]);
@@ -1200,6 +1204,10 @@ public sealed partial class RequestItemParityTests
 
 
         public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
@@ -1228,6 +1236,10 @@ public sealed partial class RequestItemParityTests
 
 
         public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 

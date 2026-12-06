@@ -104,8 +104,11 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         var forged = world.Grant();
         world.Link(forged.PersonId, "forged-" + Guid.NewGuid().ToString("N")[..8]);
         world.Distrust(forged.PersonId);
+        var unreadable = world.Grant();
+        world.Link(unreadable.PersonId, "unread-" + Guid.NewGuid().ToString("N")[..8]);
+        world.Unreadable(unreadable.PersonId);
 
-        (await IntakeAsync(world)).ShouldBe(9, "everything but the grant not yet due");
+        (await IntakeAsync(world)).ShouldBe(10, "everything but the grant not yet due");
         (await CountAsync($"SELECT COUNT(*) FROM {P("ProvisioningItem")} WHERE {Col("Id")} = '{later.PlanItemId}'")).ShouldBe(0);
         (await TakeAsync(world, later.PlanItemId)).ShouldBeFalse("taken directly, a grant not yet due is still left alone");
         (await CountAsync($"SELECT COUNT(*) FROM {P("ProvisioningItem")} WHERE {Col("Id")} = '{later.PlanItemId}'")).ShouldBe(0);
@@ -113,13 +116,17 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         {
             (anonymised, BlockReason.PersonAnonymised), (stale, BlockReason.NoLongerAutomatic), (republished, BlockReason.PolicyChanged),
             (changed, BlockReason.EntitlementChanged), (unnamed, BlockReason.AccountNameUnavailable), (manual, BlockReason.ManualWork),
-            (conflicting, BlockReason.SodConflict), (mismatched, BlockReason.PolicyChanged), (forged, BlockReason.LinkUnverified),
+            (conflicting, BlockReason.SodConflict), (mismatched, BlockReason.PolicyChanged), (forged, BlockReason.LinkUnverified), (unreadable, BlockReason.LinkUnverified),
         })
         {
             var blocked = (await ItemAsync(grant.PlanItemId)).Item;
             $"{blocked.State}/{blocked.Problem}/{blocked.Basis}".ShouldBe($"{ProvisioningState.Blocked}/{reason}/{ProvisioningBasis.Birthright}");
             (await BasisAsync(grant.PlanItemId)).ShouldNotBeNull("a blocked item keeps its evidence too");
         }
+
+        // DL-120 h: why the link was not trusted is kept; an approved link whose sign-in id can't be read is never taken for no link.
+        (await ItemAsync(forged.PlanItemId)).Item.IntegrityProblem.ShouldBe("AuditMissing");
+        (await ItemAsync(unreadable.PlanItemId)).Item.IntegrityProblem.ShouldBe("SignInUnreadable");
     }
 
     [Fact]
@@ -249,7 +256,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
 
     /// <summary>Account reviews (DL-119): <c>acct-admin</c> proposes, <c>acct-checker</c> approves.</summary>
     private AccountReviewService Reviews(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts, World world, string actor) =>
-        new(accounts, new AccountReviewGate(accounts, world),
+        new(accounts, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded),
             new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a)))),
             TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), new AccountAdmins(), world);
 
@@ -282,7 +289,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var runner = new ProvisioningRunner(
             context, Writer(), new AuditTrail(audit), TimeProvider.System, new Targets(new ConnectorTarget(world.Mock)), Recorder(world, accounts), new AccountDirectory(accounts),
-            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(world, accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, new AccountReviewGate(accounts, world), world, Birthright(world, accounts)),
+            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(world, accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded), world, Birthright(world, accounts)),
             new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
             TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
         return await runner.RunItemAsync(itemId, Ct);
@@ -291,11 +298,11 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private BirthrightDecider Decider(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => Birthright(world, accounts);
 
     private BirthrightDecider Birthright(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
-        new(world, world, world, world, new AccountDirectory(accounts), Recorder(world, accounts), world, new ConnectorBindings([world.Binding]), world, world, new AccountReviewGate(accounts, world), world);
+        new(world, world, world, world, new AccountDirectory(accounts), Recorder(world, accounts), world, new ConnectorBindings([world.Binding]), world, world, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded), world);
 
     private AccountProvisioningService Recorder(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
         new(accounts, new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
-            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(accounts, world));
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded));
 
     private AuditWriter Writer() =>
         new(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
@@ -336,6 +343,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private sealed class World : IJoinerPlanItems, IPersonDirectory, IBirthrightEvaluator, IEntitlementDirectory, IAccountNaming, IPersonLinks, IAccessConflicts, IPersonLinkIntegrity
     {
         private readonly HashSet<Guid> _untrusted = [];
+        private readonly HashSet<Guid> _unreadable = [];
         private readonly Dictionary<Guid, string> _links = [];
         private readonly Dictionary<string, DateTimeOffset> _ended = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Guid> _linkIds = new(StringComparer.Ordinal);
@@ -455,10 +463,13 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) =>
             Task.FromResult<Guid?>(_links.Where(l => l.Value == signInId).Select(l => (Guid?)l.Key).SingleOrDefault());
 
-        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_links.GetValueOrDefault(personId));
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult(_unreadable.Contains(personId) ? null : _links.GetValueOrDefault(personId));
 
         /// <summary>The person's link no longer agrees with its audit records (DL-120), as a link forged in the identity tables would.</summary>
         public void Distrust(Guid person) => _untrusted.Add(_linkIds[_links[person]]);
+
+        /// <summary>The person's approved link in force names a sign-in id that can't be read back (DL-120 h).</summary>
+        public void Unreadable(Guid person) => _unreadable.Add(person);
 
         public Task<string?> ProblemAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(_untrusted.Contains(linkId) ? "AuditMissing" : null);
 
@@ -483,6 +494,11 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
 
 
         public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) =>
+            Task.FromResult<Guid?>(_links.TryGetValue(personId, out var signIn) && _linkIds.TryGetValue(signIn, out var id) ? id : null);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
 
         public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<EndedPersonLink>>([.. _history.Where(h => h.SignIn == signInId && _ended.ContainsKey(signInId))

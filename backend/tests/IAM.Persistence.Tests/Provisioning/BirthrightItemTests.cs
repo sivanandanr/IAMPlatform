@@ -25,8 +25,17 @@ public sealed class BirthrightItemTests
     {
         foreach (var reason in ProvisioningItem.BirthrightReasons)
         {
-            ProvisioningItem.Block(Guid.CreateVersion7(), null, reason, null, null, Now, ProvisioningBasis.Birthright).Problem.ShouldBe(reason.ToString());
+            // DL-120 h: an unverified link carries the check's problem code, and only that reason does.
+            var problem = reason == BlockReason.LinkUnverified ? "AuditMismatch" : null;
+            var item = ProvisioningItem.Block(Guid.CreateVersion7(), null, reason, problem, null, Now, ProvisioningBasis.Birthright);
+            item.Problem.ShouldBe(reason.ToString());
+            item.IntegrityProblem.ShouldBe(problem);
+            Should.Throw<ArgumentException>(() => ProvisioningItem.Block(Guid.CreateVersion7(), null, reason, problem is null ? "X" : null, null, Now, ProvisioningBasis.Birthright), reason.ToString());
         }
+
+        ProvisioningItem.Block(Guid.CreateVersion7(), 2, BlockReason.LinkUnverified, "AuditChanged", null, Now).IntegrityProblem.ShouldBe("AuditChanged");
+        Should.Throw<ArgumentException>(() => ProvisioningItem.Block(Guid.CreateVersion7(), 2, BlockReason.LinkUnverified, null, null, Now), "an unverified link says why");
+        Should.Throw<ArgumentException>(() => ProvisioningItem.Block(Guid.CreateVersion7(), 2, BlockReason.LinkEnded, "AuditChanged", null, Now), "only that reason carries a code");
 
         foreach (var reason in new[] { BlockReason.Integrity, BlockReason.NotAuthorized, BlockReason.ItemMissing, BlockReason.ItemMismatch, BlockReason.NameNotApproved, BlockReason.NoAccountName })
         {

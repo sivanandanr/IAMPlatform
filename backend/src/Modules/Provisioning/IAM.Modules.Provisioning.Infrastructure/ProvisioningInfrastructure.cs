@@ -66,6 +66,7 @@ public static class ProvisioningInfrastructure
 
     private static void AddCore(IServiceCollection services)
     {
+        services.TryAddScoped<IAM.Modules.Provisioning.Contracts.IProvisioningItemTimes, ProvisioningItemTimes>();
         if (services.Any(d => d.ServiceType == typeof(ProvisioningCoreMarker)))
         {
             return;

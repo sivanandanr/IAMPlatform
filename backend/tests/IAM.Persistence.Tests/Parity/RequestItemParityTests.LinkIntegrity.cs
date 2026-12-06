@@ -88,6 +88,8 @@ public sealed partial class RequestItemParityTests
         {
             (await audit.Events.AsNoTracking().CountAsync(e => e.Action == RequestAuditActions.Refused && e.ActorId == world.Beneficiary && e.PayloadCanonical.Contains("LinkUnverified"), Ct))
                 .ShouldBe(1, "the refusal is audited");
+            (await audit.Events.AsNoTracking().CountAsync(e => e.Action == RequestAuditActions.Refused && e.ActorId == world.Beneficiary && e.PayloadCanonical.Contains("\"linkProblem\":\"AuditMissing\""), Ct))
+                .ShouldBe(1, "with why the link was not trusted (DL-120 h)");
         }
 
         await using var request = TestSupport.CreateRequest(db.Provider, db.RequestAppConnectionString);
@@ -109,7 +111,8 @@ public sealed partial class RequestItemParityTests
         // The link no longer agrees with its audit records when the approved item is planned: blocked for a person.
         _linkIntegrity = new Distrusted(link);
         (await HandleAsync(world, await WorkflowEnvelopeAsync(item, ApprovalAuthorized.MessageType))).ShouldBe(MessageOutcome.Processed);
-        (await PlannedAsync(item)).Item.ShouldSatisfyAllConditions(i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.LinkUnverified)));
+        (await PlannedAsync(item)).Item.ShouldSatisfyAllConditions(
+            i => i.State.ShouldBe(ProvisioningState.Blocked), i => i.Problem.ShouldBe(nameof(BlockReason.LinkUnverified)), i => i.IntegrityProblem.ShouldBe("AuditMissing", "the check's code is kept (DL-120 h)"));
     }
 
     [Fact]
@@ -141,7 +144,7 @@ public sealed partial class RequestItemParityTests
                 v => v.SignInId.ShouldBe($"ev-{tag}"),
                 v => v.PersonId.ShouldBe(person),
                 v => v.EvidenceNote.ShouldBe(LinkEvidence),
-                v => v.Values.Select(x => (x.Key, x.Value, x.Current)).ShouldBe([(key, Department, true), ("not_registered", (string?)null, false)]));
+                v => v.Values.Select(x => (x.Key, x.Value, x.Current, x.Withheld)).ShouldBe([(key, Department, true, false), ("not_registered", (string?)null, false, true)]));
             (await scope.Service.EvidenceAsync(Guid.CreateVersion7(), Ct)).ShouldBeNull();
         }
 
@@ -179,15 +182,23 @@ public sealed partial class RequestItemParityTests
         var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
         foreach (var (sql, guard) in new[]
         {
-            ($"UPDATE {IdentityTable("PersonLinkRequest")} SET {Col("EvidenceNote")} = 'changed' WHERE {Col("Id")} = '{proposed}'", "immutable (DL-120)"),
-            ($"UPDATE {IdentityTable("PersonLinkRequest")} SET {Col("EvidenceNote")} = NULL WHERE {Col("Id")} = '{proposed}'", "immutable (DL-120)"),
+            ($"UPDATE {IdentityTable("PersonLinkRequest")} SET {Col("EvidenceNote")} = 'changed' WHERE {Col("Id")} = '{proposed}'", "evidence notes are immutable"),
+            ($"UPDATE {IdentityTable("PersonLinkRequest")} SET {Col("EvidenceNote")} = NULL WHERE {Col("Id")} = '{proposed}'", "evidence notes are immutable"),
             ($"INSERT INTO {IdentityTable("PersonLinkRequest")} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("ProposedAtUtc")}, {Col("State")}, "
                 + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) VALUES ('{Guid.CreateVersion7()}', '{other}', 'none-{tag}', 'a', 'r', {now}, 'Proposed', {now}, 'x', {now}, 'x', 1)",
                 "says what the maker checked (DL-120)"),
+            (InsertNote("'   '"), "says what the maker checked (DL-120)"),
+            (InsertNote("'(erased: person anonymised)'"), "says what the maker checked (DL-120)"),
         })
         {
             (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldContain(guard, Case.Sensitive, sql);
         }
+
+        // DL-120 h: a note of spaces only, or the erasure marker, is refused on insert on both engines.
+        string InsertNote(string note) =>
+            $"INSERT INTO {IdentityTable("PersonLinkRequest")} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("ProposedAtUtc")}, {Col("State")}, "
+            + $"{Col("EvidenceNote")}, {Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) "
+            + $"VALUES ('{Guid.CreateVersion7()}', '{other}', 'none-{tag}', 'a', 'r', {now}, 'Proposed', {note}, {now}, 'x', {now}, 'x', 1)";
     }
 
     [Fact]

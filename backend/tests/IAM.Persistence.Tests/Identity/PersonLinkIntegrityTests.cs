@@ -108,7 +108,36 @@ public sealed class PersonLinkIntegrityTests
         PersonLinkIntegrityCheck.Compare(row, [.. trail, Entry(PersonLinkAuditActions.Ended, "Succeeded", "checker", ("linkId", row.Id.ToString()))]).ShouldBe("AuditConflict");
     }
 
+    [Fact]
+    public void TheApprovalComesAfterTheProposalAndRecordsTheSameNote()
+    {
+        // DL-120 h: records in the wrong order, or an approval naming another note (or none), are not the two people's decision.
+        var row = Row();
+        var trail = Trail(row);
+        PersonLinkIntegrityCheck.Compare(row, [trail[0], trail[1] with { Seq = trail[0].Seq - 1 }]).ShouldBe("AuditMismatch");
+        PersonLinkIntegrityCheck.Compare(row, [trail[0], trail[1] with { Seq = trail[0].Seq }]).ShouldBe("AuditMismatch");
+        PersonLinkIntegrityCheck.Compare(row, [trail[0], With(trail[1], "evidenceHash", PersonLinkEvidence.Hash("another note"))]).ShouldBe("EvidenceMismatch");
+        PersonLinkIntegrityCheck.Compare(row, [trail[0], Without(trail[1], "evidenceHash")]).ShouldBe("EvidenceMismatch");
+    }
+
+    [Fact]
+    public void OnlyTheDecisionRecordsAreReadAndATamperCodeIsKnown()
+    {
+        PersonLinkIntegrityCheck.DecisionActions.ShouldBe(
+            [PersonLinkAuditActions.Proposed, PersonLinkAuditActions.Approved, PersonLinkAuditActions.Rejected, PersonLinkAuditActions.Withdrawn, PersonLinkAuditActions.Ended]);
+        PersonLinkIntegrityCheck.DecisionActions.ShouldNotContain(PersonLinkAuditActions.Refused, "refusals anyone can cause never count");
+        PersonLinkIntegrityCheck.DecisionActions.ShouldNotContain(PersonLinkAuditActions.EvidenceRead);
+        PersonLinkIntegrityCheck.TamperCodes.ShouldBe(["AuditChanged", "AuditMissing", "AuditDuplicate", "AuditMismatch", "EvidenceMismatch", "AuditConflict"], ignoreOrder: true);
+        PersonLinkIntegrityCheck.MaxAuditEvents.ShouldBeLessThanOrEqualTo(100);
+    }
+
     [Theory]
+    [InlineData("right‮left", false)]
+    [InlineData("isolate⁦x⁩", false)]
+    [InlineData("zero​width", false)]
+    [InlineData("bom﻿", false)]
+    [InlineData("(erased: person anonymised)", false)]
+    [InlineData("(ERASED: PERSON ANONYMISED)", false)]
     [InlineData("Checked the start date", true)]
     [InlineData("Line one\nline two", true)]
     [InlineData("Line one\r\nline two", true)]

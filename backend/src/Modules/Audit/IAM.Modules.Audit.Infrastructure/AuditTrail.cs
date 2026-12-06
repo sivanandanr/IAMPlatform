@@ -20,12 +20,40 @@ public sealed class AuditTrail(AuditDbContext db) : IAuditTrail
         ArgumentException.ThrowIfNullOrEmpty(targetId);
         ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(max, MaxEvents);
-        var rows = await db.Events.AsNoTracking()
+        return Read(await db.Events.AsNoTracking()
             .Where(e => e.TargetType == targetType && e.TargetId == targetId)
             .OrderBy(e => e.Seq)
             .Take(max + 1)
             .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false), max);
+    }
+
+    public async Task<IReadOnlyList<AuditTrailEntry>> ForTargetMentioningAsync(
+        string targetType, string targetId, IReadOnlyCollection<string> actions, string mention, int max, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(targetType);
+        ArgumentException.ThrowIfNullOrEmpty(targetId);
+        ArgumentNullException.ThrowIfNull(actions);
+        ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(max, MaxEvents);
+
+        // A fixed id only (letters, digits and hyphens), so the LIKE pattern EF builds from it has nothing to escape.
+        if (string.IsNullOrEmpty(mention) || mention.Length > 64 || !mention.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') || actions.Count is 0 or > 20)
+        {
+            throw new ArgumentException("A mention is a fixed id, and one to twenty actions are named.", nameof(mention));
+        }
+
+        var named = actions.ToList();
+        return Read(await db.Events.AsNoTracking()
+            .Where(e => e.TargetType == targetType && e.TargetId == targetId && named.Contains(e.Action) && e.PayloadCanonical.Contains(mention))
+            .OrderBy(e => e.Seq)
+            .Take(max + 1)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false), max);
+    }
+
+    private static List<AuditTrailEntry> Read(List<AuditEventRow> rows, int max)
+    {
         if (rows.Count > max)
         {
             throw new AuditTrailTooLongException("The target has more audit events than allowed.");

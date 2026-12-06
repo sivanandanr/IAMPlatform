@@ -4,6 +4,7 @@ using IAM.Modules.Identity.Contracts;
 using IAM.Modules.Identity.Domain.People;
 using IAM.Modules.Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IAM.Modules.Identity.Infrastructure.People;
 
@@ -11,17 +12,33 @@ namespace IAM.Modules.Identity.Infrastructure.People;
 /// The DL-120 check, after the R-037 pattern (DL-093): reads the link with the identity login and the person's audit trail with the audit
 /// login, and trusts the link only when it is approved and in force and the trail holds exactly one intact <c>Succeeded</c> proposal by
 /// its maker and exactly one intact approval by its checker, each naming the same request, sign-in id and maker (and, when recorded, the
-/// same evidence note), with nothing in the trail rejecting, withdrawing or ending it. A forged link then has to change two stores
-/// through two logins. Nothing is recorded here: the caller blocks or refuses, and says why.
+/// same evidence note), with the proposal before the approval and nothing in the trail rejecting, withdrawing or ending it.
+/// <para>
+/// What it catches: a link row written or changed by SQL alone, with no matching records. What it does not (DL-120 h, R-046): every module
+/// login may insert audit rows, and the row hash is unkeyed, so someone holding the Identity login can insert a link row and a matching
+/// proposal and approval record and the link passes. That waits on a keyed integrity proof (P0-013b, as R-033 to R-037).
+/// </para>
+/// Only this link's own decision records are read (DL-120 h), so other events on the person never count against the limit. Nothing is
+/// recorded here: the caller blocks or refuses with the problem code; a code that means records were changed is also logged as a warning.
 /// </summary>
-public sealed class PersonLinkIntegrityCheck(IdentityDbContext db, IAuditTrail trail) : IPersonLinkIntegrity
+public sealed partial class PersonLinkIntegrityCheck(IdentityDbContext db, IAuditTrail trail, ILogger<PersonLinkIntegrityCheck>? logger = null) : IPersonLinkIntegrity
 {
-    /// <summary>The most audit events one person may have before their links are no longer trusted (fails closed; see R-046).</summary>
-    public const int MaxAuditEvents = 5_000;
+    /// <summary>The most decision records one link may have; a real link has at most five (fails closed; see R-046).</summary>
+    public const int MaxAuditEvents = 50;
 
     private const string Succeeded = "Succeeded";
 
-    private static readonly HashSet<string> LinkActions = new(PersonLinkAuditActions.All, StringComparer.Ordinal);
+    /// <summary>The decision records the check reads: a proposal, its approval, rejection or withdrawal, and the end.</summary>
+    public static IReadOnlyList<string> DecisionActions { get; } =
+        [PersonLinkAuditActions.Proposed, PersonLinkAuditActions.Approved, PersonLinkAuditActions.Rejected, PersonLinkAuditActions.Withdrawn, PersonLinkAuditActions.Ended];
+
+    /// <summary>The codes that mean a row or a record was changed, not just that a link is no longer in force.</summary>
+    public static IReadOnlySet<string> TamperCodes { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "AuditChanged", "AuditMissing", "AuditDuplicate", "AuditMismatch", "EvidenceMismatch", "AuditConflict",
+    };
+
+    private static readonly HashSet<string> LinkActions = new(DecisionActions, StringComparer.Ordinal);
 
     public async Task<string?> ProblemAsync(Guid linkId, CancellationToken cancellationToken)
     {
@@ -39,14 +56,22 @@ public sealed class PersonLinkIntegrityCheck(IdentityDbContext db, IAuditTrail t
         IReadOnlyList<AuditTrailEntry> entries;
         try
         {
-            entries = await trail.ForTargetAsync(PersonAuditActions.Target, row.PersonId.ToString(), MaxAuditEvents, cancellationToken).ConfigureAwait(false);
+            entries = await trail.ForTargetMentioningAsync(
+                PersonAuditActions.Target, row.PersonId.ToString(), DecisionActions, row.Id.ToString(), MaxAuditEvents, cancellationToken).ConfigureAwait(false);
         }
         catch (AuditTrailTooLongException)
         {
             return "AuditTooLong";
         }
 
-        return Compare(row, entries);
+        var problem = Compare(row, entries);
+        if (problem is not null && TamperCodes.Contains(problem) && logger is not null)
+        {
+            // Ids and a code only: never a sign-in id, a value or the note.
+            LogUntrusted(logger, linkId, problem);
+        }
+
+        return problem;
     }
 
     /// <summary>Null when the link row is in force and agrees with the trail, else a problem code.</summary>
@@ -84,7 +109,7 @@ public sealed class PersonLinkIntegrityCheck(IdentityDbContext db, IAuditTrail t
         }
 
         if (!Agrees(proposed[0], row, nameof(SecondPersonState.Proposed), row.Maker) || !Agrees(approved[0], row, nameof(SecondPersonState.Approved), row.Checker)
-            || string.Equals(row.Checker, row.Maker, StringComparison.Ordinal))
+            || string.Equals(row.Checker, row.Maker, StringComparison.Ordinal) || proposed[0].Seq >= approved[0].Seq)
         {
             return "AuditMismatch";
         }
@@ -93,6 +118,14 @@ public sealed class PersonLinkIntegrityCheck(IdentityDbContext db, IAuditTrail t
         if (proposed[0].Payload.TryGetValue("evidenceHash", out var evidenceHash)
             ? row.EvidenceNote is null || !string.Equals(evidenceHash, PersonLinkEvidence.Hash(row.EvidenceNote), StringComparison.Ordinal)
             : row.EvidenceNote is not null)
+        {
+            return "EvidenceMismatch";
+        }
+
+        // The approval record carries the same hash as the proposal, or neither does (DL-120 h).
+        proposed[0].Payload.TryGetValue("evidenceHash", out var proposedHash);
+        approved[0].Payload.TryGetValue("evidenceHash", out var approvedHash);
+        if (!string.Equals(proposedHash, approvedHash, StringComparison.Ordinal))
         {
             return "EvidenceMismatch";
         }
@@ -107,6 +140,9 @@ public sealed class PersonLinkIntegrityCheck(IdentityDbContext db, IAuditTrail t
 
         return null;
     }
+
+    [LoggerMessage(EventId = 1201, Level = LogLevel.Warning, Message = "Person link {LinkId} does not agree with its audit records: {Problem} (DL-120).")]
+    private static partial void LogUntrusted(ILogger logger, Guid linkId, string problem);
 
     private static List<AuditTrailEntry> Naming(List<AuditTrailEntry> records, string action, string field, string id) =>
         records.FindAll(e => e.Action == action && e.Outcome == Succeeded

@@ -49,6 +49,18 @@ public interface IPersonLinks
     /// </summary>
     Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The person's approved link in force whatever its sign-in id, or null when there is none (DL-120 h); a damaged store with two answers
+    /// <see cref="Guid.Empty"/>, which no check trusts.
+    /// </summary>
+    Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every HR person the sign-in id was ever linked to by an approved link, in force or ended, anonymised or not (DL-120 h): the people it
+    /// must not decide for. At most <see cref="EndedLinksLimit"/> + 1; more means too many to judge, and callers refuse.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken);
+
     /// <summary>How many ended links or sign-in ids are judged one by one; more is treated as waiting (DL-119 h).</summary>
     const int EndedLinksLimit = 50;
 }

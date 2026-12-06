@@ -25,7 +25,7 @@ public sealed record PersonLinkView(
 public sealed record PersonLinkEvidenceView(Guid RequestId, Guid PersonId, string SignInId, DateOnly StartDate, string? EvidenceNote, IReadOnlyList<PersonLinkEvidenceValue> Values);
 
 /// <summary>One listed attribute's value; <see cref="Current"/> false means it isn't current under today's catalog (DL-113).</summary>
-public sealed record PersonLinkEvidenceValue(string Key, string? Value, bool Current);
+public sealed record PersonLinkEvidenceValue(string Key, string? Value, bool Current, bool Withheld = false);
 
 /// <summary>The evidence note's rules (DL-120 c), for the endpoint's shape check; the domain keeps them.</summary>
 public static class PersonLinkEvidenceRules
