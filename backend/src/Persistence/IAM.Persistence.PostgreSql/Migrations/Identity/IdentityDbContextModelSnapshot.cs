@@ -809,6 +809,8 @@ namespace IAM.Persistence.PostgreSql.Migrations.Identity
                         {
                             t.HasTrigger("tr_person_anonymisation_request_decided_immutable");
 
+                            t.HasTrigger("tr_person_anonymisation_request_insert");
+
                             t.HasCheckConstraint("ck_person_anonymisation_request_checker_code", "\"checker\" <> '' AND \"checker\" = btrim(\"checker\")");
 
                             t.HasCheckConstraint("ck_person_anonymisation_request_maker_code", "\"maker\" <> '' AND \"maker\" = btrim(\"maker\")");

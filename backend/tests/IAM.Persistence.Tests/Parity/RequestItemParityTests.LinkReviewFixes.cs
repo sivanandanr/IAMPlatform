@@ -117,12 +117,11 @@ public sealed partial class RequestItemParityTests
         var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
         string[] columns = ["Id", "Basis", "ApprovalActions", "State", "Problem", "ReceivedAtUtc", "Attempts", "UndoAttempts", "Postponements", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
         var insert = $"INSERT INTO {table} ({string.Join(", ", columns.Select(Col))}) VALUES ('{item}', 'Approval', 1, 'Blocked', 'LinkUnverified', {now}, 0, 0, 0, {now}, 't', {now}, 't', 1);";
+        // DL-120 j: exactly the migration's statements, so a change to them is tested too.
         var (off, on, backfill, shape) = IsSqlServer
-            ? ("DISABLE TRIGGER [provisioning].[TR_ProvisioningItem_Guarded] ON [provisioning].[ProvisioningItem];",
-                "ENABLE TRIGGER [provisioning].[TR_ProvisioningItem_Guarded] ON [provisioning].[ProvisioningItem];",
+            ? (IAM.Persistence.SqlServer.Migrations.Provisioning.LinkProblemRecorded.GuardOff, IAM.Persistence.SqlServer.Migrations.Provisioning.LinkProblemRecorded.GuardOn,
                 IAM.Persistence.SqlServer.Migrations.Provisioning.LinkProblemRecorded.Backfill, IAM.Persistence.SqlServer.Migrations.Provisioning.LinkProblemRecorded.Shape)
-            : ("ALTER TABLE provisioning.provisioning_item DISABLE TRIGGER tr_provisioning_item_guarded;",
-                "ALTER TABLE provisioning.provisioning_item ENABLE TRIGGER tr_provisioning_item_guarded;",
+            : (IAM.Persistence.PostgreSql.Migrations.Provisioning.LinkProblemRecorded.GuardOff, IAM.Persistence.PostgreSql.Migrations.Provisioning.LinkProblemRecorded.GuardOn,
                 IAM.Persistence.PostgreSql.Migrations.Provisioning.LinkProblemRecorded.Backfill, IAM.Persistence.PostgreSql.Migrations.Provisioning.LinkProblemRecorded.Shape);
         var read = $"SELECT {Col("IntegrityProblem")} FROM {table} WHERE {Col("Id")} = '{item}';";
         var begin = IsSqlServer ? "BEGIN TRANSACTION;" : "BEGIN;";
@@ -131,8 +130,63 @@ public sealed partial class RequestItemParityTests
         var without = $"{begin} ALTER TABLE {table} DROP CONSTRAINT {shapeName}; {insert} {shape}; ROLLBACK;";
         (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.MigratorConnectionString, without, Ct))).Message.ShouldContain(IsSqlServer ? "CK_ProvisioningItem_Shape" : "ck_provisioning_item_shape");
 
+        var mode = IsSqlServer
+            ? "SELECT CASE WHEN is_disabled = 0 THEN 'A' ELSE 'D' END FROM sys.triggers WHERE name = 'TR_ProvisioningItem_Guarded';"
+            : "SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'tr_provisioning_item_guarded';";
+        (await db.ScalarAsync(db.MigratorConnectionString, $"{begin} {off} {on} {mode} ROLLBACK;", Ct))?.ToString().ShouldBe("A", "the guard fires always once it is back on");
         var with = $"{begin} ALTER TABLE {table} DROP CONSTRAINT {shapeName}; {insert} {off} {backfill} {on} {shape}; {read} ROLLBACK;";
         (await db.ScalarAsync(db.MigratorConnectionString, with, Ct))?.ToString().ShouldBe("Unrecorded");
         Convert.ToInt64(await db.ScalarAsync(db.MigratorConnectionString, $"SELECT COUNT(*) FROM {table} WHERE {Col("Id")} = '{item}'", Ct), System.Globalization.CultureInfo.InvariantCulture).ShouldBe(0, "rolled back");
+    }
+
+    [Fact]
+    public async Task EveryGuardTriggerFiresAlways()
+    {
+        // DL-120 j: no guard is left switched off, or (PostgreSQL) firing only outside replica sessions.
+        var (all, weak) = IsSqlServer
+            ? ("SELECT COUNT(*) FROM sys.triggers WHERE parent_class = 1", "SELECT COUNT(*) FROM sys.triggers WHERE parent_class = 1 AND is_disabled = 1")
+            : ("SELECT COUNT(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname NOT IN ('pg_catalog', 'information_schema')",
+                "SELECT COUNT(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND t.tgenabled <> 'A'");
+        Convert.ToInt64(await db.ScalarAsync(db.MigratorConnectionString, all, Ct), System.Globalization.CultureInfo.InvariantCulture).ShouldBeGreaterThan(50, "the guards are there to check");
+        Convert.ToInt64(await db.ScalarAsync(db.MigratorConnectionString, weak, Ct), System.Globalization.CultureInfo.InvariantCulture).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task NoLoginInsertsAnAnonymisationRequestThatIsAlreadyDecided()
+    {
+        // DL-120 j (rule 4): an anonymisation request starts as Proposed; a decided one can't be written straight in, so one login can't
+        // anonymise someone on its own.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var (_, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", "00199", key, Department, Guid.NewGuid().ToString("N"));
+        var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
+        var (yes, no) = IsSqlServer ? ("1", "0") : ("true", "false");
+        string[] columns = ["Id", "PersonId", "Maker", "Reason", "ProposedAtUtc", "State", "Checker", "DecisionReason", "DecidedAtUtc", "LegalHoldCleared", "CreatedAtUtc", "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "Version"];
+        foreach (var (state, checker, decided, cleared) in new[] { ("Approved", "'b'", now, yes), ("Rejected", "'b'", now, no), ("Withdrawn", "'a'", now, no) })
+        {
+            var sql = $"INSERT INTO {IdentityTable("PersonAnonymisationRequest")} ({string.Join(", ", columns.Select(Col))}) "
+                + $"VALUES ('{Guid.CreateVersion7()}', '{person}', 'a', 'r', {now}, '{state}', {checker}, 'd', {decided}, {cleared}, {now}, 'x', {now}, 'x', 1)";
+            (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldContain("only a second person decides them (DL-120)", Case.Sensitive, sql);
+        }
+
+        // A proposal is written as before.
+        await db.ExecuteAsync(db.IdentityAppConnectionString,
+            $"INSERT INTO {IdentityTable("PersonAnonymisationRequest")} ({string.Join(", ", columns.Select(Col))}) "
+            + $"VALUES ('{Guid.CreateVersion7()}', '{person}', 'a', 'r', {now}, 'Proposed', NULL, NULL, NULL, {no}, {now}, 'x', {now}, 'x', 1)", Ct);
+    }
+
+    [Fact]
+    public async Task ANewNoteIsNeverTheErasureMarkerInAnyCase()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var source = $"pilot_{tag}";
+        var (_, key) = await PublishAttributeAsync(source);
+        var person = await RecordJoinerAsync(source, "e-1", "00200", key, Department, Guid.NewGuid().ToString("N"));
+        var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
+        var sql = $"INSERT INTO {IdentityTable("PersonLinkRequest")} ({Col("Id")}, {Col("PersonId")}, {Col("SignInId")}, {Col("Maker")}, {Col("Reason")}, {Col("EvidenceNote")}, {Col("ProposedAtUtc")}, {Col("State")}, "
+            + $"{Col("CreatedAtUtc")}, {Col("CreatedBy")}, {Col("ModifiedAtUtc")}, {Col("ModifiedBy")}, {Col("Version")}) "
+            + $"VALUES ('{Guid.CreateVersion7()}', '{person}', 'case-{tag}', 'a', 'r', '(Erased: Person Anonymised)', {now}, 'Proposed', {now}, 'x', {now}, 'x', 1)";
+        (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldContain("says what the maker checked (DL-120)", Case.Sensitive, sql);
     }
 }

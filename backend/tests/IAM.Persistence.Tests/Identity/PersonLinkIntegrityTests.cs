@@ -35,6 +35,20 @@ public sealed class PersonLinkIntegrityTests
     }
 
     [Fact]
+    public void AnErasedNoteIsJudgedByWhetherThePersonIsAnonymised()
+    {
+        // DL-120 j: once the person is anonymised the erased note can't be checked against its hash, but the rest of the trail still is;
+        // the marker on a person who isn't anonymised was written by someone else.
+        var row = Row();
+        var trail = Trail(row);
+        var erased = Row(note: PersonLinkEvidence.Erased, id: row.Id);
+        PersonLinkIntegrityCheck.Compare(erased, trail, personAnonymised: true).ShouldBeNull("the caller reports PersonAnonymised");
+        PersonLinkIntegrityCheck.Compare(erased, trail).ShouldBe("EvidenceMismatch");
+        PersonLinkIntegrityCheck.Compare(erased, [trail[0], trail[1] with { ActorId = "mallory" }], personAnonymised: true).ShouldBe("AuditMismatch", "a changed record is still found");
+        PersonLinkIntegrityCheck.Compare(erased, [trail[0], With(trail[1], "evidenceHash", "0")], personAnonymised: true).ShouldBe("EvidenceMismatch", "the approval still names the proposal's note");
+    }
+
+    [Fact]
     public void ARowThatIsNotAnApprovedLinkInForceIsNotTrusted()
     {
         var waiting = Row();

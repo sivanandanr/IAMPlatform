@@ -70,18 +70,21 @@ public sealed partial class PersonLinkIntegrityCheck(IdentityDbContext db, IAudi
             return "AuditTooLong";
         }
 
-        var problem = Compare(row, entries);
+        // DL-120 j: whether the person is anonymised is read from the person, not guessed from the note (a link from before DL-120 has
+        // none). The records are still compared, so a changed record is logged even then.
+        var anonymised = await db.People.AsNoTracking().AnyAsync(p => p.Id == row.PersonId && p.AnonymisedByRequestId != null, cancellationToken).ConfigureAwait(false);
+        var problem = Compare(row, entries, anonymised);
         if (problem is not null && TamperCodes.Contains(problem) && logger is not null)
         {
             // Ids and a code only: never a sign-in id, a value or the note.
             LogUntrusted(logger, linkId, problem);
         }
 
-        return problem;
+        return anonymised ? "PersonAnonymised" : problem;
     }
 
     /// <summary>Null when the link row is in force and agrees with the trail, else a problem code.</summary>
-    public static string? Compare(PersonLinkRequestRow row, IReadOnlyList<AuditTrailEntry> entries)
+    public static string? Compare(PersonLinkRequestRow row, IReadOnlyList<AuditTrailEntry> entries, bool personAnonymised = false)
     {
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(entries);
@@ -95,11 +98,12 @@ public sealed partial class PersonLinkIntegrityCheck(IdentityDbContext db, IAudi
             return "Ended";
         }
 
-        // DL-120 i: the database allows the erased marker only once the person is anonymised; such a link is never trusted, and this is
-        // not a sign of tampering.
-        if (string.Equals(row.EvidenceNote, PersonLinkEvidence.Erased, StringComparison.Ordinal))
+        // DL-120 i and j: the database allows the erased marker only once the person is anonymised. Then the note can't be checked against
+        // its hash, and the rest still is; the marker on a person who isn't anonymised was written by someone else.
+        var erased = string.Equals(row.EvidenceNote, PersonLinkEvidence.Erased, StringComparison.Ordinal);
+        if (erased && !personAnonymised)
         {
-            return "PersonAnonymised";
+            return "EvidenceMismatch";
         }
 
         var linkRecords = entries.Where(e => LinkActions.Contains(e.Action)).ToList();
@@ -128,9 +132,9 @@ public sealed partial class PersonLinkIntegrityCheck(IdentityDbContext db, IAudi
         }
 
         // DL-120 c: a link proposed with evidence carries its hash in the proposal record; the row's note must be the one recorded.
-        if (proposed[0].Payload.TryGetValue("evidenceHash", out var evidenceHash)
+        if (!erased && (proposed[0].Payload.TryGetValue("evidenceHash", out var evidenceHash)
             ? row.EvidenceNote is null || !string.Equals(evidenceHash, PersonLinkEvidence.Hash(row.EvidenceNote), StringComparison.Ordinal)
-            : row.EvidenceNote is not null)
+            : row.EvidenceNote is not null))
         {
             return "EvidenceMismatch";
         }
