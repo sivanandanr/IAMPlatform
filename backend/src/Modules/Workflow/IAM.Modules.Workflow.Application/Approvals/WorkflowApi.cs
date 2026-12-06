@@ -39,7 +39,7 @@ public static class WorkflowApi
                     ApprovalRefusal.NotEligible or ApprovalRefusal.NotRequester or ApprovalRefusal.InvalidActor
                         or ApprovalRefusal.EscalatorConflict or ApprovalRefusal.IndependentEscalatorConflict
                         or ApprovalRefusal.ProposerCannotApproveEscalation or ApprovalRefusal.EscalatePermissionMissing
-                        or ApprovalRefusal.CancelPermissionMissing => WorkflowFailureKind.Forbidden,
+                        or ApprovalRefusal.CancelPermissionMissing or ApprovalRefusal.SamePerson => WorkflowFailureKind.Forbidden,
                     ApprovalRefusal.StaleVersion => WorkflowFailureKind.Conflict,
                     ApprovalRefusal.InstanceClosed or ApprovalRefusal.InstanceHeld or ApprovalRefusal.StageNotActive
                         or ApprovalRefusal.StageNotEscalatable or ApprovalRefusal.StageNotAwaitingApprovers or ApprovalRefusal.AlreadyDecided

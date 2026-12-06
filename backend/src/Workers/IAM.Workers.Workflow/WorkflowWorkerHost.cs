@@ -3,6 +3,7 @@ using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Catalog.Infrastructure;
+using IAM.Modules.Identity.Infrastructure;
 using IAM.Modules.Organization.Infrastructure;
 using IAM.Modules.Request.Infrastructure;
 using IAM.Modules.Workflow.Contracts;
@@ -60,6 +61,8 @@ public static class WorkflowWorkerHost
         services.AddAuditInfrastructure(configuration);
         services.AddCatalogInfrastructure();
         services.AddOrganizationInfrastructure();
+        // DL-122: who is one person under several sign-in ids, read through Identity's contract with the identity login.
+        services.AddIdentityInfrastructure();
         services.AddWorkflowInfrastructure();
 
         var section = configuration.GetSection(ApprovalTimeoutSettings.Section);

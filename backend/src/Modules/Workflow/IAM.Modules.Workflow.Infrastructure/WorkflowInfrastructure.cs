@@ -14,8 +14,8 @@ namespace IAM.Modules.Workflow.Infrastructure;
 
 /// <summary>
 /// Registers durable approval workflows (DL-072), approver resolution (DL-069) and the escalation gate (DL-070). Called by
-/// <c>WorkflowModule</c> in the API and by the workflow worker (DL-074); either needs <c>ConnectionStrings:workflow</c>, and
-/// the Catalog and Organization infrastructure for resolution.
+/// <c>WorkflowModule</c> in the API and by the workflow worker (DL-074); either needs <c>ConnectionStrings:workflow</c>, the
+/// Catalog and Organization infrastructure for resolution, and Identity's person links (<c>IPersonLinks</c>, DL-122).
 /// </summary>
 public static class WorkflowInfrastructure
 {
@@ -30,6 +30,7 @@ public static class WorkflowInfrastructure
         services.TryAddSingleton(sp => new ApproverResolutionSettings(sp.GetRequiredService<IConfiguration>()[FallbackWorkgroupSetting]));
         services.TryAddScoped<IApproverResolver, ApproverResolver>();
         services.TryAddScoped<IApprovalEscalation, ApprovalEscalationService>();
+        services.TryAddScoped<SamePersonRule>();
         services.TryAddScoped<ApprovalWorkflowService>();
         services.TryAddScoped<IApprovalWorkflow>(sp => sp.GetRequiredService<ApprovalWorkflowService>());
         services.TryAddScoped<IApprovalStageChecks, ApprovalStageChecks>();
@@ -44,12 +45,14 @@ public static class WorkflowInfrastructure
 
     /// <summary>
     /// Registers only the R-037 integrity check (DL-093), for a host that acts on approvals without running them: it needs
-    /// <c>ConnectionStrings:workflow</c> to read the log and the audit trail (<c>AddAuditTrail</c>, the audit login).
+    /// <c>ConnectionStrings:workflow</c> to read the log, the audit trail (<c>AddAuditTrail</c>, the audit login) and Identity's person
+    /// links (<c>IPersonLinks</c>, the identity login, DL-122).
     /// </summary>
     public static IServiceCollection AddApprovalIntegrity(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddIamDbContext<WorkflowDbContext>(WorkflowDbContext.SchemaName);
+        services.TryAddScoped<SamePersonRule>();
         services.TryAddScoped<IApprovalIntegrity, ApprovalIntegrityCheck>();
         return services;
     }

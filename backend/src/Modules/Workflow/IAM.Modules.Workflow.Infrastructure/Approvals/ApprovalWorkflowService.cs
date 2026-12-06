@@ -66,7 +66,8 @@ public sealed class ApprovalWorkflowService(
     IAuditActorAccessor actorAccessor,
     IPermissionEvaluator permissions,
     IApproverResolver resolver,
-    IRequestItemSource items) : IApprovalWorkflow
+    IRequestItemSource items,
+    SamePersonRule samePeople) : IApprovalWorkflow
 {
     /// <summary>Bounds on the inbox: at most 100 a page and 1,000 pages, so a request can't ask the database for everything.</summary>
     public const int MaxTaskPageSize = 100;
@@ -242,13 +243,13 @@ public sealed class ApprovalWorkflowService(
         ActAsync(instanceId, "cancel", WorkflowAuditActions.CancelAction, (actor, now) => ApprovalActionLog.Cancelled(actor, reason, expectedVersion, now), cancellationToken);
 
     public Task<ApprovalInstanceView> EscalateAsync(Guid instanceId, long expectedVersion, Guid stageId, IReadOnlyList<PersonId> newCandidates, string? reason, CancellationToken cancellationToken) =>
-        ActAsync(instanceId, "escalate", WorkflowAuditActions.EscalateAction, (actor, now) => ApprovalActionLog.Escalated(stageId, newCandidates, actor, reason, expectedVersion, now), cancellationToken);
+        ActAsync(instanceId, "escalate", WorkflowAuditActions.EscalateAction, (actor, now) => ApprovalActionLog.Escalated(stageId, newCandidates, actor, reason, expectedVersion, now), cancellationToken, named: newCandidates);
 
     public Task<ApprovalInstanceView> ProposeEscalationAsync(Guid instanceId, long expectedVersion, Guid stageId, IReadOnlyList<PersonId> newCandidates, string? reason, CancellationToken cancellationToken) =>
-        ActAsync(instanceId, "propose_escalation", WorkflowAuditActions.EscalateAction, (actor, now) => ApprovalActionLog.Proposed(stageId, newCandidates, actor, reason, expectedVersion, now), cancellationToken);
+        ActAsync(instanceId, "propose_escalation", WorkflowAuditActions.EscalateAction, (actor, now) => ApprovalActionLog.Proposed(stageId, newCandidates, actor, reason, expectedVersion, now), cancellationToken, named: newCandidates);
 
     public Task<ApprovalInstanceView> ApproveEscalationAsync(Guid instanceId, long expectedVersion, Guid stageId, IReadOnlyList<PersonId> reviewedCandidates, string? reason, CancellationToken cancellationToken) =>
-        ActAsync(instanceId, "approve_escalation", WorkflowAuditActions.EscalateAction, (actor, now) => ApprovalActionLog.EscalationApproved(stageId, reviewedCandidates, actor, reason, expectedVersion, now), cancellationToken);
+        ActAsync(instanceId, "approve_escalation", WorkflowAuditActions.EscalateAction, (actor, now) => ApprovalActionLog.EscalationApproved(stageId, reviewedCandidates, actor, reason, expectedVersion, now), cancellationToken, named: reviewedCandidates);
 
     public Task<ApprovalInstanceView> WithdrawEscalationAsync(Guid instanceId, long expectedVersion, Guid stageId, string? reason, CancellationToken cancellationToken) =>
         ActAsync(instanceId, "withdraw_escalation", WorkflowAuditActions.EscalateAction, (actor, now) => ApprovalActionLog.EscalationWithdrawn(stageId, actor, reason, expectedVersion, now), cancellationToken);
@@ -263,7 +264,8 @@ public sealed class ApprovalWorkflowService(
         Func<PersonId, DateTimeOffset, LoggedAction> build,
         CancellationToken cancellationToken,
         bool needsPerson = true,
-        Action? accepted = null)
+        Action? accepted = null,
+        IReadOnlyList<PersonId>? named = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var row = await db.Instances.SingleOrDefaultAsync(i => i.Id == instanceId, cancellationToken).ConfigureAwait(false)
@@ -311,6 +313,13 @@ public sealed class ApprovalWorkflowService(
                 throw new ApprovalRefusedException(permission == WorkflowAuditActions.CancelAction ? ApprovalRefusal.CancelPermissionMissing : ApprovalRefusal.EscalatePermissionMissing);
             }
 
+            // DL-122: nobody acts, or is named an approver, as the requester, the person getting access or the policy maker under another
+            // sign-in id.
+            if (needsPerson && await SamePersonAsync(loaded.Instance, step, actor, named, cancellationToken).ConfigureAwait(false))
+            {
+                throw new ApprovalRefusedException(ApprovalRefusal.SamePerson);
+            }
+
             action = build(actor, now);
             ApprovalActionLog.Apply(loaded.Instance, action);
 
@@ -333,6 +342,32 @@ public sealed class ApprovalWorkflowService(
         await SupplyOpenedLevelsAsync(tx, loaded, actions, now, step, cancellationToken).ConfigureAwait(false);
         await SaveAsync(tx, loaded, actions, before, cancellationToken).ConfigureAwait(false);
         return View(loaded, oversight: needsPerson && await CanAsync(actor, WorkflowAuditActions.ReadAction, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Whether the actor, or anyone the action names as an approver, is the requester, the person getting access or the policy maker
+    /// under another sign-in id (DL-122). The sign-in ids themselves are the engine's to refuse, with its own codes. Withdrawing is the
+    /// requester's own act, and cancelling before authorisation grants nothing, as in the engine (DL-056).
+    /// </summary>
+    private async Task<bool> SamePersonAsync(ApprovalInstance instance, string step, PersonId actor, IReadOnlyList<PersonId>? named, CancellationToken cancellationToken)
+    {
+        if (step == "withdraw" || (step == "cancel" && !instance.ProvisioningAuthorized))
+        {
+            return false;
+        }
+
+        var binding = instance.Binding;
+        bool Bound(PersonId p) => p == binding.Requester || p == binding.Beneficiary || p == binding.PolicyMaker;
+        var people = await samePeople.BoundPeopleAsync(binding, cancellationToken).ConfigureAwait(false);
+        foreach (var person in (IEnumerable<PersonId>)[actor, .. named ?? []])
+        {
+            if (!Bound(person) && await samePeople.IsOneOfAsync(person, people, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task<bool> CanAsync(PersonId person, string action, CancellationToken cancellationToken) =>
@@ -359,12 +394,15 @@ public sealed class ApprovalWorkflowService(
     private async Task SupplyOpenedLevelsAsync(IDbContextTransaction tx, Loaded loaded, List<(LoggedAction Action, long VersionAfter)> actions, DateTimeOffset now, string step, CancellationToken cancellationToken)
     {
         var instance = loaded.Instance;
-        HashSet<PersonId> excluded = [instance.Binding.Requester, instance.Binding.Beneficiary, instance.Binding.PolicyMaker];
+        IReadOnlySet<PersonId>? excluded = null;
         try
         {
             while (instance.State is ApprovalState.InProgress or ApprovalState.Held
                 && instance.Stages.FirstOrDefault(s => s.State == StageState.AwaitingApprovers && now < s.DeadlineUtc) is { } waiting)
             {
+                // DL-122: every sign-in id of the people the request is about is left off the list, read once a level opens.
+                excluded ??= await samePeople.ExcludedAsync(
+                    instance.Binding, await samePeople.BoundPeopleAsync(instance.Binding, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
                 var resolution = await resolver.ResolveAsync(waiting.Source, excluded, cancellationToken).ConfigureAwait(false);
                 var supplied = ApprovalActionLog.Supplied(waiting.StageId, resolution, now);
                 ApprovalActionLog.Apply(instance, supplied);

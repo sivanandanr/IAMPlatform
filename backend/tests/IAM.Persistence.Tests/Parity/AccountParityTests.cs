@@ -722,6 +722,8 @@ public sealed class AccountParityTests(ParityDatabase db)
         public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
             inner.EndedLinksAsync(signInId, fromUtc, toUtc, cancellationToken);
 
+        public Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) => inner.SignInIdsOfPersonAsync(personId, cancellationToken);
+
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => inner.EndedSignInIdsAsync(personId, cancellationToken);
 
         public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => inner.LinkPersonAsync(linkId, cancellationToken);
@@ -751,6 +753,8 @@ public sealed class AccountParityTests(ParityDatabase db)
 
         public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
             inner.EndedLinksAsync(signInId, fromUtc, toUtc, cancellationToken);
+
+        public Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) => inner.SignInIdsOfPersonAsync(personId, cancellationToken);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => inner.EndedSignInIdsAsync(personId, cancellationToken);
 
@@ -795,6 +799,8 @@ public sealed class AccountParityTests(ParityDatabase db)
 
         public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Guid>>(Person is { } person && (signInId == LinkedNow || signInId == signIn) ? [person] : []);
+
+        public Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(personId == Person ? [signIn] : []);
 

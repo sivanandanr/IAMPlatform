@@ -152,6 +152,7 @@ public sealed class WorkflowTimeoutWorkerParityTests(ParityDatabase db)
         new("ConnectionStrings:catalog", db.CatalogAppConnectionString),
         new("ConnectionStrings:organization", db.OrganizationAppConnectionString),
         new("ConnectionStrings:request", db.RequestAppConnectionString),
+        new("ConnectionStrings:identity", db.IdentityAppConnectionString),
         new("Workflow:Timeouts:BatchSize", batchSize.ToString(CultureInfo.InvariantCulture)),
         new("Messaging:RabbitMq:Host", "localhost"),
         new("Messaging:RabbitMq:VirtualHost", "iam"),
@@ -185,7 +186,7 @@ public sealed class WorkflowTimeoutWorkerParityTests(ParityDatabase db)
             new ApplicationApproverDirectory(TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString)),
             new WorkgroupDirectory(TestSupport.CreateOrganization(db.Provider, db.OrganizationAppConnectionString)),
             new ApproverResolutionSettings());
-        var service = new ApprovalWorkflowService(context, writer, clock, TestSupport.ProviderFor(db.Provider), new FixedActor(null), new NoPermissions(), resolver, new NoItemSource());
+        var service = new ApprovalWorkflowService(context, writer, clock, TestSupport.ProviderFor(db.Provider), new FixedActor(null), new NoPermissions(), resolver, new NoItemSource(), TestPeople.NoLinks);
         await service.StartAsync(binding, ApprovalRoute.Create([stage]), Ct);
         return id;
     }
@@ -371,6 +372,7 @@ public sealed class WorkflowWorkerHostTests
         new("ConnectionStrings:catalog", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("ConnectionStrings:organization", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("ConnectionStrings:request", "Host=localhost;Database=iam;Username=u;Password=p"),
+        new("ConnectionStrings:identity", "Host=localhost;Database=iam;Username=u;Password=p"),
         new("Messaging:RabbitMq:Host", "localhost"),
         new("Messaging:RabbitMq:VirtualHost", "iam"),
         new("Messaging:RabbitMq:UserName", "iam-workflow"),
@@ -388,7 +390,7 @@ public sealed class WorkflowWorkerHostTests
         }
 
         Should.Throw<Exception>(() => WorkflowWorkerHost.Build([], Complete.Where(s => s.Key != "IAM_DB_PROVIDER")));
-        foreach (var schema in new[] { "workflow", "catalog", "organization", "request" })
+        foreach (var schema in new[] { "workflow", "catalog", "organization", "request", "identity" })
         {
             Should.Throw<InvalidOperationException>(() => WorkflowWorkerHost.Build([], Complete.Where(s => s.Key != $"ConnectionStrings:{schema}")), schema)
                 .Message.ShouldContain(schema);

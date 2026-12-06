@@ -61,6 +61,13 @@ public interface IPersonLinks
     /// </summary>
     Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Every sign-in id the person was ever linked to by an approved link, in force or ended, anonymised or not (DL-122): the sign-in ids
+    /// that are this person and may not approve what this person asked for or gets. At most <see cref="EndedLinksLimit"/> + 1; more means
+    /// too many to judge, and callers refuse.
+    /// </summary>
+    Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken);
+
     /// <summary>How many ended links or sign-in ids are judged one by one; more is treated as waiting (DL-119 h).</summary>
     const int EndedLinksLimit = 50;
 }

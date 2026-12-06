@@ -17,6 +17,12 @@ public enum ApprovalIntegrityStatus
 
     /// <summary>The approval kept changing while it was checked; check again later.</summary>
     Changing = 5,
+
+    /// <summary>
+    /// The log and the audit agree, but someone who acted on the approval is now linked to the same HR person as its requester, the
+    /// person getting access or its policy maker, or there are too many links to judge (DL-122). Nothing acts on it.
+    /// </summary>
+    SamePerson = 6,
 }
 
 /// <summary>One stage of the route an approval was bound to, as replayed (DL-096). Enum-like fields carry their stable names.</summary>

@@ -385,7 +385,7 @@ public sealed partial class RequestItemParityTests
     {
         await using var workflow = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString);
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        return await new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit)).CheckAsync(instanceId, Ct);
+        return await new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit), new SamePersonRule(PersonLinkReader())).CheckAsync(instanceId, Ct);
     }
 
     /// <summary>
@@ -466,7 +466,7 @@ public sealed partial class RequestItemParityTests
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString);
         var decider = new ProvisioningDecider(
-            integrity ?? new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit)),
+            integrity ?? new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit), new SamePersonRule(PersonLinkReader())),
             new RequestItemSource(request),
             new EntitlementDirectory(catalog),
             new AccountDirectory(accounts),
