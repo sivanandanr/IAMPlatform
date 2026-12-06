@@ -311,7 +311,7 @@ public sealed class JoinerPlanParityTests(ParityDatabase db)
         TestSupport.CreatePolicy(db.Provider, db.PolicyAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
 
     private static AuditWriter Writer(string actor, DatabaseProvider provider, params string[] actions) =>
-        new(TestSupport.ProviderFor(provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(actions.Select(a => new AuditActionRegistration(a))));
+        new(TestAudit.Keyring, TestSupport.ProviderFor(provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(actions.Select(a => new AuditActionRegistration(a))));
 
     private string Lifecycle(string table) => IsSqlServer ? $"[lifecycle].[{table}]" : $"lifecycle.{IamModelConventions.ToSnakeCase(table)}";
 

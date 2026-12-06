@@ -68,6 +68,12 @@ Deployment order: `bootstrap-module.sql` for schema `audit` → `grant-audit-rol
 - `IAM.Api.Tests`: the API resolves `IAuditWriter`.
 Results and mutation checks are recorded in ADR-0010.
 
+## Amendment: keyed row proof (DL-121, P0-013b, 2026-12-06; pending Security Architect and a person's approval)
+- Every row carries `MacKeyId` and `RowMac`: HMAC-SHA256 over `["iam.audit.row.mac.v1", keyId, RowHash]` under a key from the host's secret configuration (`AuditKeyring`; `Audit:Integrity:ActiveKeyId`, `Audit:Integrity:Keys:<id>`). The writer signs in the same insert; hosts don't start without the keys.
+- Readers that decide (`AuditTrail`) recompute the row hash from the columns, check the proof against it and leave out, and log, any row that fails. Auditor traces show such rows as not intact.
+- Rows from before the proof are no evidence (the table stays append-only; nothing is re-signed). Migration `AuditRowProof`, forward-only.
+- This closes the forge by a module login's own `INSERT` for the checks that decide. It doesn't stop a host holding a key, a deleted row (still the sealer and WORM export below) or an unchecked `EffectiveActorId`. Runbook: `docs/runbooks/AUDIT_INTEGRITY_KEYS.md`.
+
 ## Not implemented (S1-07)
 - Keyed hash-chain sealing every minute (spec §12.6): planned cluster-singleton sealer under advisory lock writing `audit.EvidenceAnchor` (Seq range, batch digest, previous anchor hash, HMAC/signature with vault key id); must not assume gap-free `Seq`.
 - Database-side insert procedure; SIEM/WORM export; retention and legal hold (DL-023); audit read API or screen; audit calls from feature modules (they arrive with their stories); actor model for background workers.

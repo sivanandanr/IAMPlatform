@@ -602,7 +602,7 @@ public sealed class AccountParityTests(ParityDatabase db)
     {
         await using var context = Context("system:provisioning");
         var recorder = new AccountProvisioningService(context,
-            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:provisioning"), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
+            new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:provisioning"), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
             TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(context, links ?? new EndedLinks("nobody"), ProvisioningTimes.AsRecorded));
         var name = NewName("made");
         return await recorder.RecordCreatedAsync(
@@ -630,7 +630,7 @@ public sealed class AccountParityTests(ParityDatabase db)
     {
         var context = Context(actor);
         var gate = new AccountReviewGate(context, links, items ?? ProvisioningTimes.AsRecorded);
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new ReviewScope(context, gate, new AccountReviewService(context, gate, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), DefaultPermissions, links));
     }
@@ -862,7 +862,7 @@ public sealed class AccountParityTests(ParityDatabase db)
     private Scope Service(string actor, FakePermissions? permissions = null, IPersonLinks? links = null)
     {
         var context = Context(actor);
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new Scope(context, new AccountAdministrationService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions ?? DefaultPermissions, new FakeApplications(), new FakeAttributes(),

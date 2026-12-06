@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace IAM.Modules.Audit.Endpoints;
@@ -23,10 +24,11 @@ public static class AuditModule
     /// <summary>Route prefix reserved for this module's endpoints.</summary>
     public const string RoutePrefix = "/api/audit";
 
-    public static IServiceCollection AddAuditModule(this IServiceCollection services)
+    /// <summary>Registers the module; the host doesn't start without the audit keys in <paramref name="configuration"/> (DL-121).</summary>
+    public static IServiceCollection AddAuditModule(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddAuditInfrastructure();
+        services.AddAuditInfrastructure(configuration);
         services.AddAuditTraces();
         services.AddExceptionHandler<AuditTraceExceptionHandler>();
         return services;

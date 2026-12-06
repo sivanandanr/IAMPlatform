@@ -50,6 +50,7 @@ public sealed class AuditWriter : IAuditWriter
         nameof(AuditEventRow.Reason), nameof(AuditEventRow.CorrelationId), nameof(AuditEventRow.CausationId),
         nameof(AuditEventRow.PolicyVersionRef), nameof(AuditEventRow.PolicyVersionHash),
         nameof(AuditEventRow.PayloadCanonical), nameof(AuditEventRow.RowHash), nameof(AuditEventRow.SchemaVersion),
+        nameof(AuditEventRow.MacKeyId), nameof(AuditEventRow.RowMac),
     ];
 
     private static readonly string SqlServerInsert = BuildInsert(DatabaseProvider.SqlServer);
@@ -59,9 +60,11 @@ public sealed class AuditWriter : IAuditWriter
     private readonly TimeProvider _clock;
     private readonly IAuditActorAccessor _actor;
     private readonly AuditActionCatalog _catalog;
+    private readonly AuditKeyring _keys;
 
-    public AuditWriter(IIamDatabaseProvider databaseProvider, TimeProvider clock, IAuditActorAccessor actor, AuditActionCatalog catalog)
+    public AuditWriter(AuditKeyring keys, IIamDatabaseProvider databaseProvider, TimeProvider clock, IAuditActorAccessor actor, AuditActionCatalog catalog)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(databaseProvider);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(actor);
@@ -70,6 +73,7 @@ public sealed class AuditWriter : IAuditWriter
         _clock = clock;
         _actor = actor;
         _catalog = catalog;
+        _keys = keys;
     }
 
     /// <summary>The INSERT statement for <paramref name="provider"/>; throws for an unsupported provider.</summary>
@@ -108,6 +112,9 @@ public sealed class AuditWriter : IAuditWriter
                 row.Id, row.RecordedAtUtc, row.OccurredAtUtc, row.ActorId, row.EffectiveActorId, row.Action, row.TargetType,
                 row.TargetId, row.Outcome, row.Reason, row.CorrelationId, row.CausationId, row.PolicyVersionRef,
                 row.PolicyVersionHash, row.PayloadCanonical, row.RowHash, row.SchemaVersion,
+
+                // P0-013b (DL-121): the keyed proof, so a row written by SQL without the key is never evidence.
+                _keys.ActiveKeyId, _keys.Sign(row.RowHash),
             ];
             for (var i = 0; i < values.Length; i++)
             {

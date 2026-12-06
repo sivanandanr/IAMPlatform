@@ -11,7 +11,7 @@ The stored access model (schema `configuration`: roles, role actions, assignment
 If any check fails, the read fails with `AccessStoreIntegrityException` (`Check` = `rule`, `hash`, `link` or `change`) and an `administration.access.integrity_failed` audit event (outcome Failed, payload `step` and `check`). **Every access check then fails closed**: nobody can read the model, propose, approve or bootstrap until it is repaired. That is deliberate (CLAUDE.md rule 3).
 
 ## What it does not protect
-The hash has no secret key (R-033). Someone with the module's database login can rewrite the tables **and** forge a matching version chain, and nothing will notice. A keyed hash waits for the vault (P0-013b, DL-061a). Until then, treat the module login and the migrator as able to grant roles, and restrict and monitor them.
+The hash has no secret key (R-033). Someone with the module's database login can rewrite the tables **and** forge a matching version chain, and nothing will notice. A keyed hash for this model waits for a later slice (DL-061a); since DL-121 audit rows carry a keyed proof (`AUDIT_INTEGRITY_KEYS.md`), but this model's own hash doesn't. Until then, treat the module login and the migrator as able to grant roles, and restrict and monitor them.
 
 ## When it fires
 1. Treat it as a security incident first: someone may have written to `configuration` outside the application.

@@ -36,7 +36,7 @@ public sealed partial class RequestItemParityTests
 
         // The audit of the completion says the same, by assignment and hash, never the name itself.
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        var completed = (await new AuditTrail(audit).ForTargetAsync("workflow.approval", item.ToString("D"), 100, Ct))
+        var completed = (await TestAudit.Trail(audit).ForTargetAsync("workflow.approval", item.ToString("D"), 100, Ct))
             .Single(e => e.Action == "workflow.approval.completed");
         completed.Payload["nameHash"].ShouldBe(recorded.NameHash);
         completed.Payload["nameAssignmentId"].ShouldBe(recorded.AssignmentId.Value.ToString("D"));

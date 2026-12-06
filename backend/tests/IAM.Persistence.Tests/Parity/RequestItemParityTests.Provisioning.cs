@@ -166,14 +166,15 @@ public sealed partial class RequestItemParityTests
         (await HandleAsync(world, Authorized(started.Id, 1))).ShouldBe(MessageOutcome.Processed);
         (await FindPlannedAsync(started.Id)).ShouldBeNull("an approval that authorised nothing blocks nothing either");
 
-        // A forged second audit record of an action: the stores disagree.
+        // A forged second audit record of an action, written without the audit key: it is no evidence (DL-121), so it neither backs nor
+        // blocks the genuine approval, which still plans the item.
         // (One waiting item per person and entitlement: each case below has its own world.)
         var other = await WorldAsync();
         var duplicated = await ApprovedAsync(other, new SubmitItem(other.Beneficiary, other.Standard, other.Primary, null, null, null));
         await ForgeAuditAsync(duplicated, sequence: 2);
-        (await IntegrityAsync(duplicated)).ShouldSatisfyAllConditions(r => r.Status.ShouldBe(ApprovalIntegrityStatus.Mismatch), r => r.Problem.ShouldBe("AuditDuplicate"));
+        (await IntegrityAsync(duplicated)).Status.ShouldBe(ApprovalIntegrityStatus.Verified);
         (await HandleAsync(other, await WorkflowEnvelopeAsync(duplicated, ApprovalAuthorized.MessageType))).ShouldBe(MessageOutcome.Processed);
-        (await PlannedAsync(duplicated)).Item.IntegrityProblem.ShouldBe("AuditDuplicate");
+        (await PlannedAsync(duplicated)).Item.State.ShouldBe(ProvisioningState.Planned);
 
         // A forged action appended to the log by SQL with the workflow login: the log no longer replays.
         var third = await WorldAsync();
@@ -187,7 +188,7 @@ public sealed partial class RequestItemParityTests
         (await HandleAsync(third, await WorkflowEnvelopeAsync(forged, ApprovalAuthorized.MessageType))).ShouldBe(MessageOutcome.Processed);
         (await PlannedAsync(forged)).Item.IntegrityProblem.ShouldBe("DoesNotReplay");
 
-        foreach (var id in new[] { unknown, duplicated, forged })
+        foreach (var id in new[] { unknown, forged })
         {
             (await AuditCountAsync(id.ToString(), ProvisioningAuditActions.Planned, "Succeeded")).ShouldBe(0, "nothing planned");
             (await AuditCountAsync(id.ToString(), ProvisioningAuditActions.Blocked, "Denied")).ShouldBe(1);
@@ -384,15 +385,18 @@ public sealed partial class RequestItemParityTests
     {
         await using var workflow = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString);
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        return await new ApprovalIntegrityCheck(workflow, new AuditTrail(audit)).CheckAsync(instanceId, Ct);
+        return await new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit)).CheckAsync(instanceId, Ct);
     }
 
-    /// <summary>What a forger with the workflow login could add: a second audit record of an action, with a made-up hash.</summary>
+    /// <summary>
+    /// What a forger with the workflow login could add: a second audit record of an action, with a made-up hash, signed with a key it
+    /// guessed (it doesn't hold the audit key, DL-121).
+    /// </summary>
     private async Task ForgeAuditAsync(Guid instanceId, int sequence)
     {
         await using var context = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString);
         await using var tx = await context.Database.BeginTransactionAsync(Ct);
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("mallory"),
+        var writer = new AuditWriter(TestAudit.Forger, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("mallory"),
             new AuditActionCatalog(WorkflowAuditActions.All.Select(a => new AuditActionRegistration(a))));
         await writer.AppendAsync(tx.GetDbTransaction(), new AuditEventRecord
         {
@@ -446,7 +450,7 @@ public sealed partial class RequestItemParityTests
     {
         const string actor = "system:provisioning";
         var context = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var (decider, contexts) = Decider(bindings);
         var handler = new AuthorizedApprovals(context, TestSupport.ProviderFor(db.Provider), TimeProvider.System, writer, decider);
@@ -462,7 +466,7 @@ public sealed partial class RequestItemParityTests
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString);
         var decider = new ProvisioningDecider(
-            integrity ?? new ApprovalIntegrityCheck(workflow, new AuditTrail(audit)),
+            integrity ?? new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit)),
             new RequestItemSource(request),
             new EntitlementDirectory(catalog),
             new AccountDirectory(accounts),

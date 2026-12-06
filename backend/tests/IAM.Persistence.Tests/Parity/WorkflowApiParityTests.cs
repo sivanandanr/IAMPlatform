@@ -216,7 +216,7 @@ public sealed class WorkflowApiParityTests(ParityDatabase db) : IDisposable
         var id = Guid.CreateVersion7();
         var binding = new ApprovalBinding(id, Guid.CreateVersion7(), Guid.CreateVersion7(), new string('b', 64), Guid.CreateVersion7(), Guid.CreateVersion7(), Requester, PersonId.Create("wfapi-beneficiary"), PersonId.Create("wfapi-policy-maker"));
         var context = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:request")));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:request"), new AuditActionCatalog(WorkflowAuditActions.All.Select(x => new AuditActionRegistration(x))));
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:request"), new AuditActionCatalog(WorkflowAuditActions.All.Select(x => new AuditActionRegistration(x))));
         var resolver = new ApproverResolver(
             new ApplicationApproverDirectory(TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString)),
             new WorkgroupDirectory(TestSupport.CreateOrganization(db.Provider, db.OrganizationAppConnectionString)),

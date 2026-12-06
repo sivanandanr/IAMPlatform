@@ -677,7 +677,7 @@ public sealed class AttributeCatalogParityTests(ParityDatabase db)
     private ServiceScope Service(string? actor = Author, bool registerAuditActions = true, FakePermissions? permissions = null)
     {
         var context = Identity(actor);
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider),
             TimeProvider.System,
             new FixedActor(actor),

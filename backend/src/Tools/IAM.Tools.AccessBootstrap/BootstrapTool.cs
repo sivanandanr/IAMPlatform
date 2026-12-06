@@ -159,7 +159,7 @@ internal static class BootstrapTool
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IAuditActorAccessor>(new OperatorActor($"system:bootstrap:{parsed.Operator}"));
         services.AddLogging();
-        services.AddAuditModule();
+        services.AddAuditModule(configuration);
         services.AddAdministrationModule();
         await using var root = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 

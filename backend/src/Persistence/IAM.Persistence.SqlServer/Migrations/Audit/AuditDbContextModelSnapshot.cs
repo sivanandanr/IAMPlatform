@@ -61,6 +61,12 @@ namespace IAM.Persistence.SqlServer.Migrations.Audit
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("MacKeyId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
                     b.Property<DateTimeOffset>("OccurredAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("datetimeoffset(6)");
@@ -93,6 +99,13 @@ namespace IAM.Persistence.SqlServer.Migrations.Audit
 
                     b.Property<string>("RowHash")
                         .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("RowMac")
                         .HasMaxLength(64)
                         .HasColumnType("nchar(64)")
                         .IsFixedLength()
@@ -139,11 +152,15 @@ namespace IAM.Persistence.SqlServer.Migrations.Audit
 
                             t.HasCheckConstraint("CK_AuditEvent_CorrelationId_Code", "DATALENGTH([CorrelationId]) > 0 AND DATALENGTH([CorrelationId]) = DATALENGTH(LTRIM(RTRIM([CorrelationId])))");
 
+                            t.HasCheckConstraint("CK_AuditEvent_MacKeyId_Code", "DATALENGTH([MacKeyId]) > 0 AND DATALENGTH([MacKeyId]) = DATALENGTH(LTRIM(RTRIM([MacKeyId])))");
+
                             t.HasCheckConstraint("CK_AuditEvent_Outcome_Code", "DATALENGTH([Outcome]) > 0 AND DATALENGTH([Outcome]) = DATALENGTH(LTRIM(RTRIM([Outcome])))");
 
                             t.HasCheckConstraint("CK_AuditEvent_PolicyVersionHash_Code", "DATALENGTH([PolicyVersionHash]) > 0 AND DATALENGTH([PolicyVersionHash]) = DATALENGTH(LTRIM(RTRIM([PolicyVersionHash])))");
 
                             t.HasCheckConstraint("CK_AuditEvent_RowHash_Code", "DATALENGTH([RowHash]) > 0 AND DATALENGTH([RowHash]) = DATALENGTH(LTRIM(RTRIM([RowHash])))");
+
+                            t.HasCheckConstraint("CK_AuditEvent_RowMac_Code", "DATALENGTH([RowMac]) > 0 AND DATALENGTH([RowMac]) = DATALENGTH(LTRIM(RTRIM([RowMac])))");
 
                             t.HasCheckConstraint("CK_AuditEvent_TargetType_Code", "DATALENGTH([TargetType]) > 0 AND DATALENGTH([TargetType]) = DATALENGTH(LTRIM(RTRIM([TargetType])))");
                         });

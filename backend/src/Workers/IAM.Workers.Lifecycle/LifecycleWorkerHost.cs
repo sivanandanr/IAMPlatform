@@ -57,7 +57,7 @@ public static class LifecycleWorkerHost
         services.TryAddSingleton<IPermissionEvaluator, NoPermissions>();
 
         // Each module with its own login: the HR event log (lifecycle) and the people (identity, through its contract only).
-        services.AddAuditInfrastructure();
+        services.AddAuditInfrastructure(configuration);
         services.AddIdentityInfrastructure();
         services.AddLifecycleInfrastructure();
 

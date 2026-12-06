@@ -158,6 +158,7 @@ public sealed class WorkflowTimeoutWorkerParityTests(ParityDatabase db)
         new("Messaging:RabbitMq:UserName", "iam-workflow"),
         new("Messaging:RabbitMq:Password", "not-used-here"),
         new("Messaging:RabbitMq:UseTls", "false"),
+        .. TestAudit.Settings,
     ]);
 
     /// <summary>Other tests leave due instances too, so this runs passes until the ones named here are no longer due.</summary>
@@ -179,7 +180,7 @@ public sealed class WorkflowTimeoutWorkerParityTests(ParityDatabase db)
         var clock = new FixedClock(at);
         var binding = new ApprovalBinding(id, Guid.CreateVersion7(), Guid.CreateVersion7(), new string('c', 64), Guid.CreateVersion7(), Guid.CreateVersion7(), Requester, PersonId.Create("wft-beneficiary"), PersonId.Create("wft-policy-maker"));
         var context = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString, new AuditingSaveChangesInterceptor(clock, new FixedActor("system:request")));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), clock, new FixedActor("system:request"), new AuditActionCatalog(WorkflowAuditActions.All.Select(x => new AuditActionRegistration(x))));
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), clock, new FixedActor("system:request"), new AuditActionCatalog(WorkflowAuditActions.All.Select(x => new AuditActionRegistration(x))));
         var resolver = new ApproverResolver(
             new ApplicationApproverDirectory(TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString)),
             new WorkgroupDirectory(TestSupport.CreateOrganization(db.Provider, db.OrganizationAppConnectionString)),
@@ -375,6 +376,7 @@ public sealed class WorkflowWorkerHostTests
         new("Messaging:RabbitMq:UserName", "iam-workflow"),
         new("Messaging:RabbitMq:Password", "p"),
         new("Messaging:RabbitMq:UseTls", "false"),
+        .. TestAudit.Settings,
     ];
 
     [Fact]
@@ -392,6 +394,7 @@ public sealed class WorkflowWorkerHostTests
                 .Message.ShouldContain(schema);
         }
 
+        Should.Throw<InvalidOperationException>(() => WorkflowWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith(IAM.Modules.Audit.Infrastructure.AuditKeyring.Section, StringComparison.Ordinal))), "no audit key, no worker (DL-121)");
         Should.Throw<ArgumentOutOfRangeException>(() => WorkflowWorkerHost.Build([], [.. Complete, new("Workflow:Timeouts:IntervalSeconds", "1")]));
         Should.Throw<ArgumentOutOfRangeException>(() => WorkflowWorkerHost.Build([], [.. Complete, new("Workflow:Timeouts:BatchSize", "501")]));
 

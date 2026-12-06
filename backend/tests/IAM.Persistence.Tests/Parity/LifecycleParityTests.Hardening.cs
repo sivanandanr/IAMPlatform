@@ -202,7 +202,7 @@ public sealed partial class LifecycleParityTests
     private AnonymisationScope Anonymisation(string actor, bool both = false)
     {
         var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(PersonAnonymisationAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var permissions = both
             ? new Grants((actor, AccessActions.PeopleAnonymise), (actor, AccessActions.PeopleApproveAnonymisation))

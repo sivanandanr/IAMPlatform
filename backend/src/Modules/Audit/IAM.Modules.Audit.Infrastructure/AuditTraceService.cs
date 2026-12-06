@@ -11,14 +11,16 @@ namespace IAM.Modules.Audit.Infrastructure;
 /// Audit traces (DL-116), read with the audit reader login. A person's trace follows the correlation ids of the audit events that name
 /// the person as their target and of the records each module says are theirs (<see cref="IPersonTraceRoots"/>): their HR events and
 /// joiner plans, their requests and their provisioning items. Pages are in arrival order; payload fields are filtered by
-/// <see cref="AuditTraceFields"/>; each row's hash is checked again, so a changed row reads as not intact.
+/// <see cref="AuditTraceFields"/>; each row's hash and keyed proof are checked again (DL-121), so a changed row, or one written without
+/// the key, reads as not intact. Auditors see such rows; the checks that decide leave them out (<see cref="AuditTrail"/>).
 /// </summary>
 public sealed class AuditTraceService(
     AuditDbContext db,
     IEnumerable<IPersonTraceRoots> roots,
     IAuditActorAccessor actor,
     IPermissionEvaluator permissions,
-    IAuditTraceReadRecorder reads) : IAuditTraces
+    IAuditTraceReadRecorder reads,
+    AuditKeyring keys) : IAuditTraces
 {
     public const string ReadAction = "audit.trace.read";
 
@@ -101,7 +103,7 @@ public sealed class AuditTraceService(
         var more = rows.Count > pageSize;
         var page = rows.Take(pageSize).Select(r => new AuditTraceEntry(
             r.Seq, r.OccurredAtUtc, r.Action, r.Outcome, r.TargetType, r.TargetId, r.ActorId, r.CorrelationId,
-            AuditTraceFields.Select(AuditTrail.Payload(r.PayloadCanonical, out var parsed)), parsed && AuditTrail.Intact(r))).ToList();
+            AuditTraceFields.Select(AuditTrail.Payload(r.PayloadCanonical, out var parsed)), parsed && AuditTrail.Proven(r, keys))).ToList();
         return new(page, more ? page[^1].Seq : null, correlations.Count, truncated);
     }
 

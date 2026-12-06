@@ -367,7 +367,7 @@ public sealed class BirthrightAndSodParityTests(ParityDatabase db)
     private static BirthrightPolicyDirectory Directory(PolicyDbContext context, World world) => new(context, new BirthrightCompiler(world));
 
     private AuditWriter Writer(string actor) => new(
-        TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PolicyChangeAuditActions.All.Select(a => new AuditActionRegistration(a))));
+        TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PolicyChangeAuditActions.All.Select(a => new AuditActionRegistration(a))));
 
     private Scope<BirthrightPolicyService> Birthright(string actor, World world, FakePermissions? permissions = null)
     {

@@ -186,6 +186,38 @@ public sealed class AuditParityTests(ParityDatabase db)
         (await ReadRowAsync(second)).Seq.ShouldBeGreaterThan((await ReadRowAsync(first)).Seq);
     }
 
+    // ---- Keyed proof (P0-013b, DL-121) ------------------------------------------------------------------------
+
+    [Fact]
+    public async Task OnlyRowsWithAValidProofAreEvidence()
+    {
+        var target = Guid.CreateVersion7().ToString();
+        var genuine = await AppendForAsync(Writer(), target);
+
+        // A module login without the audit key: a key guessed under the right id, a key id the hosts don't hold, and a row with a correct
+        // row hash and no proof at all, inserted by SQL.
+        await AppendForAsync(Writer(keys: TestAudit.Forger), target);
+        await AppendForAsync(Writer(keys: new AuditKeyring("other-1", new Dictionary<string, byte[]> { ["other-1"] = TestAudit.Key })), target);
+        await InsertUnsignedAsync(target);
+
+        await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
+        var stored = await audit.Events.AsNoTracking().SingleAsync(e => e.Id == genuine.EventId, Ct);
+        stored.MacKeyId.ShouldBe(TestAudit.KeyId);
+        TestAudit.Keyring.Verify(stored.MacKeyId, stored.RowMac, stored.RowHash).ShouldBeTrue("the writer stores a proof of the row hash");
+        (await audit.Events.AsNoTracking().CountAsync(e => e.TargetId == target, Ct)).ShouldBe(4, "every row is stored: they are left out when read");
+
+        var trail = TestAudit.Trail(audit);
+        (await trail.ForTargetAsync("parity.item", target, 10, Ct)).ShouldHaveSingleItem().Id.ShouldBe(genuine.EventId);
+        (await trail.ForTargetMentioningAsync("parity.item", target, [Action], "0100", 10, Ct)).ShouldHaveSingleItem().Id.ShouldBe(genuine.EventId);
+
+        // Rows are counted before they are left out: a target flooded past the limit still fails closed.
+        await Should.ThrowAsync<AuditTrailTooLongException>(() => trail.ForTargetAsync("parity.item", target, 3, Ct));
+
+        // Once the key that signed a row is removed from the hosts, the row is no evidence either.
+        var rotated = new AuditTrail(audit, new AuditKeyring("next-1", new Dictionary<string, byte[]> { ["next-1"] = TestAudit.Key }), Microsoft.Extensions.Logging.Abstractions.NullLogger<AuditTrail>.Instance);
+        (await rotated.ForTargetAsync("parity.item", target, 10, Ct)).ShouldBeEmpty();
+    }
+
     // ---- Grant layer (permission errors only, never the trigger's) --------------------------------------------
 
     [Fact]
@@ -275,8 +307,8 @@ public sealed class AuditParityTests(ParityDatabase db)
 
     // ---- Helpers ----------------------------------------------------------------------------------------------
 
-    private AuditWriter Writer(string? actor = "parity-tester") => new(
-        TestSupport.ProviderFor(db.Provider),
+    private AuditWriter Writer(string? actor = "parity-tester", AuditKeyring? keys = null) => new(
+        keys ?? TestAudit.Keyring, TestSupport.ProviderFor(db.Provider),
         TimeProvider.System,
         new FixedActor(actor),
         new AuditActionCatalog([new AuditActionRegistration(Action)]));
@@ -289,6 +321,49 @@ public sealed class AuditParityTests(ParityDatabase db)
     };
 
     private static string NewCorrelation() => "c-" + Guid.NewGuid().ToString("N");
+
+    private static AuditEventRecord RecordFor(string target) => Record(NewCorrelation()) with
+    {
+        TargetId = target,
+        Payload = [new AuditPayloadField("company", "0100", AuditFieldClass.Plain)],
+    };
+
+    /// <summary>Appends through a module login (the probe's), as any module does.</summary>
+    private async Task<AuditWriteReceipt> AppendForAsync(AuditWriter writer, string target)
+    {
+        await using var context = db.CreateProbe();
+        await using var tx = await context.Database.BeginTransactionAsync(Ct);
+        var receipt = await writer.AppendAsync(tx.GetDbTransaction(), RecordFor(target), Ct);
+        await tx.CommitAsync(Ct);
+        return receipt;
+    }
+
+    /// <summary>A row a module login writes by SQL: every column right, the row hash too, and no proof.</summary>
+    [SuppressMessage("Security", "CA2100", Justification = "Constant SQL built from compile-time identifiers; every value is a bound parameter.")]
+    private async Task InsertUnsignedAsync(string target)
+    {
+        var row = AuditEventValidator.Validate(
+            RecordFor(target), "mallory", new HashSet<string>(StringComparer.Ordinal) { Action }, Guid.CreateVersion7(),
+            UtcMicrosecondConverter.TruncateToMicroseconds(DateTimeOffset.UtcNow));
+        var columns = AuditWriter.InsertColumns.Where(c => c is not ("MacKeyId" or "RowMac")).ToList();
+        object?[] values =
+        [
+            row.Id, row.RecordedAtUtc, row.OccurredAtUtc, row.ActorId, row.EffectiveActorId, row.Action, row.TargetType, row.TargetId, row.Outcome,
+            row.Reason, row.CorrelationId, row.CausationId, row.PolicyVersionRef, row.PolicyVersionHash, row.PayloadCanonical, row.RowHash, row.SchemaVersion,
+        ];
+        await using var connection = db.OpenConnection(db.ProbeAppConnectionString);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"INSERT INTO {Table} ({string.Join(", ", columns.Select(Col))}) VALUES ({string.Join(", ", columns.Select((_, i) => $"@p{i}"))})";
+        for (var i = 0; i < values.Length; i++)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = $"@p{i}";
+            parameter.Value = values[i] ?? DBNull.Value;
+            command.Parameters.Add(parameter);
+        }
+
+        (await command.ExecuteNonQueryAsync(Ct)).ShouldBe(1);
+    }
 
     private static ProbeItem NewItem() => new()
     {

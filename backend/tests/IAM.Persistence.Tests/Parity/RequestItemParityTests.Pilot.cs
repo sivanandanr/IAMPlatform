@@ -231,7 +231,7 @@ public sealed partial class RequestItemParityTests
         const string action = "test.trace.root";
         await using (var administration = TestSupport.CreateAdministration(db.Provider, db.AdministrationAppConnectionString))
         {
-            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:test"), new AuditActionCatalog([new AuditActionRegistration(action)]));
+            var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:test"), new AuditActionCatalog([new AuditActionRegistration(action)]));
             foreach (var correlation in correlations)
             {
                 await using var tx = await administration.Database.BeginTransactionAsync(Ct);
@@ -271,7 +271,7 @@ public sealed partial class RequestItemParityTests
         const string action = "test.trace.mixed";
         await using (var administration = TestSupport.CreateAdministration(db.Provider, db.AdministrationAppConnectionString))
         {
-            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:test"), new AuditActionCatalog([new AuditActionRegistration(action)]));
+            var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:test"), new AuditActionCatalog([new AuditActionRegistration(action)]));
             foreach (var (correlation, aboutPerson) in personRoots.Select(c => (c, true)).Concat(moduleRoots.Select(c => (c, false))))
             {
                 await using var tx = await administration.Database.BeginTransactionAsync(Ct);
@@ -292,7 +292,7 @@ public sealed partial class RequestItemParityTests
         AuditTracePage trace;
         await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
         {
-            var service = new AuditTraceService(audit, [new FixedRoots([silent, .. moduleRoots])], new FixedActor(Auditor), new Grants((Auditor, AccessActions.AuditTraceRead)), new NoRecorder());
+            var service = new AuditTraceService(audit, [new FixedRoots([silent, .. moduleRoots])], new FixedActor(Auditor), new Grants((Auditor, AccessActions.AuditTraceRead)), new NoRecorder(), TestAudit.Keyring);
             trace = await service.ForPersonAsync(person, null, IAuditTraces.MaxPageSize, Ct);
         }
 
@@ -342,7 +342,7 @@ public sealed partial class RequestItemParityTests
         await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
         await using (var provisioning = TestSupport.CreateProvisioning(db.Provider, db.ProvisioningAppConnectionString))
         {
-            var service = new AuditTraceService(audit, [new ProvisioningTraceRoots(provisioning, new NoLink())], new FixedActor(Auditor), new Grants((Auditor, AccessActions.AuditTraceRead)), new NoRecorder());
+            var service = new AuditTraceService(audit, [new ProvisioningTraceRoots(provisioning, new NoLink())], new FixedActor(Auditor), new Grants((Auditor, AccessActions.AuditTraceRead)), new NoRecorder(), TestAudit.Keyring);
             (await service.ForPersonAsync(person, null, 10, Ct)).RootsTruncated.ShouldBeTrue();
         }
     }
@@ -942,7 +942,7 @@ public sealed partial class RequestItemParityTests
     private string IdentityTable(string name) => IsSqlServer ? $"[identity].[{name}]" : $"identity.{IamModelConventions.ToSnakeCase(name)}";
 
     private PersonRegistry Registry(IdentityDbContext identity) =>
-        new(identity, new AttributeCatalogReader(identity), new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:hr"),
+        new(identity, new AttributeCatalogReader(identity), new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:hr"),
             new AuditActionCatalog(PersonAuditActions.All.Select(a => new AuditActionRegistration(a)))), TimeProvider.System);
 
     /// <summary>Publishes a Code attribute about the person from the source, with a second person (DL-064).</summary>
@@ -952,7 +952,7 @@ public sealed partial class RequestItemParityTests
         var permissions = new Grants((AttributeAuthor, AttributeAuditActions.ManageAction), (AttributeChecker, AttributeAuditActions.ApproveAction));
         AttributeCatalogAdministrationService Catalog(IdentityDbContext context, string actor) => new(
             context,
-            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AttributeAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AttributeAuditActions.All.Select(a => new AuditActionRegistration(a)))),
             TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions);
 
         Guid id;
@@ -1024,7 +1024,7 @@ public sealed partial class RequestItemParityTests
     private Scoped<PersonLinkService> Links(string actor, PersonLinkEvidenceSettings evidence, params (string Person, string Action)[] grants)
     {
         var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var permissions = grants.Length > 0 ? new Grants(grants) : new Grants((LinkMaker, AccessActions.PeopleLink), (LinkChecker, AccessActions.PeopleApproveLink));
         return new(new PersonLinkService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions,
             new PersonRegistry(context, new AttributeCatalogReader(context), writer, TimeProvider.System), evidence, new AttributeCatalogReader(context)), [context]);
@@ -1034,7 +1034,7 @@ public sealed partial class RequestItemParityTests
     {
         PersonAnonymisationService Service(IdentityDbContext context, string actor) => new(
             context,
-            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonAnonymisationAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonAnonymisationAuditActions.All.Select(a => new AuditActionRegistration(a)))),
             TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
             new Grants(("pilot-anon-a", AccessActions.PeopleAnonymise), ("pilot-anon-b", AccessActions.PeopleApproveAnonymisation)));
         Guid request;
@@ -1055,7 +1055,7 @@ public sealed partial class RequestItemParityTests
         var permissions = new Grants((SodAuthor, AccessActions.SodManage), (SodAuthor, AccessActions.SodRead), (SodChecker, AccessActions.SodApprove), (SodChecker, AccessActions.SodRead));
         SodRuleService Service(Modules.Policy.Infrastructure.Persistence.PolicyDbContext context, Modules.Catalog.Infrastructure.Persistence.CatalogDbContext catalog, string actor) => new(
             context,
-            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PolicyChangeAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PolicyChangeAuditActions.All.Select(a => new AuditActionRegistration(a)))),
             TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions, new EntitlementDirectory(catalog));
 
         Modules.Policy.Application.Changes.SodChangeRequestView proposed;
@@ -1098,7 +1098,7 @@ public sealed partial class RequestItemParityTests
         var (decider, contexts) = BirthrightDecider(world, plans, plans.Tag);
         try
         {
-            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
+            var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
             return await new BirthrightIntake(context, plans, decider, writer, TimeProvider.System, BirthrightIntakeSettings.Create(null, null, null), TestSupport.ProviderFor(db.Provider))
                 .TakeAsync(planItemId, UtcMicrosecondConverter.TruncateToMicroseconds(DateTimeOffset.UtcNow), Ct);
         }
@@ -1123,11 +1123,11 @@ public sealed partial class RequestItemParityTests
         var (birthright, contexts) = BirthrightDecider(world, plans, plans.Tag);
         try
         {
-            var decider = new ProvisioningDecider(new ApprovalIntegrityCheck(workflow, new AuditTrail(audit)), new RequestItemSource(request), new EntitlementDirectory(catalog),
+            var decider = new ProvisioningDecider(new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit)), new RequestItemSource(request), new EntitlementDirectory(catalog),
                 new AccountDirectory(accounts), AccountRecorder(accounts), new ConnectorBindings(Bound(world)), Conflicts(), PersonLinkReader(), ReviewGate(accounts), LinkIntegrity(), birthright);
-            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
+            var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
             var runner = new ProvisioningRunner(
-                context, writer, new AuditTrail(audit), TimeProvider.System, new Targets(target), AccountRecorder(accounts), new AccountDirectory(accounts),
+                context, writer, TestAudit.Trail(audit), TimeProvider.System, new Targets(target), AccountRecorder(accounts), new AccountDirectory(accounts),
                 new ConnectorBindings(Bound(world)), decider, new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
                 TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
             return await runner.RunItemAsync(itemId, Ct);
@@ -1149,7 +1149,7 @@ public sealed partial class RequestItemParityTests
     {
         var administration = TestSupport.CreateAdministration(db.Provider, db.AdministrationAppConnectionString);
         recorder ??= new IAM.Modules.Administration.Infrastructure.Access.AuditTraceReadRecorder(administration,
-            new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog([new AuditActionRegistration(IAuditTraceReadRecorder.Action)])),
+            new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog([new AuditActionRegistration(IAuditTraceReadRecorder.Action)])),
             TimeProvider.System);
         var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var lifecycle = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString);
@@ -1158,7 +1158,7 @@ public sealed partial class RequestItemParityTests
         var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
         var links = new PersonLinks(identity);
         IPersonTraceRoots[] roots = [new LifecycleTraceRoots(lifecycle), new RequestTraceRoots(request, links), new ProvisioningTraceRoots(provisioning, links)];
-        return new(new AuditTraceService(audit, roots, new FixedActor(actor), new Grants((Auditor, AccessActions.AuditTraceRead)), recorder), [audit, lifecycle, request, provisioning, identity, administration]);
+        return new(new AuditTraceService(audit, roots, new FixedActor(actor), new Grants((Auditor, AccessActions.AuditTraceRead)), recorder, TestAudit.Keyring), [audit, lifecycle, request, provisioning, identity, administration]);
     }
 
     private sealed class NoLink : IPersonLinks

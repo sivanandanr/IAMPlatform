@@ -370,6 +370,8 @@ public sealed class LifecycleRulesTests
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Lifecycle:MockHr:Path")));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Lifecycle:MockHr:Source")));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith("Lifecycle:HrHash", StringComparison.Ordinal))), "no HR hash key, no worker (DL-113)");
+        Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith(IAM.Modules.Audit.Infrastructure.AuditKeyring.Section, StringComparison.Ordinal))), "no audit key, no worker (DL-121)")
+            .Message.ShouldContain(IAM.Modules.Audit.Infrastructure.AuditKeyring.Section);
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], [.. Complete, new("Lifecycle:JoinerPlan:LeadTimeDays", "31")]), "lead time 0 to 30 (DL-114)");
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], [.. Complete, new("Lifecycle:HrSync:IntervalSeconds", "1")]));
         Should.Throw<InvalidOperationException>(() => LifecycleWorkerHost.Build([], Complete.Where(s => s.Key != "Messaging:RabbitMq:UserName")));
@@ -391,6 +393,7 @@ public sealed class LifecycleRulesTests
         new("Messaging:RabbitMq:UserName", "iam-lifecycle"),
         new("Messaging:RabbitMq:Password", "p"),
         new("Messaging:RabbitMq:UseTls", "false"),
+        .. TestAudit.Settings,
     ];
 
     private static HrSourceBatch Parse(string json) => MockHrSource.Parse(Source, Encoding.UTF8.GetBytes(json));

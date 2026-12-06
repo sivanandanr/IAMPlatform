@@ -68,6 +68,13 @@ namespace IAM.Persistence.PostgreSql.Migrations.Audit
                         .HasColumnType("character varying(200)")
                         .HasColumnName("effective_actor_id");
 
+                    b.Property<string>("MacKeyId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("mac_key_id")
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
                     b.Property<DateTimeOffset>("OccurredAtUtc")
                         .HasPrecision(6)
                         .HasColumnType("timestamp(6) with time zone")
@@ -109,6 +116,14 @@ namespace IAM.Persistence.PostgreSql.Migrations.Audit
                         .HasMaxLength(64)
                         .HasColumnType("character(64)")
                         .HasColumnName("row_hash")
+                        .IsFixedLength()
+                        .UseCollation("C")
+                        .HasAnnotation("Iam:Code", true);
+
+                    b.Property<string>("RowMac")
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("row_mac")
                         .IsFixedLength()
                         .UseCollation("C")
                         .HasAnnotation("Iam:Code", true);
@@ -162,11 +177,15 @@ namespace IAM.Persistence.PostgreSql.Migrations.Audit
 
                             t.HasCheckConstraint("ck_audit_event_correlation_id_code", "\"correlation_id\" <> '' AND \"correlation_id\" = btrim(\"correlation_id\")");
 
+                            t.HasCheckConstraint("ck_audit_event_mac_key_id_code", "\"mac_key_id\" <> '' AND \"mac_key_id\" = btrim(\"mac_key_id\")");
+
                             t.HasCheckConstraint("ck_audit_event_outcome_code", "\"outcome\" <> '' AND \"outcome\" = btrim(\"outcome\")");
 
                             t.HasCheckConstraint("ck_audit_event_policy_version_hash_code", "\"policy_version_hash\" <> '' AND \"policy_version_hash\" = btrim(\"policy_version_hash\")");
 
                             t.HasCheckConstraint("ck_audit_event_row_hash_code", "\"row_hash\" <> '' AND \"row_hash\" = btrim(\"row_hash\")");
+
+                            t.HasCheckConstraint("ck_audit_event_row_mac_code", "\"row_mac\" <> '' AND \"row_mac\" = btrim(\"row_mac\")");
 
                             t.HasCheckConstraint("ck_audit_event_target_type_code", "\"target_type\" <> '' AND \"target_type\" = btrim(\"target_type\")");
                         });

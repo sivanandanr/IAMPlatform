@@ -57,7 +57,7 @@ public static class WorkflowWorkerHost
         services.AddSingleton<IAuditActorAccessor>(new SystemActor(Actor));
         services.TryAddSingleton<IPermissionEvaluator, NoPermissions>();
 
-        services.AddAuditInfrastructure();
+        services.AddAuditInfrastructure(configuration);
         services.AddCatalogInfrastructure();
         services.AddOrganizationInfrastructure();
         services.AddWorkflowInfrastructure();

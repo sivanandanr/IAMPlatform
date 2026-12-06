@@ -197,6 +197,10 @@ public sealed class ProvisioningRulesTests
 
         Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => s.Key != "Messaging:RabbitMq:UserName")));
 
+        // Without the audit keys it doesn't start (DL-121).
+        Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith(IAM.Modules.Audit.Infrastructure.AuditKeyring.Section, StringComparison.Ordinal))))
+            .Message.ShouldContain(IAM.Modules.Audit.Infrastructure.AuditKeyring.Section);
+
         // Without the ledger's signing key it doesn't start (DL-110).
         Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => !s.Key.StartsWith(LedgerKeyring.Section, StringComparison.Ordinal))));
         Should.Throw<InvalidOperationException>(() => ProvisioningWorkerHost.Build([], Complete.Where(s => s.Key != $"{LedgerKeyring.Section}:ActiveKeyId")));
@@ -295,6 +299,7 @@ public sealed class ProvisioningRulesTests
         new("Messaging:RabbitMq:Password", "p"),
         new("Messaging:RabbitMq:UseTls", "false"),
         .. TestLedgerKeys.Settings,
+        .. TestAudit.Settings,
     ];
 
     private static KeyValuePair<string, string?>[] Binding(int index, Guid app, string connector) =>
