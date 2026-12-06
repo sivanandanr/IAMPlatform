@@ -644,6 +644,68 @@ public sealed class AccountParityTests(ParityDatabase db)
         public ValueTask DisposeAsync() => context.DisposeAsync();
     }
 
+    [Fact]
+    public async Task AMakerAndCheckerWhoAreOnePersonCanNotBothDecideAReview()
+    {
+        // DL-120 i: the admin and the checker were linked to one same HR person (one sign-in id ended, the other in force), so one
+        // proposes and the other may neither approve nor reject; someone who is not them may.
+        var app = Guid.CreateVersion7();
+        var owner = NewName("gus");
+        var account = (await ApproveAsync((await ProposeAsync(app, "Primary", NewName("gus"), owner)).Id)).AccountId!.Value;
+        var now = DateTimeOffset.UtcNow;
+        var during = Guid.CreateVersion7();
+        var ended = new EndedLinks(owner, (during, now.AddDays(-1), now.AddDays(1)));
+        var onePerson = new SamePersonLinks(ended, Admin, Checker);
+        Guid reviewId;
+        await using (var scope = Reviews(Admin, onePerson))
+        {
+            reviewId = (await scope.Service.ProposeAsync(account, during, "Checked with the real owner", Ct)).Id;
+        }
+
+        await using (var scope = Reviews(Checker, onePerson))
+        {
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ApproveAsync(reviewId, null, Ct))).Refusal.ShouldBe(AccountRefusal.MakerCannotDecide);
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.RejectAsync(reviewId, "No", Ct))).Refusal.ShouldBe(AccountRefusal.MakerCannotDecide);
+        }
+
+        await using (var scope = Reviews(Checker, ended))
+        {
+            (await scope.Service.ApproveAsync(reviewId, "Confirmed", Ct)).State.ShouldBe("Approved");
+        }
+
+        (await AuditCountAsync(account, AccountReviewAuditActions.Refused, "Denied")).ShouldBe(2);
+    }
+
+    /// <summary>Another fake's answers, except that two sign-in ids were linked to one same HR person (DL-120 i).</summary>
+    private sealed class SamePersonLinks(IPersonLinks inner, string first, string second) : IPersonLinks
+    {
+        private readonly Guid _person = Guid.CreateVersion7();
+
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => inner.FindPersonAsync(signInId, cancellationToken);
+
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => inner.FindSignInAsync(personId, cancellationToken);
+
+        public Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken) => inner.LinkHistoryAsync(personId, cancellationToken);
+
+        public Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken) => inner.FindLinkIdAsync(signInId, cancellationToken);
+
+        public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => inner.HasEndedAsync(linkId, cancellationToken);
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => inner.LastEndedAsync(signInId, cancellationToken);
+
+        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
+            inner.EndedLinksAsync(signInId, fromUtc, toUtc, cancellationToken);
+
+        public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => inner.EndedSignInIdsAsync(personId, cancellationToken);
+
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => inner.LinkPersonAsync(linkId, cancellationToken);
+
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => inner.FindLinkOfPersonAsync(personId, cancellationToken);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) =>
+            signInId == first || signInId == second ? Task.FromResult<IReadOnlyList<Guid>>([_person]) : inner.PeopleOfSignInAsync(signInId, cancellationToken);
+    }
+
     /// <summary>Every item received at one time, or none found (DL-120 h).</summary>
     private sealed class ItemsReceived(DateTimeOffset? at) : IProvisioningItemTimes
     {

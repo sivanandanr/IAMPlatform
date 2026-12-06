@@ -19,14 +19,15 @@ No default role holds either permission: assign them through an access change re
 4. On approval, in one transaction, Identity:
    - removes the person's current values;
    - blanks every history value (keeping ids, attribute versions, dates and event ids);
-   - replaces the HR employee id with a random token (`anon:` and 32 hex digits), so nothing links back.
+   - replaces the HR employee id with a random token (`anon:` and 32 hex digits), so nothing links back;
+   - replaces the makers' evidence notes on the person's link requests with `(erased: person anonymised)` (the approval's audit record counts `notesErased`, DL-120 h). Their links are never trusted again; end a link still in force, and reject or withdraw a pending request, with two people as usual, so the sign-in id is free (DL-120 i).
 5. On its next pass the HR sync worker erases that employee id from the HR event log (every event with it) and keeps only a keyed marker. Later HR events for them are refused (`PersonAnonymised`). Check the worker log for `erased` and the audit action `lifecycle.hr_event.erased`.
 
 ## What stays
-Ids, dates, event ids, codes, keyed hashes, and audit records (which never held an employee id or value). Access already provisioned in target systems is **not** removed by this; that is a leaver or reconciliation task.
+Ids, dates, event ids, codes, keyed hashes, and audit records (which never held an employee id or value). Link and end-request reasons, the audit reason and the unkeyed hash of the erased note stay: an open question for the data protection officer (DL-120 i). Access already provisioned in target systems is **not** removed by this; that is a leaver or reconciliation task.
 
 ## What the database refuses
-Changing the person's employee id, or blanking history, without an approved request that names them; changing an anonymised person ever again; changing or deleting a decided request; changing a marker; any other change to an erased event. SQL Server errors 51601, 51603, 51605 to 51609, 51611, 51612, 51618; PostgreSQL triggers naming DL-113.
+Changing the person's employee id, or blanking history, without an approved request that names them; changing an anonymised person ever again; changing or deleting a decided request; changing a marker; any other change to an erased event. SQL Server errors 51601, 51603, 51605 to 51609, 51611, 51612, 51618; PostgreSQL triggers naming DL-113. A link note changes only to the erasure marker and only once the person is anonymised (SQL Server 51632 and 51640, PostgreSQL triggers naming DL-120).
 
 ## Not covered yet
 A legal-hold record and its check (DL-023); retention-driven purges; removing provisioned access; anonymising people from a real HR source (only the mock exists).

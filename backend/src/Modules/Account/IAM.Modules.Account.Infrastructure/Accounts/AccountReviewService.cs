@@ -230,7 +230,7 @@ public sealed class AccountReviewService(
         {
             review.RequireDecider(actor);
             await RequireAsync(actor, AccountAuditActions.ApproveAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
-            await RequireNotSamePersonAsync(actor, review, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, review, cancellationToken, decider: true).ConfigureAwait(false);
             await RequireAsync(review.Maker, AccountAuditActions.ManageAction, AccountRefusal.MakerNoLongerAllowed, cancellationToken).ConfigureAwait(false);
             review.Approve(actor, reason, Now());
         }, cancellationToken);
@@ -240,7 +240,7 @@ public sealed class AccountReviewService(
         {
             review.RequireDecider(actor);
             await RequireAsync(actor, AccountAuditActions.ApproveAction, AccountRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
-            await RequireNotSamePersonAsync(actor, review, cancellationToken).ConfigureAwait(false);
+            await RequireNotSamePersonAsync(actor, review, cancellationToken, decider: true).ConfigureAwait(false);
             review.Reject(actor, reason, Now());
         }, cancellationToken);
 
@@ -294,7 +294,7 @@ public sealed class AccountReviewService(
     /// DL-120 d: someone whose own sign-in id is linked to the HR person who owns the account, or to the person of the link the review is
     /// about, is that person under another sign-in id and may not propose or decide it.
     /// </summary>
-    private async Task RequireNotSamePersonAsync(string actor, AccountReview review, CancellationToken cancellationToken)
+    private async Task RequireNotSamePersonAsync(string actor, AccountReview review, CancellationToken cancellationToken, bool decider = false)
     {
         // DL-120 h: every HR person the actor's sign-in id was ever linked to, in force or ended; too many to judge is refused.
         var actorPeople = await links.PeopleOfSignInAsync(actor, cancellationToken).ConfigureAwait(false);
@@ -315,6 +315,16 @@ public sealed class AccountReviewService(
             || await links.LinkPersonAsync(review.LinkId, cancellationToken).ConfigureAwait(false) is { } linkPerson && actorPeople.Contains(linkPerson))
         {
             throw new AccountRefusedException(AccountRefusal.OwnerCannotDecide);
+        }
+
+        // DL-120 i: whoever decides was never linked to one same HR person as the maker, so one person can't propose and decide a review.
+        if (decider)
+        {
+            var makerPeople = await links.PeopleOfSignInAsync(review.Maker, cancellationToken).ConfigureAwait(false);
+            if (makerPeople.Count > IPersonLinks.EndedLinksLimit || makerPeople.Any(actorPeople.Contains))
+            {
+                throw new AccountRefusedException(AccountRefusal.MakerCannotDecide);
+            }
         }
     }
 

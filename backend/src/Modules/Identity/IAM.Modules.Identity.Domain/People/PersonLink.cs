@@ -59,6 +59,9 @@ public static class PersonLinkEvidence
 
     private static readonly System.Text.UTF8Encoding Strict = new(false, true);
 
+    /// <summary>A note as stored: a valid note, or exactly the marker anonymisation leaves (DL-120 i), so the person's links can still be ended.</summary>
+    public static bool IsStored(string? note) => string.Equals(note, Erased, StringComparison.Ordinal) || IsValid(note);
+
     /// <summary>
     /// Not blank, not padded, at most <see cref="MaxLength"/>, no control characters but line breaks, no format characters (bidi overrides,
     /// zero-width characters: what the checker reads is what the maker wrote, DL-120 h), not the erased marker, and well-formed UTF-16.
@@ -215,7 +218,7 @@ public sealed class PersonLinkRequest
         DateTimeOffset? endedAtUtc = null,
         string? evidenceNote = null)
     {
-        if (id == Guid.Empty || personId == Guid.Empty || (evidenceNote is not null && !PersonLinkEvidence.IsValid(evidenceNote)) || !SignInIds.IsSignInId(signInId) || string.Equals(signInId, maker, StringComparison.Ordinal)
+        if (id == Guid.Empty || personId == Guid.Empty || (evidenceNote is not null && !PersonLinkEvidence.IsStored(evidenceNote)) || !SignInIds.IsSignInId(signInId) || string.Equals(signInId, maker, StringComparison.Ordinal)
             || (checker is not null && string.Equals(signInId, checker, StringComparison.Ordinal))
             || (endRequestId is null) != (endedAtUtc is null) || endRequestId == Guid.Empty
             || (endRequestId is not null && state != SecondPersonState.Approved))
