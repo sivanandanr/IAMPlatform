@@ -613,6 +613,14 @@ public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
                 .Select(l => l.PersonId).Distinct().OrderBy(p => p)
                 .Take(IPersonLinks.EndedLinksLimit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
 
+    public async Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) =>
+        personId == Guid.Empty
+            ? []
+            : await db.PersonLinkRequests.AsNoTracking()
+                .Where(l => l.PersonId == personId && l.State == ApprovedState)
+                .Select(l => l.SignInId).Distinct().OrderBy(s => s)
+                .Take(IPersonLinks.EndedLinksLimit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
+
     public async Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) =>
         !await db.PersonLinkRequests.AsNoTracking()
             .AnyAsync(l => l.Id == linkId && l.State == ApprovedState && l.EndedAtUtc == null, cancellationToken).ConfigureAwait(false);

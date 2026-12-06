@@ -114,6 +114,12 @@ public enum ApprovalRefusal
 
     /// <summary>The item has a new account's name and the person completing the level didn't state the one they saw (DL-101).</summary>
     AccountNameNotConfirmed = 56,
+
+    /// <summary>
+    /// The person is, under another sign-in id, the requester, the person getting access or the policy maker: a link of their sign-in
+    /// id names the same HR person, or there are too many links to judge (DL-122). Checked by the calling layer, before the engine.
+    /// </summary>
+    SamePerson = 57,
 }
 
 /// <summary>An action was refused. The message gives the code only, never a person, reason text or other value.</summary>

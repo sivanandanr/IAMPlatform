@@ -1123,7 +1123,7 @@ public sealed partial class RequestItemParityTests
         var (birthright, contexts) = BirthrightDecider(world, plans, plans.Tag);
         try
         {
-            var decider = new ProvisioningDecider(new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit)), new RequestItemSource(request), new EntitlementDirectory(catalog),
+            var decider = new ProvisioningDecider(new ApprovalIntegrityCheck(workflow, TestAudit.Trail(audit), new SamePersonRule(PersonLinkReader())), new RequestItemSource(request), new EntitlementDirectory(catalog),
                 new AccountDirectory(accounts), AccountRecorder(accounts), new ConnectorBindings(Bound(world)), Conflicts(), PersonLinkReader(), ReviewGate(accounts), LinkIntegrity(), birthright);
             var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
             var runner = new ProvisioningRunner(
@@ -1182,6 +1182,8 @@ public sealed partial class RequestItemParityTests
 
         public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
 
+        public Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<EndedPersonLink>>([]);
@@ -1208,6 +1210,8 @@ public sealed partial class RequestItemParityTests
         public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
         public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
+
+        public Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
@@ -1240,6 +1244,8 @@ public sealed partial class RequestItemParityTests
         public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
 
         public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Guid>>([]);
+
+        public Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 

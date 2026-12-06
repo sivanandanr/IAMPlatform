@@ -504,6 +504,8 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
             Task.FromResult<IReadOnlyList<EndedPersonLink>>([.. _history.Where(h => h.SignIn == signInId && _ended.ContainsKey(signInId))
                 .Select(h => new EndedPersonLink(_linkIds[signInId], h.From, _ended[signInId])).Where(l => l.FromUtc <= toUtc && l.ToUtc > fromUtc)]);
 
+        public Task<IReadOnlyList<string>> SignInIdsOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>([.. _history.Where(h => h.Person == personId && _ended.ContainsKey(h.SignIn)).Select(h => h.SignIn).Distinct()]);
 

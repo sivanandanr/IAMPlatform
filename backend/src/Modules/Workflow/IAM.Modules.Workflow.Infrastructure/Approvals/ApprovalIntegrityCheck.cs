@@ -1,4 +1,5 @@
 using System.Globalization;
+using IAM.BuildingBlocks.Abstractions.People;
 using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Workflow.Contracts;
 using IAM.Modules.Workflow.Domain.Approvals;
@@ -13,8 +14,10 @@ namespace IAM.Modules.Workflow.Infrastructure.Approvals;
 /// <c>Succeeded</c> audit record of that action's kind and sequence carrying the action row's hash and version (DL-075a),
 /// and no audited action the log doesn't have. A forgery now has to change two stores through two logins. Nothing is
 /// recorded here: damage is the workflow's to record when it next loads the instance, and the caller reports a failure.
+/// Since DL-122 it also refuses an approval when anyone who acted on it is now linked, by any approved link in force or ended, to the
+/// same HR person as its requester, the person getting access or its policy maker: a link approved after the decision still counts.
 /// </summary>
-public sealed class ApprovalIntegrityCheck(WorkflowDbContext db, IAuditTrail trail) : IApprovalIntegrity
+public sealed class ApprovalIntegrityCheck(WorkflowDbContext db, IAuditTrail trail, SamePersonRule samePeople) : IApprovalIntegrity
 {
     /// <summary>The most audit events one approval may have before the check refuses it (actions, refusals and damage).</summary>
     public const int MaxAuditEvents = 5_000;
@@ -147,6 +150,11 @@ public sealed class ApprovalIntegrityCheck(WorkflowDbContext db, IAuditTrail tra
         }
 
         var binding = loaded.Instance.Binding;
+        if (await ActedAsSamePersonAsync(loaded.Instance, cancellationToken).ConfigureAwait(false))
+        {
+            return ApprovalIntegrityReport.Failed(instanceId, ApprovalIntegrityStatus.SamePerson, "SamePerson");
+        }
+
         return new ApprovalIntegrityReport(
             instanceId,
             ApprovalIntegrityStatus.Verified,
@@ -165,6 +173,44 @@ public sealed class ApprovalIntegrityCheck(WorkflowDbContext db, IAuditTrail tra
                 binding.PolicyMaker.Value,
                 [.. loaded.Stages.Select(Approved)]),
             RecordedName(actions));
+    }
+
+    /// <summary>
+    /// Whether anyone who decided, completed a level or chose approvers is, as linked now, one of the people the request is about under
+    /// another sign-in id (DL-122). Too many links to judge counts as yes. Those sign-in ids themselves were the engine's to refuse.
+    /// </summary>
+    private async Task<bool> ActedAsSamePersonAsync(ApprovalInstance instance, CancellationToken cancellationToken)
+    {
+        var binding = instance.Binding;
+        HashSet<PersonId> actors = [];
+        actors.UnionWith(instance.History.Where(e => e.Actor is not null).Select(e => e.Actor!.Value));
+        actors.UnionWith(instance.Decisions.SelectMany(d => new[] { d.Actor, d.Principal }));
+        actors.UnionWith(instance.Escalations.SelectMany(e => e.SecondActor is { } second ? new[] { e.Actor, second } : [e.Actor]));
+        actors.ExceptWith([binding.Requester, binding.Beneficiary, binding.PolicyMaker]);
+        if (actors.Count == 0)
+        {
+            return false;
+        }
+
+        IReadOnlySet<Guid> people;
+        try
+        {
+            people = await samePeople.BoundPeopleAsync(binding, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ApprovalRefusedException)
+        {
+            return true;
+        }
+
+        foreach (var actor in actors)
+        {
+            if (await samePeople.IsOneOfAsync(actor, people, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The name the last completion that recorded one stood behind (DL-099); the log has replayed, so it reads.</summary>

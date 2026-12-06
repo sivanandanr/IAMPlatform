@@ -543,7 +543,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
             new ApproverResolutionSettings(),
             new EntitlementDirectory(TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString)));
         return (new ApprovalWorkflowService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), new Grants((actor, AccessActions.ApprovalsAct)), resolver,
-            items ?? ItemSource()), context);
+            items ?? ItemSource(), new SamePersonRule(PersonLinkReader())), context);
     }
 
     /// <summary>Frozen items read with the request login, for a completion to record the account name (DL-099); disposed with the test.</summary>

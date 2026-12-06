@@ -111,6 +111,42 @@ public sealed class WorkflowParityTests(ParityDatabase db)
     }
 
     [Fact]
+    public async Task AnotherSignInIdOfThePeopleTheRequestIsAboutIsNeitherListedNorActs()
+    {
+        // DL-122: one HR person behind the beneficiary and wf-ben-other, another behind the policy maker and A; Escalator2 is the
+        // beneficiary too; C has more links than can be judged. Only sign-in ids differ, so the engine alone would let them act.
+        var clock = new MovingClock(T0);
+        var beneficiary = Guid.NewGuid();
+        var maker = Guid.NewGuid();
+        var other = PersonId.Create("wf-ben-other");
+        var rule = TestPeople.Linked(
+            [(Beneficiary.Value, beneficiary), (other.Value, beneficiary), (Escalator2, beneficiary), (PolicyMaker.Value, maker), (A.Value, maker),
+            .. Enumerable.Range(0, 51).Select(_ => (C.Value, Guid.NewGuid()))]);
+        var id = Guid.CreateVersion7();
+
+        var started = await Service(null, clock, samePeople: rule).StartAsync(Binding(id), Route(Level(1, other, A, B)), Ct);
+        started.Stages[0].Candidates.ShouldBe([B.Value], "the other sign-in ids are left off the list when the level opens");
+        var stage = started.Stages[0].StageId;
+
+        foreach (var who in new[] { other, A })
+        {
+            (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(who.Value, clock, samePeople: rule).DecideAsync(id, started.Version, Guid.CreateVersion7(), stage, true, null, Ct)))
+                .Refusal.ShouldBe(ApprovalRefusal.SamePerson);
+        }
+
+        (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator, clock, samePeople: rule).EscalateAsync(id, started.Version, stage, [other], "Owner away", Ct)))
+            .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "nobody names them an approver");
+        (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator, clock, samePeople: rule).ProposeEscalationAsync(id, started.Version, stage, [C], "Owner away", Ct)))
+            .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "too many links to judge is refused");
+        (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator2, clock, samePeople: rule).EscalateAsync(id, started.Version, stage, [B], "Owner away", Ct)))
+            .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "nor chooses the approvers");
+        (await AuditCountAsync(id, WorkflowAuditActions.Refused, "Denied")).ShouldBe(5);
+
+        // The refusals changed nothing: the one listed approver who isn't one of them still decides.
+        (await Service(B.Value, clock, samePeople: rule).DecideAsync(id, started.Version, Guid.CreateVersion7(), stage, true, null, Ct)).State.ShouldBe("Approved");
+    }
+
+    [Fact]
     public async Task EscalationAndCancellingNeedTheirPermissions()
     {
         var clock = new MovingClock(T0);
@@ -434,7 +470,7 @@ public sealed class WorkflowParityTests(ParityDatabase db)
         return Convert.ToInt64(await db.ScalarAsync(db.AuditAppConnectionString, sql, Ct), CultureInfo.InvariantCulture);
     }
 
-    private ApprovalWorkflowService Service(string? actor, TimeProvider clock, IApproverResolver? resolverOverride = null)
+    private ApprovalWorkflowService Service(string? actor, TimeProvider clock, IApproverResolver? resolverOverride = null, SamePersonRule? samePeople = null)
     {
         var context = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString, new AuditingSaveChangesInterceptor(clock, new FixedActor(actor ?? "system:test")));
         var writer = new AuditWriter(TestAudit.Keyring,
@@ -446,7 +482,7 @@ public sealed class WorkflowParityTests(ParityDatabase db)
             new ApplicationApproverDirectory(TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString)),
             new WorkgroupDirectory(TestSupport.CreateOrganization(db.Provider, db.OrganizationAppConnectionString)),
             new ApproverResolutionSettings());
-        return new ApprovalWorkflowService(context, writer, clock, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), Permissions, resolverOverride ?? resolver, new NoItemSource());
+        return new ApprovalWorkflowService(context, writer, clock, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), Permissions, resolverOverride ?? resolver, new NoItemSource(), samePeople ?? TestPeople.NoLinks);
     }
 
     private sealed class RefusingResolver : IApproverResolver

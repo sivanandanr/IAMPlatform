@@ -21,5 +21,6 @@
     <ProjectReference Include="..\..\Modules\Organization\IAM.Modules.Organization.Infrastructure\IAM.Modules.Organization.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Request\IAM.Modules.Request.Infrastructure\IAM.Modules.Request.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\Audit\IAM.Modules.Audit.Infrastructure\IAM.Modules.Audit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Modules\Identity\IAM.Modules.Identity.Infrastructure\IAM.Modules.Identity.Infrastructure.csproj" />
   </ItemGroup>
 </Project>
