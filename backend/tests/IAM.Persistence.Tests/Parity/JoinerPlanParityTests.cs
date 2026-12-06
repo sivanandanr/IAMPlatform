@@ -77,7 +77,8 @@ public sealed class JoinerPlanParityTests(ParityDatabase db)
         Item(mine, finance).ShouldSatisfyAllConditions(i => i.Classification.ShouldBe(JoinerPlanRules.Blocked), i => i.Reason.ShouldBe("MissingOrStaleData"));
         Item(mine, tablet).ShouldSatisfyAllConditions(i => i.Classification.ShouldBe(JoinerPlanRules.Blocked), i => i.Reason.ShouldBe("EntitlementUnavailable"));
         mine.ShouldAllBe(i => i.ProvisionFrom == null, "nothing here is automatic");
-        mine.ShouldAllBe(i => !i.Evidence.Contains("0100") && !i.Evidence.Contains("FIN"), "evidence never carries a value");
+        // Parsed, not searched: the evidence holds random ids and hashes that may contain "0100" by chance.
+        mine.ShouldAllBe(i => !CarriesValue(i.Evidence, "0100", "FIN"), "evidence never carries a value");
         (await AuditCountAsync(JoinerPlanAuditActions.Created, plan.Id)).ShouldBe(1);
         (await CountAsync($"SELECT COUNT(*) FROM {Lifecycle("InboxMessage")} WHERE {Col("MessageId")} = '{envelope.MessageId}'")).ShouldBe(1);
 
@@ -203,6 +204,21 @@ public sealed class JoinerPlanParityTests(ParityDatabase db)
     }
 
     private static JoinerPlanItem Item(IEnumerable<JoinerPlanItem> items, Guid entitlement) => items.Single(i => i.EntitlementId == entitlement);
+
+    /// <summary>Whether evidence JSON has a <c>value</c> property, or any string that is exactly one of the given values.</summary>
+    private static bool CarriesValue(string evidence, params string[] values)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(evidence);
+        return Walk(document.RootElement);
+
+        bool Walk(System.Text.Json.JsonElement element) => element.ValueKind switch
+        {
+            System.Text.Json.JsonValueKind.Object => element.EnumerateObject().Any(p => p.NameEquals("value") || Walk(p.Value)),
+            System.Text.Json.JsonValueKind.Array => element.EnumerateArray().Any(Walk),
+            System.Text.Json.JsonValueKind.String => values.Contains(element.GetString(), StringComparer.Ordinal),
+            _ => false,
+        };
+    }
 
     private static string Document(World world, Guid attribute, string value, params Guid[] grants) =>
         $$$"""{"name":"Joiner access","owner":{"kind":"Workgroup","id":"iam_ops"},"lifecycleEvent":"Joiner","effectiveFromUtc":null,"effectiveToUtc":null,"condition":{"schemaVersion":1,"root":{"type":"condition","subject":"Beneficiary","attributeId":"{{{attribute:D}}}","operator":"Equals","values":["{{{value}}}"]}},"grants":[{{{string.Join(',', grants.Select(g => $$"""{"entitlementId":"{{g:D}}","entitlementVersion":1,"entitlementContentHash":"{{world.Hash}}"}"""))}}}]}""";
