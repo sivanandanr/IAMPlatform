@@ -64,7 +64,7 @@ public sealed partial class RequestItemParityTests
 
         // The retry that left it unsettled says so in the audit.
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        (await new AuditTrail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
+        (await TestAudit.Trail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
             .Where(e => e.Action == ProvisioningAuditActions.StepRetry && e.Payload.ContainsKey("unsettled"))
             .ShouldContain(e => e.Payload["unsettled"] == "true");
     }

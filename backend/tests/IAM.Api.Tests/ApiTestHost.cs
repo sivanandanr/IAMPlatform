@@ -44,6 +44,10 @@ public sealed class ApiTestHost : IDisposable
             builder.UseSetting("Authentication:Jwt:Audience", Audience);
             builder.UseSetting("Authentication:Jwt:RequireHttpsMetadata", requireHttpsMetadata ? "true" : "false");
             builder.UseSetting("IAM_DB_PROVIDER", databaseProvider);
+
+            // P0-013b (DL-121): the API doesn't start without the audit keys. Made up, used by no deployment.
+            builder.UseSetting("Audit:Integrity:ActiveKeyId", "api-test-1");
+            builder.UseSetting("Audit:Integrity:Keys:api-test-1", Convert.ToBase64String([.. Enumerable.Range(1, 32).Select(i => (byte)i)]));
             builder.UseSetting("ConnectionStrings:identity", identityConnectionString);
             builder.UseSetting("ConnectionStrings:configuration", UnusedConnectionString);
             builder.UseSetting("ConnectionStrings:catalog", UnusedConnectionString);

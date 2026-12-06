@@ -187,7 +187,7 @@ public sealed partial class RequestItemParityTests
     {
         var context = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
         Track(context);
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var links = _reviewLinks ?? PersonLinkReader();
         return new AccountReviewService(context, new AccountReviewGate(context, links, ProvisioningTimes.AsRecorded), writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),

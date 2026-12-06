@@ -122,8 +122,9 @@ public sealed class AuditRecordRejectedException : Exception
 }
 
 /// <summary>
-/// One stored audit event as a reader sees it (DL-093): its action, outcome, payload fields and whether its stored row hash
-/// still matches its columns, and who acted (DL-120). Read with the audit module's own login (<c>iam_audit_reader</c>), never a module's.
+/// One stored audit event as a reader sees it (DL-093): its action, outcome, payload fields, whether the payload could be read, and who
+/// acted (DL-120). Read with the audit module's own login (<c>iam_audit_reader</c>), never a module's. Since DL-121 only rows whose hash and
+/// keyed proof check are returned at all: a row written without the audit key, or changed since, is left out and logged.
 /// </summary>
 public sealed record AuditTrailEntry(Guid Id, long Seq, string Action, string Outcome, IReadOnlyDictionary<string, string?> Payload, bool Intact, string? ActorId = null)
 {

@@ -208,7 +208,7 @@ public sealed partial class RequestItemParityTests
 
         // The submitted item's audit holds the proposal's hash, never a name field.
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        var submitted = (await new AuditTrail(audit).ForTargetAsync(RequestAuditActions.Target, item.ToString("D"), 100, Ct))
+        var submitted = (await TestAudit.Trail(audit).ForTargetAsync(RequestAuditActions.Target, item.ToString("D"), 100, Ct))
             .Single(e => e.Action == RequestAuditActions.Submitted);
         submitted.Payload.ShouldContainKey("newAccountNameHash");
         submitted.Payload.ShouldNotContainKey("newAccountName");
@@ -325,7 +325,7 @@ public sealed partial class RequestItemParityTests
         create.Complete(ProvisioningPlanner.Applied, DateTimeOffset.UtcNow);
         await context.SaveChangesAsync(Ct);
 
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:provisioning"),
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:provisioning"),
             new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));
         await using var tx = await context.Database.BeginTransactionAsync(Ct);
         await writer.AppendAsync(

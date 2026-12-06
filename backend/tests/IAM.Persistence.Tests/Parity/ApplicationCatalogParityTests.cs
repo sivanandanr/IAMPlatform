@@ -737,7 +737,7 @@ public sealed class ApplicationCatalogParityTests(ParityDatabase db)
     private ServiceScope Service(string? actor = Author, FakePermissions? permissions = null)
     {
         var context = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider),
             TimeProvider.System,
             new FixedActor(actor),

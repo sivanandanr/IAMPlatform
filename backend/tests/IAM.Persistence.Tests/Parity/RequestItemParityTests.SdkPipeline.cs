@@ -46,7 +46,7 @@ public sealed partial class RequestItemParityTests
             s => s.ResultCode.ShouldBe(ProvisioningRunner.LedgerDamaged));
         (await mock.ReadAsync(new ObjectRef(ObjectTypes.Account, $"CN={name},{AccountContainer}"), Ct)).ShouldBeNull("nothing was written");
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        (await new AuditTrail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
+        (await TestAudit.Trail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
             .ShouldSatisfyAllConditions(
                 e => e.ShouldContain(a => a.Action == ProvisioningAuditActions.Failed),
                 e => e.ShouldNotContain(a => a.Action == ProvisioningAuditActions.StepRetry, "never retried"));
@@ -186,7 +186,7 @@ public sealed partial class RequestItemParityTests
         // It stopped at the renewal, after the add was recorded as done, not earlier for some other reason; the other run still
         // holds the lock.
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        (await new AuditTrail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
+        (await TestAudit.Trail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
             .ShouldContain(e => e.Action == ProvisioningAuditActions.StepDone);
         await using var context = ProvisioningContext();
         var row = await context.GrantLocks.AsNoTracking().SingleAsync(l => l.AccountId == planned.AccountId && l.EntitlementId == planned.EntitlementId, Ct);
@@ -551,7 +551,7 @@ public sealed partial class RequestItemParityTests
     private async Task<IReadOnlyDictionary<string, string?>> FinalAuditAsync(Guid item)
     {
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
-        var trail = await new AuditTrail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct);
+        var trail = await TestAudit.Trail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct);
         trail.ShouldNotContain(a => a.Action == ProvisioningAuditActions.StepRetry && a.Payload.ContainsKey("code") && a.Payload["code"] == ProvisioningRunner.LedgerDamaged,
             "a damaged step is never retried");
         return trail.Single(a => a.Action == ProvisioningAuditActions.Failed).Payload;

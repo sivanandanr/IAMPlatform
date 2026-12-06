@@ -125,7 +125,7 @@ public sealed partial class RequestItemParityTests
         // The SDK's AlreadyExists is itself taken as unknown (DL-103(d)), not passed on as the reason (DL-104 re-review).
         await using (var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString))
         {
-            (await new IAM.Modules.Audit.Infrastructure.AuditTrail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
+            (await TestAudit.Trail(audit).ForTargetAsync(ProvisioningAuditActions.Target, item.ToString(), 100, Ct))
                 .ShouldNotContain(e => e.Payload.ContainsKey("code") && e.Payload["code"] == ResultCodes.AlreadyExists);
         }
 

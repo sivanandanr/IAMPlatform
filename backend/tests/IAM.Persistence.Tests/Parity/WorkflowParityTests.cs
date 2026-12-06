@@ -437,7 +437,7 @@ public sealed class WorkflowParityTests(ParityDatabase db)
     private ApprovalWorkflowService Service(string? actor, TimeProvider clock, IApproverResolver? resolverOverride = null)
     {
         var context = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString, new AuditingSaveChangesInterceptor(clock, new FixedActor(actor ?? "system:test")));
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider),
             clock,
             new FixedActor(actor ?? "system:test"),

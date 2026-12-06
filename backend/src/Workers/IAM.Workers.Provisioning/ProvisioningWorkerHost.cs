@@ -71,7 +71,7 @@ public static class ProvisioningWorkerHost
         services.TryAddSingleton<IPermissionEvaluator, NoPermissions>();
 
         // What the consumer reads, each with its own module's login; the audit trail with the audit login (R-037).
-        services.AddAuditInfrastructure();
+        services.AddAuditInfrastructure(configuration);
         services.AddAuditTrail();
         services.AddApprovalIntegrity();
         services.AddRequestItemSource();

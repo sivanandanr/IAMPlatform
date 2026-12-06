@@ -54,6 +54,10 @@ public sealed class AuditDbContext(DbContextOptions<AuditDbContext> options) : I
         e.Property(x => x.PayloadCanonical).IsRequired();
         e.Property(x => x.RowHash).IsRequired().IsCode(AuditEventValidator.HashLength).IsFixedLength();
 
+        // P0-013b (DL-121): the keyed proof. Null on rows written before it; such a row is no evidence.
+        e.Property(x => x.MacKeyId).IsCode(AuditKeyring.KeyIdMaxLength);
+        e.Property(x => x.RowMac).IsCode(AuditKeyring.MacLength).IsFixedLength();
+
         e.HasIndex(x => x.CorrelationId);
         e.HasIndex(x => new { x.TargetType, x.TargetId });
     }
@@ -98,4 +102,10 @@ public sealed class AuditEventRow
     public string RowHash { get; set; } = string.Empty;
 
     public int SchemaVersion { get; set; }
+
+    /// <summary>The id of the key <see cref="RowMac"/> was made with (P0-013b, DL-121).</summary>
+    public string? MacKeyId { get; set; }
+
+    /// <summary>HMAC-SHA256 of the row hash under a key held only in the hosts' secret configuration (<see cref="AuditKeyring"/>).</summary>
+    public string? RowMac { get; set; }
 }

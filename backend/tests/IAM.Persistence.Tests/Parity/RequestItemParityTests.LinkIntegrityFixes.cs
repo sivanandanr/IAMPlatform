@@ -17,16 +17,16 @@ namespace IAM.Persistence.Tests.Parity;
 public sealed partial class RequestItemParityTests
 {
     [Fact]
-    public async Task TheIdentityLoginAloneCanStillForgeALinkTogetherWithMatchingAuditRecords()
+    public async Task TheIdentityLoginAloneCanNoLongerForgeALinkTogetherWithMatchingAuditRecords()
     {
-        // R-046, recorded and not closed: every module login may insert audit rows and the row hash is unkeyed, so the Identity login can
-        // write a link row, approve it and add a proposal and an approval record that agree with it. This test shows the gap is still there;
-        // when a keyed integrity proof lands (P0-013b) it must be changed to expect the forge to be refused.
+        // R-046, closed by P0-013b (DL-121): the Identity login can still write a link row, approve it and insert a proposal and an approval
+        // record that agree with it, but it doesn't hold the audit key, so its records carry no valid proof and are no evidence.
         var tag = Guid.NewGuid().ToString("N")[..8];
         var source = $"pilot_{tag}";
         var (_, key) = await PublishAttributeAsync(source);
         var person = await RecordJoinerAsync(source, "e-1", "00181", key, Department, Guid.NewGuid().ToString("N"));
         var forged = Guid.CreateVersion7();
+        var forgedCorrelation = Guid.NewGuid().ToString("N");
         var signIn = $"forge-{tag}";
         var now = IsSqlServer ? "SYSDATETIMEOFFSET()" : "now()";
         await db.ExecuteAsync(db.IdentityAppConnectionString,
@@ -41,7 +41,7 @@ public sealed partial class RequestItemParityTests
         {
             foreach (var (actor, action, state) in new[] { ("a", PersonLinkAuditActions.Proposed, "Proposed"), ("mallory", PersonLinkAuditActions.Approved, "Approved") })
             {
-                var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
+                var writer = new AuditWriter(TestAudit.Forger, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
                 await writer.AppendAsync(tx, new AuditEventRecord
                 {
                     Action = action,
@@ -49,7 +49,7 @@ public sealed partial class RequestItemParityTests
                     TargetId = person.ToString(),
                     Outcome = AuditOutcome.Succeeded,
                     OccurredAtUtc = DateTimeOffset.UtcNow,
-                    CorrelationId = Guid.NewGuid().ToString("N"),
+                    CorrelationId = forgedCorrelation,
                     Payload =
                     [
                         Plain("requestId", forged.ToString()), Plain("signInId", signIn), Plain("maker", "a"), Plain("state", state), Plain("evidenceHash", PersonLinkEvidence.Hash("n")),
@@ -60,7 +60,44 @@ public sealed partial class RequestItemParityTests
             await tx.CommitAsync(Ct);
         }
 
-        (await LinkIntegrity().ProblemAsync(forged, Ct)).ShouldBeNull("R-046: a forge through the Identity login with matching audit records passes today");
+        (await LinkIntegrity().ProblemAsync(forged, Ct)).ShouldBe("AuditMissing", "records without a valid proof are no evidence (DL-121)");
+
+        // An auditor still sees the forged records, as not intact.
+        await using (var traces = Traces(Auditor))
+        {
+            var page = await traces.Service.ForCorrelationAsync(forgedCorrelation, null, 10, Ct);
+            page.Entries.Count.ShouldBe(2);
+            page.Entries.ShouldAllBe(e => !e.Intact);
+        }
+
+        // And records a forger adds to a genuine link, a second proposal and approval naming it, no longer make it untrusted.
+        var genuineSignIn = $"genuine-{tag}";
+        var other = await RecordJoinerAsync(source, "e-2", "00186", key, Department, Guid.NewGuid().ToString("N"));
+        await LinkAsync(other, genuineSignIn);
+        var genuine = await ActiveLinkAsync(genuineSignIn);
+        (await LinkIntegrity().ProblemAsync(genuine, Ct)).ShouldBeNull();
+        await using (var connection = db.OpenConnection(db.IdentityAppConnectionString))
+        await using (var tx = await connection.BeginTransactionAsync(Ct))
+        {
+            foreach (var (actor, action, state) in new[] { ("a", PersonLinkAuditActions.Proposed, "Proposed"), ("mallory", PersonLinkAuditActions.Approved, "Approved") })
+            {
+                var writer = new AuditWriter(TestAudit.Forger, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonLinkAuditActions.All.Select(a => new AuditActionRegistration(a))));
+                await writer.AppendAsync(tx, new AuditEventRecord
+                {
+                    Action = action,
+                    TargetType = PersonAuditActions.Target,
+                    TargetId = other.ToString(),
+                    Outcome = AuditOutcome.Succeeded,
+                    OccurredAtUtc = DateTimeOffset.UtcNow,
+                    CorrelationId = Guid.NewGuid().ToString("N"),
+                    Payload = [Plain("requestId", genuine.ToString()), Plain("signInId", genuineSignIn), Plain("maker", "a"), Plain("state", state)],
+                }, Ct);
+            }
+
+            await tx.CommitAsync(Ct);
+        }
+
+        (await LinkIntegrity().ProblemAsync(genuine, Ct)).ShouldBeNull("R-046: a module login can no longer make a genuine link untrusted by adding records (DL-121)");
     }
 
     [Fact]

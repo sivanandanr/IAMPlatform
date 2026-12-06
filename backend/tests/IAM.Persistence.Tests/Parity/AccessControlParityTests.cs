@@ -470,7 +470,7 @@ public sealed class AccessControlParityTests(ParityDatabase db)
         {
             context.Database.SetDbConnection(connection);
             await context.Database.UseTransactionAsync(tx, Ct);
-            var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("reader"), new AuditActionCatalog(AccessAuditActions.All.Select(a => new AuditActionRegistration(a))));
+            var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("reader"), new AuditActionCatalog(AccessAuditActions.All.Select(a => new AuditActionRegistration(a))));
             var service = new AccessAdministrationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor("reader"));
             var ex = await Should.ThrowAsync<AccessStoreIntegrityException>(() => service.CurrentModelAsync(Ct));
             ex.Check.ShouldBe("link");
@@ -908,7 +908,7 @@ public sealed class AccessControlParityTests(ParityDatabase db)
             db.AdministrationAppConnectionString,
             new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)),
             extra);
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider),
             TimeProvider.System,
             new FixedActor(actor),

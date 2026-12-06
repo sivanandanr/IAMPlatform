@@ -324,6 +324,8 @@ internal sealed class ApiParityHost : IDisposable
             builder.UseSetting("Authentication:Jwt:Authority", Issuer);
             builder.UseSetting("Authentication:Jwt:Audience", Audience);
             builder.UseSetting("IAM_DB_PROVIDER", db.Provider.ToString());
+            builder.UseSetting($"{IAM.Modules.Audit.Infrastructure.AuditKeyring.Section}:ActiveKeyId", TestAudit.KeyId);
+            builder.UseSetting($"{IAM.Modules.Audit.Infrastructure.AuditKeyring.Section}:Keys:{TestAudit.KeyId}", Convert.ToBase64String(TestAudit.Key));
             builder.UseSetting("ConnectionStrings:identity", db.IdentityAppConnectionString);
             builder.UseSetting("ConnectionStrings:configuration", db.AdministrationAppConnectionString);
             builder.UseSetting("ConnectionStrings:catalog", db.CatalogAppConnectionString);

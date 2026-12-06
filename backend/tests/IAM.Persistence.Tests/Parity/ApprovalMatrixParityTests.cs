@@ -224,7 +224,7 @@ public sealed class ApprovalMatrixParityTests(ParityDatabase db)
     private Scope Service(string actor, FakeAttributes catalog, FakePermissions? permissions = null)
     {
         var context = Context(actor);
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(MatrixAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new Scope(context, new ApprovalMatrixService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions ?? DefaultPermissions, new MatrixCompiler(catalog)));

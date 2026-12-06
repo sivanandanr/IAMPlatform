@@ -446,7 +446,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString);
         var (workflow, workflowContext) = Workflow();
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(RequestAuditActions.All.Select(a => new AuditActionRegistration(a))));
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(RequestAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var service = new RequestItemService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
             forOthers
@@ -491,7 +491,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var identity = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString);
         var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         Track(identity, audit);
-        return new PersonLinkIntegrityCheck(identity, new AuditTrail(audit));
+        return new PersonLinkIntegrityCheck(identity, TestAudit.Trail(audit));
     }
 
     /// <summary>
@@ -513,7 +513,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     private CatalogScope Catalog(string actor, Grants permissions)
     {
         var context = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(CatalogAuditActions.All.Concat(EntitlementAuditActions.All).Select(a => new AuditActionRegistration(a))));
         var workgroups = new AnyWorkgroup();
         return new CatalogScope(
@@ -526,7 +526,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     {
         var context = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountAuditActions.All.Select(a => new AuditActionRegistration(a))));
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new AccountScope(
             new AccountAdministrationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions, new ApplicationApproverDirectory(catalog), new NoAttributes(), ReviewGate(context)),
             context, catalog);
@@ -535,7 +535,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     private (ApprovalWorkflowService Service, IAsyncDisposable Context) Workflow(string actor = "system:workflow", IRequestItemSource? items = null)
     {
         var context = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(WorkflowAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var resolver = new ApproverResolver(
             new ApplicationApproverDirectory(TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString)),

@@ -594,7 +594,7 @@ public sealed class EntitlementCatalogParityTests(ParityDatabase db)
     private (CatalogDbContext Context, AuditWriter Writer) Parts(string? actor, IInterceptor? extra = null)
     {
         var context = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)), extra);
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider),
             TimeProvider.System,
             new FixedActor(actor),

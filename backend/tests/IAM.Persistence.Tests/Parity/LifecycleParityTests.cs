@@ -439,7 +439,7 @@ public sealed partial class LifecycleParityTests(ParityDatabase db) : IDisposabl
         services.AddSingleton<IIamConnectionStrings>(new Logins(db));
         services.AddSingleton<IAuditActorAccessor>(new FixedActor("system:hr-sync"));
         services.AddSingleton<IPermissionEvaluator>(new NoPermissions());
-        services.AddAuditInfrastructure();
+        services.AddAuditInfrastructure(TestAudit.Configuration);
         services.AddIdentityInfrastructure();
         services.AddLifecycleInfrastructure();
         services.AddMockHrSync(MockHrSettings.Create(source, PathFor(source)), HrSyncSettings.Create(null, null));
@@ -491,7 +491,7 @@ public sealed partial class LifecycleParityTests(ParityDatabase db) : IDisposabl
     private CatalogScope Catalog(string actor)
     {
         var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(AttributeAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var permissions = new Grants((Author, AttributeAuditActions.ManageAction), (Checker, AttributeAuditActions.ApproveAction));
         return new CatalogScope(context, new AttributeCatalogAdministrationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions));

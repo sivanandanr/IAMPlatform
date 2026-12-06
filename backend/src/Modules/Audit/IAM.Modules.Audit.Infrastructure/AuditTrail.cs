@@ -3,14 +3,18 @@ using IAM.Modules.Audit.Application;
 using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Audit.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IAM.Modules.Audit.Infrastructure;
 
 /// <summary>
-/// Reads one target's audit events with the audit login (DL-093) and recomputes each row's hash from its stored columns, so
-/// a row changed after it was written reads as not intact. The payload is the stored canonical JSON object of strings.
+/// Reads one target's audit events with the audit login (DL-093). Each row's hash is recomputed from its stored columns and its keyed
+/// proof checked against it (P0-013b, DL-121): a row without a valid proof (written by SQL without the key, changed after it was written,
+/// or written before the proof existed) is no evidence, so it is left out and logged, and an inserted row can neither add evidence nor
+/// make real evidence look tampered with. Leaving a row out never makes evidence appear: a check that needs a row still finds it missing.
+/// The payload is the stored canonical JSON object of strings.
 /// </summary>
-public sealed class AuditTrail(AuditDbContext db) : IAuditTrail
+public sealed partial class AuditTrail(AuditDbContext db, AuditKeyring keys, ILogger<AuditTrail> logger) : IAuditTrail
 {
     public const int MaxEvents = 10_000;
 
@@ -52,23 +56,45 @@ public sealed class AuditTrail(AuditDbContext db) : IAuditTrail
             .ConfigureAwait(false), max);
     }
 
-    private static List<AuditTrailEntry> Read(List<AuditEventRow> rows, int max)
+    private List<AuditTrailEntry> Read(List<AuditEventRow> rows, int max)
     {
+        // Counted before rows are left out: a target flooded with rows past the limit still fails closed (DL-121).
         if (rows.Count > max)
         {
             throw new AuditTrailTooLongException("The target has more audit events than allowed.");
         }
 
-        return [.. rows.Select(r => new AuditTrailEntry(r.Id, r.Seq, r.Action, r.Outcome, Payload(r.PayloadCanonical, out var parsed), parsed && Intact(r), r.ActorId))];
+        var entries = new List<AuditTrailEntry>(rows.Count);
+        foreach (var r in rows)
+        {
+            if (!Proven(r, keys))
+            {
+                LogUnproven(logger, r.Id, r.Seq, r.Action);
+                continue;
+            }
+
+            entries.Add(new AuditTrailEntry(r.Id, r.Seq, r.Action, r.Outcome, Payload(r.PayloadCanonical, out var parsed), parsed, r.ActorId));
+        }
+
+        return entries;
     }
 
-    internal static bool Intact(AuditEventRow r) =>
-        string.Equals(
-            r.RowHash,
-            AuditEventValidator.ComputeRowHash(new ValidatedAuditEvent(
-                r.Id, r.RecordedAtUtc, r.OccurredAtUtc, r.ActorId, r.EffectiveActorId, r.Action, r.TargetType, r.TargetId, r.Outcome, r.Reason,
-                r.CorrelationId, r.CausationId, r.PolicyVersionRef, r.PolicyVersionHash, r.PayloadCanonical, r.SchemaVersion)),
-            StringComparison.Ordinal);
+    /// <summary>
+    /// Whether the row's stored hash matches its columns and its keyed proof matches that hash (P0-013b, DL-121). The proof is checked
+    /// against the recomputed hash, so it covers every field.
+    /// </summary>
+    internal static bool Proven(AuditEventRow r, AuditKeyring keys)
+    {
+        var hash = AuditEventValidator.ComputeRowHash(new ValidatedAuditEvent(
+            r.Id, r.RecordedAtUtc, r.OccurredAtUtc, r.ActorId, r.EffectiveActorId, r.Action, r.TargetType, r.TargetId, r.Outcome, r.Reason,
+            r.CorrelationId, r.CausationId, r.PolicyVersionRef, r.PolicyVersionHash, r.PayloadCanonical, r.SchemaVersion));
+        return string.Equals(r.RowHash, hash, StringComparison.Ordinal) && keys.Verify(r.MacKeyId, r.RowMac, hash);
+    }
+
+    // Ids and the action code only: never the payload or the actor.
+    [LoggerMessage(EventId = 4121, Level = LogLevel.Warning,
+        Message = "Audit row {RowId} (seq {Seq}, action {Action}) has no valid integrity proof and is not used as evidence (DL-121).")]
+    private static partial void LogUnproven(ILogger logger, Guid rowId, long seq, string action);
 
     /// <summary>The payload's fields, or none (and <paramref name="parsed"/> false) if it isn't a flat object of strings.</summary>
     internal static Dictionary<string, string?> Payload(string canonical, out bool parsed)

@@ -271,7 +271,7 @@ public sealed class WorkgroupParityTests(ParityDatabase db)
     private ServiceScope Service(string? actor = Author, FakePermissions? permissions = null)
     {
         var context = TestSupport.CreateOrganization(db.Provider, db.OrganizationAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor(actor)));
-        var writer = new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(WorkgroupAuditActions.All.Select(a => new AuditActionRegistration(a))));
+        var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(WorkgroupAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new ServiceScope(context, new WorkgroupAdministrationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions ?? DefaultPermissions));
     }
 

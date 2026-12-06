@@ -53,7 +53,7 @@ builder.Services.AddWorkflowModule();
 builder.Services.AddRequestModule();
 builder.Services.AddProvisioningModule();
 builder.Services.AddGovernanceModule();
-builder.Services.AddAuditModule();
+builder.Services.AddAuditModule(builder.Configuration);
 builder.Services.AddIntegrationModule();
 builder.Services.AddNotificationModule();
 builder.Services.AddAdministrationModule();

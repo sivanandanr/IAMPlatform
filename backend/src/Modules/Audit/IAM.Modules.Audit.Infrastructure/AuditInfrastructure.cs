@@ -1,6 +1,7 @@
 using IAM.BuildingBlocks.Persistence;
 using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Audit.Infrastructure.Persistence;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -9,12 +10,14 @@ namespace IAM.Modules.Audit.Infrastructure;
 public static class AuditInfrastructure
 {
     /// <summary>
-    /// Registers <see cref="IAuditWriter"/>. The audit DbContext is not registered for the API yet: nothing reads audit
-    /// rows in S1-07, and writes use the caller's transaction, so no <c>ConnectionStrings:audit</c> is needed.
+    /// Registers <see cref="IAuditWriter"/> and the audit keys (P0-013b, DL-121), read now from <paramref name="configuration"/> so the
+    /// host doesn't start without them. Writes use the caller's transaction, so no <c>ConnectionStrings:audit</c> is needed for them.
     /// </summary>
-    public static IServiceCollection AddAuditInfrastructure(this IServiceCollection services)
+    public static IServiceCollection AddAuditInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        services.TryAddSingleton(AuditKeyring.From(configuration));
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<AuditActionCatalog>();
         services.TryAddScoped<IAuditWriter, AuditWriter>();

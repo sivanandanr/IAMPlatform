@@ -444,7 +444,7 @@ public sealed class NotificationInboxParityTests(ParityDatabase db, RabbitMqBrok
     {
         var clock = TimeProvider.System;
         var context = TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString, new AuditingSaveChangesInterceptor(clock, new FixedActor("system:request")));
-        var writer = new AuditWriter(
+        var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider),
             clock,
             new FixedActor("system:request"),
