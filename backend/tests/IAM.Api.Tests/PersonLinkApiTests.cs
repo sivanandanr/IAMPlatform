@@ -58,20 +58,20 @@ public sealed class PersonLinkApiTests
     {
         var links = new FakeLinks();
         using (var denied = Host(allow: false, links))
-        using (var response = await SendAsync(denied, HttpMethod.Get, $"{Requests}/{Guid.CreateVersion7()}/evidence", null))
+        using (var response = await SendAsync(denied, HttpMethod.Post, $"{Requests}/{Guid.CreateVersion7()}/evidence", null))
         {
             response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         }
 
         links.Calls.ShouldBeEmpty();
         using var host = Host(allow: true, links);
-        using (var missing = await SendAsync(host, HttpMethod.Get, $"{Requests}/{Guid.CreateVersion7()}/evidence", null))
+        using (var missing = await SendAsync(host, HttpMethod.Post, $"{Requests}/{Guid.CreateVersion7()}/evidence", null))
         {
             missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         }
 
         using var client = host.CreateClient();
-        using var anonymous = await client.GetAsync(new Uri($"{Requests}/{Guid.CreateVersion7()}/evidence", UriKind.Relative), Ct);
+        using var anonymous = await client.PostAsync(new Uri($"{Requests}/{Guid.CreateVersion7()}/evidence", UriKind.Relative), null, Ct);
         anonymous.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         links.Calls.ShouldBe(["evidence"]);
     }
@@ -85,7 +85,7 @@ public sealed class PersonLinkApiTests
     {
         var links = new FakeLinks { Refusal = refusal };
         using var host = Host(allow: true, links);
-        using var response = await SendAsync(host, HttpMethod.Get, $"{Requests}/{Guid.CreateVersion7()}/evidence", null);
+        using var response = await SendAsync(host, HttpMethod.Post, $"{Requests}/{Guid.CreateVersion7()}/evidence", null);
         response.StatusCode.ShouldBe(status);
         (await response.Content.ReadAsStringAsync(Ct)).ShouldContain(refusal.ToString());
     }

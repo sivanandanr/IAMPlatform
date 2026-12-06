@@ -112,7 +112,7 @@ public sealed class ProvisioningDecider(
         }
 
         var details = new ItemDetails(item.Beneficiary, item.ApplicationId, item.EntitlementId, item.EntitlementVersionId, item.AccountId, item.NewAccountType, item.AccountName);
-        ProvisioningPlan Blocked(BlockReason reason) => Correlated(new(ProvisioningItem.Block(itemId, actions, reason, null, details, now), []), item);
+        ProvisioningPlan Blocked(BlockReason reason, string? problem = null) => Correlated(new(ProvisioningItem.Block(itemId, actions, reason, problem, details, now), []), item);
         if (item.ItemId != itemId
             || !string.Equals(item.Beneficiary, report.Beneficiary, StringComparison.Ordinal)
             || !string.Equals(item.Requester, report.Requester, StringComparison.Ordinal))
@@ -156,9 +156,9 @@ public sealed class ProvisioningDecider(
             // DL-120: the links still in force must agree with their audit records (the check is read through the audit login).
             foreach (var link in new[] { item.BeneficiaryLinkId, item.RequesterLinkId })
             {
-                if (link is { } id && await linkIntegrity.ProblemAsync(id, cancellationToken).ConfigureAwait(false) is not null)
+                if (link is { } id && await linkIntegrity.ProblemAsync(id, cancellationToken).ConfigureAwait(false) is { } problem)
                 {
-                    return Blocked(BlockReason.LinkUnverified);
+                    return Blocked(BlockReason.LinkUnverified, problem);
                 }
             }
         }
@@ -167,11 +167,18 @@ public sealed class ProvisioningDecider(
         {
             return Blocked(BlockReason.LinkEnded);
         }
-        else if (await links.FindLinkIdAsync(item.Beneficiary, cancellationToken).ConfigureAwait(false) is { } current
-            && await linkIntegrity.ProblemAsync(current, cancellationToken).ConfigureAwait(false) is not null)
+        else
         {
-            // An item from before DL-118 i recorded no links: the beneficiary's link in force is the one its HR values came by.
-            return Blocked(BlockReason.LinkUnverified);
+            // An item from before DL-118 i recorded no links: the beneficiary's and the requester's links in force are the ones its HR
+            // values came by (DL-120 h: the requester's too).
+            foreach (var signIn in new[] { item.Beneficiary, item.Requester })
+            {
+                if (await links.FindLinkIdAsync(signIn, cancellationToken).ConfigureAwait(false) is { } current
+                    && await linkIntegrity.ProblemAsync(current, cancellationToken).ConfigureAwait(false) is { } problem)
+                {
+                    return Blocked(BlockReason.LinkUnverified, problem);
+                }
+            }
         }
 
         if (bindings.For(item.ApplicationId) is not { } binding)

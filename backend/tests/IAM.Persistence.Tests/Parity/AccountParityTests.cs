@@ -10,6 +10,7 @@ using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Catalog.Contracts;
 using IAM.Modules.Identity.Contracts;
+using IAM.Modules.Provisioning.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
 
@@ -43,8 +44,8 @@ public sealed class AccountParityTests(ParityDatabase db)
     public async Task TheMigrationAppliesOnce()
     {
         db.AccountFirstRunApplied[0].ShouldEndWith("_Accounts");
-        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 8 : 7, "SQL Server has the hyphen fix (DL-091)");
-        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountCreatedNow");
+        db.AccountFirstRunApplied.Count.ShouldBe(IsSqlServer ? 9 : 8, "SQL Server has the hyphen fix (DL-091)");
+        db.AccountFirstRunApplied[^1].ShouldEndWith("_AccountCreatedNowWindow");
         db.AccountSecondRunPending.ShouldBeEmpty();
         var tables = IsSqlServer
             ? "SELECT STRING_AGG(TABLE_NAME, ',') FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'account'"
@@ -391,6 +392,29 @@ public sealed class AccountParityTests(ParityDatabase db)
     }
 
     [Fact]
+    public async Task AnAccountClaimingALaterMakingTimeThanItsItemStillWaits()
+    {
+        // DL-120 h: the Account login records an account made under a link as made only now, after the link ended. Its item, read with the
+        // provisioning login, was received while the link was in force, so it still waits; an item that can't be found waits too.
+        var app = Guid.CreateVersion7();
+        var owner = NewName("ivy");
+        var link = Guid.CreateVersion7();
+        var now = DateTimeOffset.UtcNow;
+        var account = await RecordCreatedAsync(app, owner, now);
+        var links = new EndedLinks(owner, (link, now.AddMinutes(-20), now.AddMinutes(-5)));
+        await using (var scope = Reviews(Admin, links))
+        {
+            (await scope.Gate.NeedsAsync(account, Ct)).ShouldBeEmpty("judged by its own record alone, it was made after the end");
+        }
+
+        foreach (var (received, waits) in new (DateTimeOffset?, bool)[] { (now.AddMinutes(-10), true), (null, true), (now.AddMinutes(-1), false) })
+        {
+            await using var scope = Reviews(Admin, links, new ItemsReceived(received));
+            (await scope.Gate.NeedsAsync(account, Ct)).ShouldBe(waits ? [link] : [], $"item received {received?.ToString("O") ?? "never"}");
+        }
+    }
+
+    [Fact]
     public async Task AnAccountRecordedAfterTheLinkEndedStillWaitsWhenItsMakingBeganBefore()
     {
         // DL-119 h: an item received while the link was in force, whose account is recorded only after the link ended.
@@ -492,10 +516,11 @@ public sealed class AccountParityTests(ParityDatabase db)
         var owner = NewName("lee");
         foreach (var login in Logins)
         {
-            foreach (var at in new[] { DateTimeOffset.UtcNow.AddMinutes(-6), DateTimeOffset.UtcNow.AddMinutes(6), new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero) })
+            // DL-120 h: up to five minutes behind the database clock, at most one minute ahead of it.
+            foreach (var at in new[] { DateTimeOffset.UtcNow.AddMinutes(-6), DateTimeOffset.UtcNow.AddMinutes(2), DateTimeOffset.UtcNow.AddMinutes(6), new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero) })
             {
                 var sql = CreatedInsert(app, owner, "'1999-12-31T00:00:00+00:00'", at);
-                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, sql, Ct), sql)).Message.ShouldContain("five minutes of the database clock (DL-120)", Case.Sensitive, sql);
+                (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(login, sql, Ct), sql)).Message.ShouldContain("one minute ahead of the database clock (DL-120)", Case.Sensitive, sql);
             }
         }
 
@@ -508,9 +533,9 @@ public sealed class AccountParityTests(ParityDatabase db)
                 .Message.ShouldContain("(DL-120)");
         }
 
-        // Within five minutes either side of the database clock is accepted.
+        // Up to five minutes behind and a little ahead of the database clock is accepted.
         await db.ExecuteAsync(db.AccountAppConnectionString, CreatedInsert(app, owner, "'1999-12-31T00:00:00+00:00'", DateTimeOffset.UtcNow.AddMinutes(-4)), Ct);
-        await db.ExecuteAsync(db.AccountAppConnectionString, CreatedInsert(app, owner, "'1999-12-31T00:00:00+00:00'", DateTimeOffset.UtcNow.AddMinutes(4)), Ct);
+        await db.ExecuteAsync(db.AccountAppConnectionString, CreatedInsert(app, owner, "'1999-12-31T00:00:00+00:00'", DateTimeOffset.UtcNow.AddSeconds(30)), Ct);
     }
 
     [Fact]
@@ -578,7 +603,7 @@ public sealed class AccountParityTests(ParityDatabase db)
         await using var context = Context("system:provisioning");
         var recorder = new AccountProvisioningService(context,
             new AuditWriter(TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:provisioning"), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
-            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(context, links ?? new EndedLinks("nobody")));
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(context, links ?? new EndedLinks("nobody"), ProvisioningTimes.AsRecorded));
         var name = NewName("made");
         return await recorder.RecordCreatedAsync(
             new CreatedAccount(Guid.CreateVersion7(), app, type, name, $"CN={name},OU=Users,DC=corp,DC=test", owner, madeFrom),
@@ -601,10 +626,10 @@ public sealed class AccountParityTests(ParityDatabase db)
         return $"INSERT INTO {Table("AccountReview")} ({string.Join(", ", columns.Select(Col))}) VALUES ('{Guid.CreateVersion7()}', '{account}', '{link}', '{owner}', '{maker}', 'r', '2026-12-05T00:00:00+00:00', '{state}', {checkerValue}, {decided}, '2026-12-05T00:00:00+00:00', 't', '2026-12-05T00:00:00+00:00', 't', 1)";
     }
 
-    private ReviewScope Reviews(string actor, IPersonLinks links)
+    private ReviewScope Reviews(string actor, IPersonLinks links, IProvisioningItemTimes? items = null)
     {
         var context = Context(actor);
-        var gate = new AccountReviewGate(context, links);
+        var gate = new AccountReviewGate(context, links, items ?? ProvisioningTimes.AsRecorded);
         var writer = new AuditWriter(
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new ReviewScope(context, gate, new AccountReviewService(context, gate, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), DefaultPermissions, links));
@@ -617,6 +642,13 @@ public sealed class AccountParityTests(ParityDatabase db)
         public AccountReviewService Service { get; } = service;
 
         public ValueTask DisposeAsync() => context.DisposeAsync();
+    }
+
+    /// <summary>Every item received at one time, or none found (DL-120 h).</summary>
+    private sealed class ItemsReceived(DateTimeOffset? at) : IProvisioningItemTimes
+    {
+        public Task<IReadOnlyDictionary<Guid, DateTimeOffset>> ReceivedAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, DateTimeOffset>>(at is { } time ? itemIds.ToDictionary(id => id, _ => time) : new Dictionary<Guid, DateTimeOffset>());
     }
 
     /// <summary>One sign-in id's ended links, each with the time it was in force (DL-119).</summary>
@@ -640,6 +672,11 @@ public sealed class AccountParityTests(ParityDatabase db)
         public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
 
         public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => Task.FromResult(ended.Any(e => e.Id == linkId) ? Person : null);
+
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Guid>>(Person is { } person && (signInId == LinkedNow || signInId == signIn) ? [person] : []);
 
         public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(personId == Person ? [signIn] : []);
 
@@ -711,7 +748,7 @@ public sealed class AccountParityTests(ParityDatabase db)
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new Scope(context, new AccountAdministrationService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions ?? DefaultPermissions, new FakeApplications(), new FakeAttributes(),
-            new AccountReviewGate(context, links ?? new EndedLinks("nobody"))));
+            new AccountReviewGate(context, links ?? new EndedLinks("nobody"), ProvisioningTimes.AsRecorded)));
     }
 
     /// <summary>Every application is active except <see cref="InactiveApp"/>.</summary>

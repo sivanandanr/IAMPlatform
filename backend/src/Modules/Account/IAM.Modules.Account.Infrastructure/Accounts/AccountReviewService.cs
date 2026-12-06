@@ -8,6 +8,7 @@ using IAM.Modules.Account.Domain.Accounts;
 using IAM.Modules.Account.Infrastructure.Persistence;
 using IAM.Modules.Audit.Contracts;
 using IAM.Modules.Identity.Contracts;
+using IAM.Modules.Provisioning.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using AccountEntity = IAM.Modules.Account.Domain.Accounts.Account;
@@ -31,7 +32,7 @@ public static class AccountReviewAuditActions
 /// Which accounts wait for a review (DL-119): an account owned by a sign-in id, made while a link of that sign-in id was in force, where
 /// that link has since ended, and no approved review has cleared it for that link. Read-only; used by Request and Provisioning.
 /// </summary>
-public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links) : IAccountReviewGate
+public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links, IProvisioningItemTimes items) : IAccountReviewGate
 {
     private const string ApprovedState = nameof(SecondPersonState.Approved);
     private const int AccountsLimit = 100;
@@ -89,18 +90,29 @@ public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links) :
     private async Task<Judged> JudgeAsync(IQueryable<AccountEntity> query, CancellationToken cancellationToken)
     {
         var accounts = await query
-            .Select(a => new { a.Id, a.Owner, a.MadeFromUtc, Created = EF.Property<DateTimeOffset>(a, AuditColumns.CreatedAtUtc) })
+            .Select(a => new { a.Id, a.Owner, a.MadeFromUtc, a.ProvisioningItemId, Created = EF.Property<DateTimeOffset>(a, AuditColumns.CreatedAtUtc) })
             .OrderBy(a => a.Id).Take(AccountsLimit + 1).ToListAsync(cancellationToken).ConfigureAwait(false);
         if (accounts.Count > AccountsLimit)
         {
             return new Judged(true, []);
         }
 
+        // DL-120 h: an account made by provisioning was being made from no later than its item was received, read with the provisioning
+        // login; an item that can't be found means the account could have been made at any time, so every ended link it could fall under
+        // counts (fails closed).
+        var received = await items.ReceivedAsync([.. accounts.Where(a => a.ProvisioningItemId is not null).Select(a => a.ProvisioningItemId!.Value)], cancellationToken)
+            .ConfigureAwait(false);
+        DateTimeOffset MadeFrom(Guid? itemId, DateTimeOffset? madeFrom, DateTimeOffset created)
+        {
+            var made = madeFrom is { } start && start < created ? start : created;
+            return itemId is not { } item ? made : received.TryGetValue(item, out var at) ? (at < made ? at : made) : DateTimeOffset.MinValue;
+        }
+
         var waiting = new Dictionary<Guid, IReadOnlyList<Guid>>();
         foreach (var owner in accounts.GroupBy(a => a.Owner, StringComparer.Ordinal))
         {
             // An HR person's own accounts (person:<id>) belong to them whatever their links: the query answers none for them.
-            var from = owner.Min(a => a.MadeFromUtc is { } made && made < a.Created ? made : a.Created);
+            var from = owner.Min(a => MadeFrom(a.ProvisioningItemId, a.MadeFromUtc, a.Created));
             var to = owner.Max(a => a.Created);
             var ended = await links.EndedLinksAsync(owner.Key, from, to, cancellationToken).ConfigureAwait(false);
             if (ended.Count > IPersonLinks.EndedLinksLimit)
@@ -120,7 +132,7 @@ public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links) :
                 .Select(r => (r.AccountId, r.LinkId)).ToHashSet();
             foreach (var account in owner)
             {
-                var made = account.MadeFromUtc is { } start && start < account.Created ? start : account.Created;
+                var made = MadeFrom(account.ProvisioningItemId, account.MadeFromUtc, account.Created);
                 var needed = ended
                     .Where(l => made < l.ToUtc && account.Created >= l.FromUtc && !cleared.Contains((account.Id, l.LinkId)))
                     .OrderBy(l => l.FromUtc).Select(l => l.LinkId).ToList();
@@ -284,15 +296,23 @@ public sealed class AccountReviewService(
     /// </summary>
     private async Task RequireNotSamePersonAsync(string actor, AccountReview review, CancellationToken cancellationToken)
     {
-        if (await links.FindPersonAsync(actor, cancellationToken).ConfigureAwait(false) is not { } actorPerson)
+        // DL-120 h: every HR person the actor's sign-in id was ever linked to, in force or ended; too many to judge is refused.
+        var actorPeople = await links.PeopleOfSignInAsync(actor, cancellationToken).ConfigureAwait(false);
+        if (actorPeople.Count == 0)
         {
             return;
         }
 
-        var ownerPerson = review.Owner.StartsWith(PersonOwnerPrefix, StringComparison.Ordinal)
-            ? Guid.TryParse(review.Owner.AsSpan(PersonOwnerPrefix.Length), out var person) ? person : (Guid?)null
-            : await links.FindPersonAsync(review.Owner, cancellationToken).ConfigureAwait(false);
-        if (ownerPerson == actorPerson || await links.LinkPersonAsync(review.LinkId, cancellationToken).ConfigureAwait(false) == actorPerson)
+        if (actorPeople.Count > IPersonLinks.EndedLinksLimit)
+        {
+            throw new AccountRefusedException(AccountRefusal.OwnerCannotDecide);
+        }
+
+        IReadOnlyList<Guid> ownerPeople = review.Owner.StartsWith(PersonOwnerPrefix, StringComparison.Ordinal)
+            ? Guid.TryParse(review.Owner.AsSpan(PersonOwnerPrefix.Length), out var person) ? [person] : []
+            : await links.PeopleOfSignInAsync(review.Owner, cancellationToken).ConfigureAwait(false);
+        if (ownerPeople.Count > IPersonLinks.EndedLinksLimit || ownerPeople.Any(actorPeople.Contains)
+            || await links.LinkPersonAsync(review.LinkId, cancellationToken).ConfigureAwait(false) is { } linkPerson && actorPeople.Contains(linkPerson))
         {
             throw new AccountRefusedException(AccountRefusal.OwnerCannotDecide);
         }

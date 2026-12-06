@@ -252,7 +252,7 @@ public sealed partial class ProvisioningRunner(
         var stop = fresh switch
         {
             null => "NoLongerAuthorized",
-            { Item.State: ProvisioningState.Blocked } => ProvisioningItem.ProblemCode(fresh.Item.IntegrityProblem ?? fresh.Item.Problem, "Recheck"),
+            { Item.State: ProvisioningState.Blocked } => ProvisioningItem.ProblemCode(fresh.Item.Problem == nameof(BlockReason.Integrity) ? fresh.Item.IntegrityProblem : fresh.Item.Problem, "Recheck"),
             _ when !ProvisioningPlanner.SamePlan(fresh.Operations, plan) || !SameFacts(item, fresh.Item) => "PlanMismatch",
             _ => null,
         };

@@ -54,13 +54,19 @@ public static class PersonLinkEvidence
 {
     public const int MaxLength = 500;
 
+    /// <summary>What anonymising the person leaves in place of the note (DL-120 h); the database allows that one change and no other.</summary>
+    public const string Erased = "(erased: person anonymised)";
+
     private static readonly System.Text.UTF8Encoding Strict = new(false, true);
 
-    /// <summary>Not blank, not padded, at most <see cref="MaxLength"/>, no control characters but line breaks, and well-formed UTF-16.</summary>
+    /// <summary>
+    /// Not blank, not padded, at most <see cref="MaxLength"/>, no control characters but line breaks, no format characters (bidi overrides,
+    /// zero-width characters: what the checker reads is what the maker wrote, DL-120 h), not the erased marker, and well-formed UTF-16.
+    /// </summary>
     public static bool IsValid(string? note)
     {
-        if (string.IsNullOrWhiteSpace(note) || note.Length > MaxLength || note.Trim().Length != note.Length
-            || note.Any(c => char.IsControl(c) && c != '\n' && c != '\r'))
+        if (string.IsNullOrWhiteSpace(note) || note.Length > MaxLength || note.Trim().Length != note.Length || string.Equals(note, Erased, StringComparison.OrdinalIgnoreCase)
+            || note.Any(c => (char.IsControl(c) && c != '\n' && c != '\r') || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
         {
             return false;
         }

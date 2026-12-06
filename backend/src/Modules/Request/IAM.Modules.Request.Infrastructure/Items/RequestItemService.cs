@@ -75,6 +75,7 @@ public sealed class RequestItemService(
         string correlation;
         RequestItemSubmitted submitted;
         string? sodRules = null;
+        string? linkProblem = null;
         try
         {
             await RequireAsync(requester, RequestAuditActions.SubmitAction, RequestRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
@@ -98,8 +99,9 @@ public sealed class RequestItemService(
             // DL-120: a link used to route or name the item must agree with its audit records, checked through the audit login.
             foreach (var link in new[] { beneficiaryLink, requesterLink })
             {
-                if (link is { } id && await linkIntegrity.ProblemAsync(id, cancellationToken).ConfigureAwait(false) is not null)
+                if (link is { } id && await linkIntegrity.ProblemAsync(id, cancellationToken).ConfigureAwait(false) is { } problem)
                 {
+                    linkProblem = problem;
                     throw new RequestRefusedException(RequestRefusal.LinkUnverified);
                 }
             }
@@ -155,7 +157,7 @@ public sealed class RequestItemService(
         }
         catch (RequestRefusedException refusal)
         {
-            await RefuseAsync(tx, item.EntitlementId, refusal, cancellationToken, sodRules).ConfigureAwait(false);
+            await RefuseAsync(tx, item.EntitlementId, refusal, cancellationToken, sodRules, linkProblem).ConfigureAwait(false);
             throw;
         }
 
@@ -455,13 +457,20 @@ public sealed class RequestItemService(
     private string Actor() =>
         actorAccessor.CurrentActor is { Length: > 0 } actor ? actor : throw new RequestRefusedException(RequestRefusal.NotAllowed);
 
-    private async Task RefuseAsync(IDbContextTransaction tx, Guid entitlementId, RequestRefusedException refusal, CancellationToken cancellationToken, string? sodRules = null)
+    private async Task RefuseAsync(
+        IDbContextTransaction tx, Guid entitlementId, RequestRefusedException refusal, CancellationToken cancellationToken, string? sodRules = null, string? linkProblem = null)
     {
         List<AuditPayloadField> payload = [Field("entitlementId", entitlementId.ToString()), Field("refusal", (refusal.Refusal ?? RequestRefusal.InvalidRecord).ToString())];
         if (sodRules is not null)
         {
             // The rules broken, by id (DL-116): never the person's other access.
             payload.Add(Field("sodRules", sodRules));
+        }
+
+        if (linkProblem is not null)
+        {
+            // DL-120 h: why a link was not trusted, as a code, so a changed record is told apart from an ended link.
+            payload.Add(Field("linkProblem", linkProblem));
         }
 
         db.ChangeTracker.Clear();

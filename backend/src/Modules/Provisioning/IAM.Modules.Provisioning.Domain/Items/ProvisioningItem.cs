@@ -323,16 +323,19 @@ public sealed class ProvisioningItem
     public static ProvisioningItem Block(Guid itemId, int? approvalActions, BlockReason reason, string? integrityProblem, ItemDetails? details, DateTimeOffset now, ProvisioningBasis basis)
     {
         var integrity = reason == BlockReason.Integrity;
-        var valid = basis switch
+
+        // DL-120 h: a link that no longer agrees with its audit records keeps the check's problem code, so tampering is told apart.
+        var carriesProblem = integrity || reason == BlockReason.LinkUnverified;
+        var valid = carriesProblem == (integrityProblem is not null) && basis switch
         {
-            ProvisioningBasis.Approval => !(integrity != (integrityProblem is not null) || integrity != (approvalActions is null) || approvalActions < 1)
+            ProvisioningBasis.Approval => !(integrity != (approvalActions is null) || approvalActions < 1)
                 && reason is not (BlockReason.PlanChanged or BlockReason.PersonAnonymised or BlockReason.NoLongerAutomatic or BlockReason.PolicyChanged or BlockReason.AccountNameUnavailable),
-            ProvisioningBasis.Birthright => approvalActions is null && integrityProblem is null && BirthrightReasons.Contains(reason),
+            ProvisioningBasis.Birthright => approvalActions is null && BirthrightReasons.Contains(reason),
             _ => false,
         };
         if (itemId == Guid.Empty || !Enum.IsDefined(reason) || !valid)
         {
-            throw new ArgumentException("An integrity block, and only one, carries the check's problem and no action count; a birthright block has neither and a birthright reason.", nameof(reason));
+            throw new ArgumentException("An integrity or unverified-link block, and only those, carries the check's problem; only an integrity block has no action count; a birthright block has none and a birthright reason.", nameof(reason));
         }
 
         var item = New(itemId, approvalActions, ProvisioningState.Blocked, details, now);

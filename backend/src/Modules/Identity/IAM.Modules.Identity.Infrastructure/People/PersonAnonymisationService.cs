@@ -118,11 +118,19 @@ public sealed class PersonAnonymisationService(
             .ExecuteUpdateAsync(set => set.SetProperty(h => h.Value, (string?)null).SetProperty(h => h.AnonymisedByRequestId, request.Id), cancellationToken)
             .ConfigureAwait(false);
 
+        // DL-120 h: the makers' evidence notes about the person are replaced by a fixed marker; the database allows that one change, and
+        // only once the person is anonymised. A link of an anonymised person is never trusted, so nothing relies on the note any more.
+        var notesErased = await db.PersonLinkRequests
+            .Where(l => l.PersonId == person.Id && l.EvidenceNote != null && l.EvidenceNote != PersonLinkEvidence.Erased)
+            .ExecuteUpdateAsync(set => set.SetProperty(l => l.EvidenceNote, PersonLinkEvidence.Erased), cancellationToken)
+            .ConfigureAwait(false);
+
         await audit.AppendAsync(
             tx.GetDbTransaction(),
             Event(PersonAnonymisationAuditActions.Approved, request, AuditOutcome.Succeeded, request.DecisionReason,
                 Field("valuesRemoved", values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                Field("historyBlanked", blanked.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                Field("historyBlanked", blanked.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                Field("notesErased", notesErased.ToString(System.Globalization.CultureInfo.InvariantCulture))),
             cancellationToken).ConfigureAwait(false);
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         return View(request);

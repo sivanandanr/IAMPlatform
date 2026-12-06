@@ -65,9 +65,9 @@ public sealed class BirthrightDecider(
             return null;
         }
 
-        BirthrightDecision Blocked(BlockReason reason, ItemDetails? details = null, string evidence = "{}")
+        BirthrightDecision Blocked(BlockReason reason, ItemDetails? details = null, string evidence = "{}", string? problem = null)
         {
-            var item = ProvisioningItem.Block(planItemId, null, reason, null, details, now, ProvisioningBasis.Birthright);
+            var item = ProvisioningItem.Block(planItemId, null, reason, problem, details, now, ProvisioningBasis.Birthright);
             item.Correlate(grant.CorrelationId);
             return new(new(item, []), grant, evidence);
         }
@@ -108,16 +108,21 @@ public sealed class BirthrightDecider(
 
         // The linked sign-in id first, then the HR person (DL-116): a live Primary account under either is the account.
         List<string> owners = [Owner(person.PersonId)];
-        if (await links.FindSignInAsync(person.PersonId, cancellationToken).ConfigureAwait(false) is { } signIn)
-        {
-            // DL-120: the link that makes the sign-in id the owner must agree with its audit records; none found now is a change too.
-            if (await links.FindLinkIdAsync(signIn, cancellationToken).ConfigureAwait(false) is not { } linkId
-                || await linkIntegrity.ProblemAsync(linkId, cancellationToken).ConfigureAwait(false) is not null)
-            {
-                return Blocked(BlockReason.LinkUnverified, null, match.EvidenceJson);
-            }
 
-            owners.Insert(0, signIn);
+        // DL-120: the person's link in force, whatever its sign-in id, must agree with its audit records, and its sign-in id must be one
+        // the link can name (DL-120 h): an approved link that can't be read is never taken for no link, which could make a second account.
+        if (await links.FindLinkOfPersonAsync(person.PersonId, cancellationToken).ConfigureAwait(false) is { } linkId)
+        {
+            var problem = await linkIntegrity.ProblemAsync(linkId, cancellationToken).ConfigureAwait(false);
+            if (problem is null && await links.FindSignInAsync(person.PersonId, cancellationToken).ConfigureAwait(false) is { } signIn
+                && await links.FindLinkIdAsync(signIn, cancellationToken).ConfigureAwait(false) == linkId)
+            {
+                owners.Insert(0, signIn);
+            }
+            else
+            {
+                return Blocked(BlockReason.LinkUnverified, null, match.EvidenceJson, problem ?? "SignInUnreadable");
+            }
         }
 
         // DL-118: an item taken for a sign-in id that is no longer the person's (its link was ended) is blocked for a person, never moved

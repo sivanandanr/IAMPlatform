@@ -72,14 +72,15 @@ internal static class PersonLinkEndpoints
         var requests = endpoints.MapGroup(RequestsPrefix).RequireAuthorization();
         requests.MapGet("/{id:guid}", GetAsync).RequirePermission(AccessActions.PeopleApproveLink).WithName("Identity.GetPersonLink");
 
-        // DL-120 c: the evidence a checker reads before deciding; each read is audited, so it is rate limited like a write.
-        requests.MapGet("/{id:guid}/evidence", GetEvidenceAsync)
-            .RequireRateLimiting(IamRateLimits.AdministrationWrites)
-            .RequirePermission(AccessActions.PeopleApproveLink)
-            .WithName("Identity.GetPersonLinkEvidence");
         var decisions = requests.MapGroup(string.Empty)
             .RequireBodyLimit(AttributeApiLimits.MaxBodyBytes)
             .RequireRateLimiting(IamRateLimits.AdministrationWrites);
+
+        // DL-120 c and h: the evidence a checker reads before deciding. Each read is audited, so it is a POST, rate limited like a write and
+        // under the BFF's anti-forgery check: a cross-site link can't make a checker read it.
+        decisions.MapPost("/{id:guid}/evidence", GetEvidenceAsync)
+            .RequirePermission(AccessActions.PeopleApproveLink)
+            .WithName("Identity.ReadPersonLinkEvidence");
         decisions.MapPost("/{id:guid}/approve", ApproveAsync)
             .AddEndpointFilter<AttributeValidationFilter<PublishReasonBody>>()
             .RequirePermission(AccessActions.PeopleApproveLink)
