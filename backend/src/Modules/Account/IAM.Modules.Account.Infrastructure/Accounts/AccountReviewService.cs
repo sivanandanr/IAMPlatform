@@ -298,34 +298,44 @@ public sealed class AccountReviewService(
     {
         // DL-120 h: every HR person the actor's sign-in id was ever linked to, in force or ended; too many to judge is refused.
         var actorPeople = await links.PeopleOfSignInAsync(actor, cancellationToken).ConfigureAwait(false);
-        if (actorPeople.Count == 0)
+        if (actorPeople.Count > IPersonLinks.EndedLinksLimit || await AboutThemAsync(actorPeople, review, cancellationToken).ConfigureAwait(false))
+        {
+            throw new AccountRefusedException(AccountRefusal.OwnerCannotDecide);
+        }
+
+        if (!decider)
         {
             return;
         }
 
-        if (actorPeople.Count > IPersonLinks.EndedLinksLimit)
+        // DL-120 i: whoever decides was never linked to one same HR person as the maker, so one person can't propose and decide a review.
+        // DL-120 j: and the maker is checked again against the account's owner, as linked now, so a proposal made before its maker was
+        // linked to the owner's person isn't decided.
+        var makerPeople = await links.PeopleOfSignInAsync(review.Maker, cancellationToken).ConfigureAwait(false);
+        if (makerPeople.Count > IPersonLinks.EndedLinksLimit || makerPeople.Any(actorPeople.Contains))
+        {
+            throw new AccountRefusedException(AccountRefusal.MakerCannotDecide);
+        }
+
+        if (await AboutThemAsync(makerPeople, review, cancellationToken).ConfigureAwait(false))
         {
             throw new AccountRefusedException(AccountRefusal.OwnerCannotDecide);
+        }
+    }
+
+    /// <summary>Whether a review is about one of these people: the account's owner, or the ended link's person (DL-120 d). Fails closed.</summary>
+    private async Task<bool> AboutThemAsync(IReadOnlyList<Guid> people, AccountReview review, CancellationToken cancellationToken)
+    {
+        if (people.Count == 0)
+        {
+            return false;
         }
 
         IReadOnlyList<Guid> ownerPeople = review.Owner.StartsWith(PersonOwnerPrefix, StringComparison.Ordinal)
             ? Guid.TryParse(review.Owner.AsSpan(PersonOwnerPrefix.Length), out var person) ? [person] : []
             : await links.PeopleOfSignInAsync(review.Owner, cancellationToken).ConfigureAwait(false);
-        if (ownerPeople.Count > IPersonLinks.EndedLinksLimit || ownerPeople.Any(actorPeople.Contains)
-            || await links.LinkPersonAsync(review.LinkId, cancellationToken).ConfigureAwait(false) is { } linkPerson && actorPeople.Contains(linkPerson))
-        {
-            throw new AccountRefusedException(AccountRefusal.OwnerCannotDecide);
-        }
-
-        // DL-120 i: whoever decides was never linked to one same HR person as the maker, so one person can't propose and decide a review.
-        if (decider)
-        {
-            var makerPeople = await links.PeopleOfSignInAsync(review.Maker, cancellationToken).ConfigureAwait(false);
-            if (makerPeople.Count > IPersonLinks.EndedLinksLimit || makerPeople.Any(actorPeople.Contains))
-            {
-                throw new AccountRefusedException(AccountRefusal.MakerCannotDecide);
-            }
-        }
+        return ownerPeople.Count > IPersonLinks.EndedLinksLimit || ownerPeople.Any(people.Contains)
+            || (await links.LinkPersonAsync(review.LinkId, cancellationToken).ConfigureAwait(false) is { } linkPerson && people.Contains(linkPerson));
     }
 
     private async Task RequireAsync(string person, string action, AccountRefusal refusal, CancellationToken cancellationToken)

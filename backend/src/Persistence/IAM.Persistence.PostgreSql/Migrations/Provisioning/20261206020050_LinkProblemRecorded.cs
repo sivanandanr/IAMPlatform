@@ -14,6 +14,12 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
         /// </summary>
         public const string Backfill = @"UPDATE provisioning.provisioning_item SET integrity_problem = 'Unrecorded' WHERE state = 'Blocked' AND problem = 'LinkUnverified' AND integrity_problem IS NULL;";
 
+        /// <summary>Switches the item guard off for the backfill only, inside the migration's transaction (DL-120 i).</summary>
+        public const string GuardOff = @"ALTER TABLE provisioning.provisioning_item DISABLE TRIGGER tr_provisioning_item_guarded;";
+
+        /// <summary>Switches the item guard back on; on PostgreSQL it fires always, as every guard does (DL-120 j).</summary>
+        public const string GuardOn = @"ALTER TABLE provisioning.provisioning_item ENABLE ALWAYS TRIGGER tr_provisioning_item_guarded;";
+
         /// <summary>The shape this migration adds (DL-120 h). Public so a test runs exactly this statement.</summary>
         public const string Shape = @"ALTER TABLE provisioning.provisioning_item ADD CONSTRAINT ck_provisioning_item_shape CHECK (basis IN ('Approval', 'Birthright') AND (
     (state = 'Blocked' AND problem IS NOT NULL AND connector_key IS NULL AND (
@@ -31,9 +37,9 @@ namespace IAM.Persistence.PostgreSql.Migrations.Provisioning
             // DL-120 h: an item blocked as LinkUnverified keeps the link check's problem code, so a changed record is told apart from an
             // ended link. DL-120 i: items blocked before then get a fixed code first.
             migrationBuilder.Sql(@"ALTER TABLE provisioning.provisioning_item DROP CONSTRAINT ck_provisioning_item_shape;");
-            migrationBuilder.Sql(@"ALTER TABLE provisioning.provisioning_item DISABLE TRIGGER tr_provisioning_item_guarded;");
+            migrationBuilder.Sql(GuardOff);
             migrationBuilder.Sql(Backfill);
-            migrationBuilder.Sql(@"ALTER TABLE provisioning.provisioning_item ENABLE TRIGGER tr_provisioning_item_guarded;");
+            migrationBuilder.Sql(GuardOn);
             migrationBuilder.Sql(Shape);
         }
 

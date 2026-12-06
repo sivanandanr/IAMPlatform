@@ -137,7 +137,11 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
 
         // DL-113: a request to anonymise a person, decided by a second person; decided rows never change.
         var anonymisation = modelBuilder.Entity<PersonAnonymisationRequestRow>();
-        anonymisation.ToTable("PersonAnonymisationRequest", t => t.HasTrigger("TR_PersonAnonymisationRequest_DecidedImmutable"));
+        anonymisation.ToTable("PersonAnonymisationRequest", t =>
+        {
+            t.HasTrigger("TR_PersonAnonymisationRequest_DecidedImmutable");
+            t.HasTrigger("TR_PersonAnonymisationRequest_Insert");
+        });
         anonymisation.HasKey(x => x.Id);
         anonymisation.Property(x => x.Maker).IsRequired().IsCode(AuditColumns.ActorMaxLength);
         anonymisation.Property(x => x.Reason).IsRequired().HasMaxLength(1000);

@@ -676,6 +676,62 @@ public sealed class AccountParityTests(ParityDatabase db)
         (await AuditCountAsync(account, AccountReviewAuditActions.Refused, "Denied")).ShouldBe(2);
     }
 
+    [Fact]
+    public async Task AReviewProposedBeforeItsMakerWasLinkedToTheOwnersPersonIsNotDecided()
+    {
+        // DL-120 j: the maker wasn't linked to anyone when they proposed; they are then linked to the HR person whose ended link the review
+        // is about. An independent checker may not approve it: the maker proposed about themselves.
+        var app = Guid.CreateVersion7();
+        var owner = NewName("hal");
+        var account = (await ApproveAsync((await ProposeAsync(app, "Primary", NewName("hal"), owner)).Id)).AccountId!.Value;
+        var now = DateTimeOffset.UtcNow;
+        var during = Guid.CreateVersion7();
+        var ended = new EndedLinks(owner, (during, now.AddDays(-1), now.AddDays(1))) { Person = Guid.CreateVersion7() };
+        var later = new LaterLinks(ended, Admin);
+        Guid reviewId;
+        await using (var scope = Reviews(Admin, later))
+        {
+            reviewId = (await scope.Service.ProposeAsync(account, during, "Checked with the real owner", Ct)).Id;
+        }
+
+        later.Linked = true;
+        await using (var scope = Reviews(Checker, later))
+        {
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.ApproveAsync(reviewId, null, Ct))).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
+            (await Should.ThrowAsync<AccountRefusedException>(() => scope.Service.RejectAsync(reviewId, "No", Ct))).Refusal.ShouldBe(AccountRefusal.OwnerCannotDecide);
+        }
+    }
+
+    /// <summary>Another fake's answers, except that a sign-in id is linked to that fake's person once <see cref="Linked"/> is set (DL-120 j).</summary>
+    private sealed class LaterLinks(EndedLinks inner, string signIn) : IPersonLinks
+    {
+        public bool Linked { get; set; }
+
+        public Task<Guid?> FindPersonAsync(string signInId, CancellationToken cancellationToken) => inner.FindPersonAsync(signInId, cancellationToken);
+
+        public Task<string?> FindSignInAsync(Guid personId, CancellationToken cancellationToken) => inner.FindSignInAsync(personId, cancellationToken);
+
+        public Task<IReadOnlyList<PersonLinkWindow>> LinkHistoryAsync(Guid personId, CancellationToken cancellationToken) => inner.LinkHistoryAsync(personId, cancellationToken);
+
+        public Task<Guid?> FindLinkIdAsync(string signInId, CancellationToken cancellationToken) => inner.FindLinkIdAsync(signInId, cancellationToken);
+
+        public Task<bool> HasEndedAsync(Guid linkId, CancellationToken cancellationToken) => inner.HasEndedAsync(linkId, cancellationToken);
+
+        public Task<DateTimeOffset?> LastEndedAsync(string signInId, CancellationToken cancellationToken) => inner.LastEndedAsync(signInId, cancellationToken);
+
+        public Task<IReadOnlyList<EndedPersonLink>> EndedLinksAsync(string signInId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken) =>
+            inner.EndedLinksAsync(signInId, fromUtc, toUtc, cancellationToken);
+
+        public Task<IReadOnlyList<string>> EndedSignInIdsAsync(Guid personId, CancellationToken cancellationToken) => inner.EndedSignInIdsAsync(personId, cancellationToken);
+
+        public Task<Guid?> LinkPersonAsync(Guid linkId, CancellationToken cancellationToken) => inner.LinkPersonAsync(linkId, cancellationToken);
+
+        public Task<Guid?> FindLinkOfPersonAsync(Guid personId, CancellationToken cancellationToken) => inner.FindLinkOfPersonAsync(personId, cancellationToken);
+
+        public Task<IReadOnlyList<Guid>> PeopleOfSignInAsync(string signInId, CancellationToken cancellationToken) =>
+            signInId == signIn ? Task.FromResult<IReadOnlyList<Guid>>(Linked && inner.Person is { } person ? [person] : []) : inner.PeopleOfSignInAsync(signInId, cancellationToken);
+    }
+
     /// <summary>Another fake's answers, except that two sign-in ids were linked to one same HR person (DL-120 i).</summary>
     private sealed class SamePersonLinks(IPersonLinks inner, string first, string second) : IPersonLinks
     {

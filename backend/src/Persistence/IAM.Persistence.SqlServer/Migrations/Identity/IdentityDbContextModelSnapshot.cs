@@ -692,6 +692,8 @@ namespace IAM.Persistence.SqlServer.Migrations.Identity
                         {
                             t.HasTrigger("TR_PersonAnonymisationRequest_DecidedImmutable");
 
+                            t.HasTrigger("TR_PersonAnonymisationRequest_Insert");
+
                             t.HasCheckConstraint("CK_PersonAnonymisationRequest_Checker_Code", "DATALENGTH([Checker]) > 0 AND DATALENGTH([Checker]) = DATALENGTH(LTRIM(RTRIM([Checker])))");
 
                             t.HasCheckConstraint("CK_PersonAnonymisationRequest_Maker_Code", "DATALENGTH([Maker]) > 0 AND DATALENGTH([Maker]) = DATALENGTH(LTRIM(RTRIM([Maker])))");
