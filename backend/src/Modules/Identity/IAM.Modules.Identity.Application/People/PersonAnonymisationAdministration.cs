@@ -78,7 +78,7 @@ public static class PersonAnonymisationApi
                 {
                     AnonymisationRefusal.NotAllowed or AnonymisationRefusal.MakerCannotDecide or AnonymisationRefusal.NotMaker or AnonymisationRefusal.MakerNoLongerAllowed => 403,
                     AnonymisationRefusal.NotProposed or AnonymisationRefusal.AlreadyPending or AnonymisationRefusal.AlreadyAnonymised => 409,
-                    AnonymisationRefusal.InvalidRecord or null => 503,
+                    AnonymisationRefusal.InvalidRecord or AnonymisationRefusal.ProposalUnproven or null => 503,
                     _ => 422,
                 };
             default:

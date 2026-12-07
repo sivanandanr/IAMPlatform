@@ -120,6 +120,12 @@ public enum ApprovalRefusal
     /// id names the same HR person, or there are too many links to judge (DL-122). Checked by the calling layer, before the engine.
     /// </summary>
     SamePerson = 57,
+
+    /// <summary>
+    /// A sign-in id or person the action depends on has more links than can be judged, so who is one person can't be told (DL-122 h).
+    /// Fails closed; nobody's decision is the cause.
+    /// </summary>
+    LinksUnjudgeable = 58,
 }
 
 /// <summary>An action was refused. The message gives the code only, never a person, reason text or other value.</summary>

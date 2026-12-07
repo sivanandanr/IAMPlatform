@@ -14,9 +14,9 @@ namespace IAM.Modules.Identity.Infrastructure.People;
 /// its maker and exactly one intact approval by its checker, each naming the same request, sign-in id and maker (and, when recorded, the
 /// same evidence note), with the proposal before the approval and nothing in the trail rejecting, withdrawing or ending it.
 /// <para>
-/// What it catches: a link row written or changed by SQL alone, with no matching records. What it does not (DL-120 h, R-046): every module
-/// login may insert audit rows, and the row hash is unkeyed, so someone holding the Identity login can insert a link row and a matching
-/// proposal and approval record and the link passes. That waits on a keyed integrity proof (P0-013b, as R-033 to R-037).
+/// What it catches: a link row written or changed by SQL alone, with no matching records. Audit rows are proven with the audit key
+/// (DL-121, P0-013b), so records inserted by a module login without the key are not read. What it does not (R-046, R-027): a link row
+/// deleted with the Identity login simply stops linking, and anyone holding the audit key can still write matching records.
 /// </para>
 /// Only this link's own decision records are read (DL-120 h), so other events on the person never count against the limit. Nothing is
 /// recorded here: the caller blocks or refuses with the problem code; a code that means records were changed is also logged as a warning.

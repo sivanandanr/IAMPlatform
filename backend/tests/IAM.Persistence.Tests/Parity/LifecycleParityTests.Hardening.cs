@@ -207,7 +207,7 @@ public sealed partial class LifecycleParityTests
         var permissions = both
             ? new Grants((actor, AccessActions.PeopleAnonymise), (actor, AccessActions.PeopleApproveAnonymisation))
             : new Grants((Proposer, AccessActions.PeopleAnonymise), (Approver, AccessActions.PeopleApproveAnonymisation));
-        return new AnonymisationScope(context, new PersonAnonymisationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions));
+        return new AnonymisationScope(context, new PersonAnonymisationService(context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions, TestAudit.Trail(db)));
     }
 
     private sealed class AnonymisationScope(IdentityDbContext context, PersonAnonymisationService service) : IAsyncDisposable

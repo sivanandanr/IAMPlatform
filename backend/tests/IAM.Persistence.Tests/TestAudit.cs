@@ -30,4 +30,7 @@ internal static class TestAudit
     public static IConfiguration Configuration { get; } = new ConfigurationBuilder().AddInMemoryCollection(Settings).Build();
 
     public static AuditTrail Trail(AuditDbContext audit) => new(audit, Keyring, NullLogger<AuditTrail>.Instance);
+
+    /// <summary>The audit trail read with the audit login of a parity database; the context lives as long as the test's objects.</summary>
+    public static AuditTrail Trail(IAM.Persistence.Tests.Parity.ParityDatabase db) => Trail(TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString));
 }

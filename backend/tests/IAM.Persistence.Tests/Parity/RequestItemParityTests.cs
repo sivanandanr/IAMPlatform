@@ -459,7 +459,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
     }
 
     /// <summary>Whether an account waits for a review after its link ended (DL-119): the Account login, links read with the Identity login.</summary>
-    private AccountReviewGate ReviewGate(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => new(accounts, _reviewLinks ?? PersonLinkReader(), ItemTimes());
+    private AccountReviewGate ReviewGate(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => new(accounts, _reviewLinks ?? PersonLinkReader(), ItemTimes(), TestAudit.Trail(db));
 
     /// <summary>Items' received times read with the provisioning login (DL-120 h); its context is disposed with the test.</summary>
     private Modules.Provisioning.Infrastructure.Items.ProvisioningItemTimes ItemTimes()

@@ -518,8 +518,10 @@ public sealed class PersonLinkService(
 }
 
 /// <summary>
-/// Reads approved links in force (DL-116, DL-118: an ended link links nothing). A link whose person was anonymised is never answered,
-/// and a damaged store (two links for one person or one sign-in id, which the database refuses) answers nothing rather than guess.
+/// Reads links. <see cref="FindPersonAsync"/> and the lookups for access read approved links in force (DL-116, DL-118: an ended link
+/// links nothing; a link whose person was anonymised is never answered; a damaged store answers nothing rather than guess). The
+/// same-person lookups <see cref="PeopleOfSignInAsync"/> and <see cref="SignInIdsOfPersonAsync"/> instead read every approved link, in
+/// force or ended, anonymised or not (DL-122), because they can only exclude people, never grant.
 /// </summary>
 public sealed class PersonLinks(IdentityDbContext db) : IPersonLinks
 {

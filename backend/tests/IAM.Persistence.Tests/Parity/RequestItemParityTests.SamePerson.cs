@@ -63,7 +63,7 @@ public sealed partial class RequestItemParityTests
         await EndLinkAsync(await ActiveLinkAsync(world.Beneficiary));
         await LinkAsync(person, world.EntitlementOwner);
         (await IntegrityAsync(item)).ShouldSatisfyAllConditions(
-            r => r.Status.ShouldBe(ApprovalIntegrityStatus.SamePerson), r => r.Problem.ShouldBe("SamePerson"), r => r.Requester.ShouldBeNull());
+            r => r.Status.ShouldBe(ApprovalIntegrityStatus.SamePerson), r => r.Problem.ShouldBe("SamePerson"), r => r.RequestItemId.ShouldBe(item, "the report stays whole, so an undo can still use it (DL-122 h)"));
 
         (await HandleAsync(world, await WorkflowEnvelopeAsync(item, ApprovalAuthorized.MessageType))).ShouldBe(MessageOutcome.Processed);
         (await PlannedAsync(item)).Item.ShouldSatisfyAllConditions(

@@ -345,6 +345,38 @@ public sealed class AccountParityTests(ParityDatabase db)
     }
 
     [Fact]
+    public async Task AReviewApprovedBySqlAloneClearsNothing()
+    {
+        // DL-122 review: the database lets the Account login insert a Proposed review and update it to Approved with any checker who isn't
+        // the maker or owner; the gate clears an account only for a review its keyed audit records back (DL-121).
+        var app = Guid.CreateVersion7();
+        var owner = NewName("hal");
+        var account = (await ApproveAsync((await ProposeAsync(app, "Primary", NewName("hal"), owner)).Id)).AccountId!.Value;
+        var now = DateTimeOffset.UtcNow;
+        var forgedLink = Guid.CreateVersion7();
+        var halfLink = Guid.CreateVersion7();
+        var links = new EndedLinks(owner, (forgedLink, now.AddDays(-1), now.AddDays(1)), (halfLink, now.AddDays(-1), now.AddDays(1)));
+
+        // Written and approved in the tables alone.
+        await db.ExecuteAsync(db.AccountAppConnectionString, ReviewInsert(account, forgedLink, owner, Admin, "Proposed", null), Ct);
+
+        // Proposed through the portal, then approved by SQL with a made-up checker.
+        await using (var scope = Reviews(Admin, links))
+        {
+            await scope.Service.ProposeAsync(account, halfLink, "Genuine proposal", Ct);
+        }
+
+        await db.ExecuteAsync(db.AccountAppConnectionString,
+            $"UPDATE {Table("AccountReview")} SET {Col("State")} = 'Approved', {Col("Checker")} = 'mallory', {Col("DecidedAtUtc")} = '{DatabaseNow}' WHERE {Col("AccountId")} = '{account}'", Ct);
+
+        await using (var scope = Reviews(Admin, links))
+        {
+            (await scope.Gate.NeedsAsync(account, Ct)).ShouldBe([forgedLink, halfLink], ignoreOrder: true, "neither approval has an audit record");
+            (await scope.Gate.NeedsReviewAsync(account, Ct)).ShouldBeTrue();
+        }
+    }
+
+    [Fact]
     public async Task TheDatabaseRefusesForgedOrChangedAccountReviews()
     {
         var app = Guid.CreateVersion7();
@@ -603,7 +635,7 @@ public sealed class AccountParityTests(ParityDatabase db)
         await using var context = Context("system:provisioning");
         var recorder = new AccountProvisioningService(context,
             new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("system:provisioning"), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
-            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(context, links ?? new EndedLinks("nobody"), ProvisioningTimes.AsRecorded));
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(context, links ?? new EndedLinks("nobody"), ProvisioningTimes.AsRecorded, TestAudit.Trail(db)));
         var name = NewName("made");
         return await recorder.RecordCreatedAsync(
             new CreatedAccount(Guid.CreateVersion7(), app, type, name, $"CN={name},OU=Users,DC=corp,DC=test", owner, madeFrom),
@@ -629,7 +661,7 @@ public sealed class AccountParityTests(ParityDatabase db)
     private ReviewScope Reviews(string actor, IPersonLinks links, IProvisioningItemTimes? items = null)
     {
         var context = Context(actor);
-        var gate = new AccountReviewGate(context, links, items ?? ProvisioningTimes.AsRecorded);
+        var gate = new AccountReviewGate(context, links, items ?? ProvisioningTimes.AsRecorded, TestAudit.Trail(db));
         var writer = new AuditWriter(TestAudit.Keyring,
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new ReviewScope(context, gate, new AccountReviewService(context, gate, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), DefaultPermissions, links));
@@ -872,7 +904,7 @@ public sealed class AccountParityTests(ParityDatabase db)
             TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountAuditActions.All.Select(a => new AuditActionRegistration(a))));
         return new Scope(context, new AccountAdministrationService(
             context, writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), permissions ?? DefaultPermissions, new FakeApplications(), new FakeAttributes(),
-            new AccountReviewGate(context, links ?? new EndedLinks("nobody"), ProvisioningTimes.AsRecorded)));
+            new AccountReviewGate(context, links ?? new EndedLinks("nobody"), ProvisioningTimes.AsRecorded, TestAudit.Trail(db))));
     }
 
     /// <summary>Every application is active except <see cref="InactiveApp"/>.</summary>

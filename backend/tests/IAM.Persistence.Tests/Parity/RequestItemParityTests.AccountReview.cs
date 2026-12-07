@@ -190,7 +190,7 @@ public sealed partial class RequestItemParityTests
         var writer = new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor),
             new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a))));
         var links = _reviewLinks ?? PersonLinkReader();
-        return new AccountReviewService(context, new AccountReviewGate(context, links, ProvisioningTimes.AsRecorded), writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
+        return new AccountReviewService(context, new AccountReviewGate(context, links, ProvisioningTimes.AsRecorded, TestAudit.Trail(db)), writer, TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
             ownerIsAdmin
                 ? new Grants((actor, AccessActions.AccountsManage), (actor, AccessActions.AccountsApprove))
                 : new Grants((Admin, AccessActions.AccountsManage), (Admin, AccessActions.AccountsRead), (Checker, AccessActions.AccountsApprove), (Checker, AccessActions.AccountsRead)),

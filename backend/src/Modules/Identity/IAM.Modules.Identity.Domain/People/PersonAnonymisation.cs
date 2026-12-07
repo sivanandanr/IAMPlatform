@@ -18,6 +18,12 @@ public enum AnonymisationRefusal
     LegalHoldNotCleared = 9,
 
     MakerNoLongerAllowed = 10,
+
+    /// <summary>
+    /// The request's proposal isn't backed by its audit records (DL-122 review): a request row written by SQL alone is never approved
+    /// through the portal. Fails closed.
+    /// </summary>
+    ProposalUnproven = 11,
 }
 
 public sealed class AnonymisationRefusedException : Exception
