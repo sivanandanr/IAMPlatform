@@ -313,15 +313,17 @@ public sealed class ApprovalWorkflowService(
                 throw new ApprovalRefusedException(permission == WorkflowAuditActions.CancelAction ? ApprovalRefusal.CancelPermissionMissing : ApprovalRefusal.EscalatePermissionMissing);
             }
 
-            // DL-122: nobody acts, or is named an approver, as the requester, the person getting access or the policy maker under another
-            // sign-in id.
-            if (needsPerson && await SamePersonAsync(loaded.Instance, step, actor, named, cancellationToken).ConfigureAwait(false))
+            // DL-122: who acted before this action, and whether the approval was already authorised, as the engine saw them.
+            var actedBefore = SamePersonRule.ActorsOf(loaded.Instance);
+            var authorizedBefore = loaded.Instance.ProvisioningAuthorized;
+            action = build(actor, now);
+            ApprovalActionLog.Apply(loaded.Instance, action);
+
+            // DL-122: only once the engine accepted the person, so a refusal tells nobody else that they are linked to anyone.
+            if (needsPerson && await SamePersonAsync(loaded.Instance.Binding, step, actor, named, authorizedBefore, actedBefore, cancellationToken).ConfigureAwait(false))
             {
                 throw new ApprovalRefusedException(ApprovalRefusal.SamePerson);
             }
-
-            action = build(actor, now);
-            ApprovalActionLog.Apply(loaded.Instance, action);
 
             // Checks that may only answer someone the engine accepted for the action (DL-101).
             accepted?.Invoke();
@@ -346,20 +348,23 @@ public sealed class ApprovalWorkflowService(
 
     /// <summary>
     /// Whether the actor, or anyone the action names as an approver, is the requester, the person getting access or the policy maker
-    /// under another sign-in id (DL-122). The sign-in ids themselves are the engine's to refuse, with its own codes. Withdrawing is the
-    /// requester's own act, and cancelling before authorisation grants nothing, as in the engine (DL-056).
+    /// under another sign-in id (DL-122), or whether two different sign-in ids among the actor, those named and everyone who acted before
+    /// are one HR person (DL-122 h: one person acts on one approval under one sign-in id). The bound sign-in ids themselves are the
+    /// engine's to refuse, with its own codes. Withdrawing is the requester's own act, and cancelling before authorisation grants nothing,
+    /// as in the engine (DL-056); cancelling after it is checked against the bound people only, since it stops work rather than grants.
     /// </summary>
-    private async Task<bool> SamePersonAsync(ApprovalInstance instance, string step, PersonId actor, IReadOnlyList<PersonId>? named, CancellationToken cancellationToken)
+    private async Task<bool> SamePersonAsync(
+        ApprovalBinding binding, string step, PersonId actor, IReadOnlyList<PersonId>? named, bool authorizedBefore, IReadOnlySet<PersonId> actedBefore, CancellationToken cancellationToken)
     {
-        if (step == "withdraw" || (step == "cancel" && !instance.ProvisioningAuthorized))
+        if (step == "withdraw" || (step == "cancel" && !authorizedBefore))
         {
             return false;
         }
 
-        var binding = instance.Binding;
         bool Bound(PersonId p) => p == binding.Requester || p == binding.Beneficiary || p == binding.PolicyMaker;
+        List<PersonId> acting = [actor, .. named ?? []];
         var people = await samePeople.BoundPeopleAsync(binding, cancellationToken).ConfigureAwait(false);
-        foreach (var person in (IEnumerable<PersonId>)[actor, .. named ?? []])
+        foreach (var person in acting)
         {
             if (!Bound(person) && await samePeople.IsOneOfAsync(person, people, cancellationToken).ConfigureAwait(false))
             {
@@ -367,7 +372,8 @@ public sealed class ApprovalWorkflowService(
             }
         }
 
-        return false;
+        return step != "cancel"
+            && await samePeople.AnyTwoAreOnePersonAsync([.. acting.Where(p => !Bound(p)), .. actedBefore.Where(p => !Bound(p))], cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> CanAsync(PersonId person, string action, CancellationToken cancellationToken) =>

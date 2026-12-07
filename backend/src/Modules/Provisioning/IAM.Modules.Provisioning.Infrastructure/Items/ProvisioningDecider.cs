@@ -63,7 +63,9 @@ public sealed class ProvisioningDecider(
             throw new ApprovalChangingException();
         }
 
-        if (report.Status != ApprovalIntegrityStatus.Verified || report.RequestItemId != itemId)
+        // DL-122 review: an approval that is intact but now has a same-person problem plans nothing new, but the name it recorded still
+        // stands behind an undo of what was already done, so a later link never leaves a half-made account on the target.
+        if (report.Status is not (ApprovalIntegrityStatus.Verified or ApprovalIntegrityStatus.SamePerson) || report.RequestItemId != itemId)
         {
             return null;
         }

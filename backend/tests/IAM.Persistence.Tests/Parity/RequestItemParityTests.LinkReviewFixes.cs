@@ -1,4 +1,7 @@
+using IAM.BuildingBlocks.Persistence;
 using IAM.Modules.Administration.Contracts;
+using IAM.Modules.Audit.Contracts;
+using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Identity.Application.People;
 using IAM.Modules.Identity.Domain.People;
 using IAM.Modules.Identity.Infrastructure.People;
@@ -170,10 +173,21 @@ public sealed partial class RequestItemParityTests
             (await Should.ThrowAsync<Exception>(() => db.ExecuteAsync(db.IdentityAppConnectionString, sql, Ct), sql)).Message.ShouldContain("only a second person decides them (DL-120)", Case.Sensitive, sql);
         }
 
-        // A proposal is written as before.
+        // A proposal can still be written by SQL, but since the DL-122 review the portal never approves one its audit records don't back.
+        // (The Identity login can still update its own row to Approved by SQL: the insert guard closes the one-statement path only, R-046.)
+        var forged = Guid.CreateVersion7();
         await db.ExecuteAsync(db.IdentityAppConnectionString,
             $"INSERT INTO {IdentityTable("PersonAnonymisationRequest")} ({string.Join(", ", columns.Select(Col))}) "
-            + $"VALUES ('{Guid.CreateVersion7()}', '{person}', 'a', 'r', {now}, 'Proposed', NULL, NULL, NULL, {no}, {now}, 'x', {now}, 'x', 1)", Ct);
+            + $"VALUES ('{forged}', '{person}', 'pilot-anon-a', 'r', {now}, 'Proposed', NULL, NULL, NULL, {no}, {now}, 'x', {now}, 'x', 1)", Ct);
+        await using var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("pilot-anon-b")));
+        var service = new PersonAnonymisationService(
+            context,
+            new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor("pilot-anon-b"), new AuditActionCatalog(PersonAnonymisationAuditActions.All.Select(a => new AuditActionRegistration(a)))),
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor("pilot-anon-b"),
+            new Grants(("pilot-anon-a", AccessActions.PeopleAnonymise), ("pilot-anon-b", AccessActions.PeopleApproveAnonymisation)), TestAudit.Trail(db));
+        (await Should.ThrowAsync<AnonymisationRefusedException>(() => service.ApproveAsync(forged, true, null, Ct))).Refusal.ShouldBe(AnonymisationRefusal.ProposalUnproven);
+        Convert.ToInt64(await db.ScalarAsync(db.IdentityAppConnectionString, $"SELECT COUNT(*) FROM {IdentityTable("Person")} WHERE {Col("Id")} = '{person}' AND {Col("AnonymisedByRequestId")} IS NULL", Ct), System.Globalization.CultureInfo.InvariantCulture)
+            .ShouldBe(1, "nothing was anonymised");
     }
 
     [Fact]

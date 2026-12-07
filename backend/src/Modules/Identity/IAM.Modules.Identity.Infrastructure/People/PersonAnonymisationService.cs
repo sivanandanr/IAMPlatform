@@ -34,9 +34,16 @@ public sealed class PersonAnonymisationService(
     TimeProvider clock,
     IIamDatabaseProvider databaseProvider,
     IAuditActorAccessor actorAccessor,
-    IPermissionEvaluator permissions) : IPersonAnonymisationAdministration
+    IPermissionEvaluator permissions,
+    IAuditTrail trail) : IPersonAnonymisationAdministration
 {
+    /// <summary>The most decision records one request may have before it is refused; a real one has one before it is decided.</summary>
+    public const int MaxAuditEvents = 20;
+
     private const string ProposedState = nameof(SecondPersonState.Proposed);
+
+    private static readonly string[] DecisionActions =
+        [PersonAnonymisationAuditActions.Proposed, PersonAnonymisationAuditActions.Approved, PersonAnonymisationAuditActions.Rejected, PersonAnonymisationAuditActions.Withdrawn];
 
     public async Task<PersonAnonymisationView> ProposeAsync(Guid personId, string reason, CancellationToken cancellationToken)
     {
@@ -97,6 +104,13 @@ public sealed class PersonAnonymisationService(
             request.RequireDecider(actor);
             await RequireAsync(actor, AccessActions.PeopleApproveAnonymisation, AnonymisationRefusal.NotAllowed, cancellationToken).ConfigureAwait(false);
             await RequireAsync(request.Maker, AccessActions.PeopleAnonymise, AnonymisationRefusal.MakerNoLongerAllowed, cancellationToken).ConfigureAwait(false);
+
+            // DL-122 review: only a proposal the audit trail backs is approved, so a request row inserted by SQL alone is never acted on.
+            if (!await ProposalBackedAsync(row, cancellationToken).ConfigureAwait(false))
+            {
+                throw new AnonymisationRefusedException(AnonymisationRefusal.ProposalUnproven);
+            }
+
             request.Approve(actor, legalHoldCleared, reason, person, Now());
         }
         catch (AnonymisationRefusedException refusal)
@@ -173,6 +187,31 @@ public sealed class PersonAnonymisationService(
         await audit.AppendAsync(tx.GetDbTransaction(), Event(action, request, AuditOutcome.Succeeded, request.DecisionReason), cancellationToken).ConfigureAwait(false);
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         return View(request);
+    }
+
+    /// <summary>
+    /// Whether the trail holds exactly one proven <c>Succeeded</c> proposal of this request by its maker, naming the maker and the Proposed
+    /// state, and nothing that decided it (DL-122 review, after DL-120 and DL-121). Too many records is not backed.
+    /// </summary>
+    private async Task<bool> ProposalBackedAsync(PersonAnonymisationRequestRow row, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<AuditTrailEntry> entries;
+        try
+        {
+            entries = await trail.ForTargetMentioningAsync(
+                PersonAuditActions.Target, row.PersonId.ToString(), DecisionActions, row.Id.ToString(), MaxAuditEvents, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AuditTrailTooLongException)
+        {
+            return false;
+        }
+
+        var mine = entries.Where(e => e.Outcome == "Succeeded" && e.Payload.TryGetValue("requestId", out var id) && id == row.Id.ToString()).ToList();
+        var proposed = mine.FindAll(e => e.Action == PersonAnonymisationAuditActions.Proposed);
+        return entries.All(e => e.Intact) && proposed.Count == 1 && mine.Count == 1
+            && string.Equals(proposed[0].ActorId, row.Maker, StringComparison.Ordinal)
+            && proposed[0].Payload.TryGetValue("maker", out var maker) && string.Equals(maker, row.Maker, StringComparison.Ordinal)
+            && proposed[0].Payload.TryGetValue("state", out var state) && state == ProposedState;
     }
 
     private static PersonAnonymisationRequest Restore(PersonAnonymisationRequestRow row) => PersonAnonymisationRequest.Restore(

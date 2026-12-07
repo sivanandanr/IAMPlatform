@@ -31,6 +31,7 @@ public sealed class WorkflowParityTests(ParityDatabase db)
     private static readonly PersonId A = PersonId.Create("wf-a");
     private static readonly PersonId B = PersonId.Create("wf-b");
     private static readonly PersonId C = PersonId.Create("wf-c");
+    private static readonly PersonId D = PersonId.Create("wf-d");
     private const string Escalator = "wf-escalator";
     private const string Escalator2 = "wf-escalator-2";
     private const string Canceller = "wf-canceller";
@@ -124,27 +125,63 @@ public sealed class WorkflowParityTests(ParityDatabase db)
             .. Enumerable.Range(0, 51).Select(_ => (C.Value, Guid.NewGuid()))]);
         var id = Guid.CreateVersion7();
 
-        var started = await Service(null, clock, samePeople: rule).StartAsync(Binding(id), Route(Level(1, other, A, B)), Ct);
-        started.Stages[0].Candidates.ShouldBe([B.Value], "the other sign-in ids are left off the list when the level opens");
+        // Both listed approvers are left off when the level opens, so it finds nobody (the fallback group is empty) and holds.
+        var started = await Service(null, clock, samePeople: rule).StartAsync(Binding(id), Route(Level(1, other, A)), Ct);
+        started.State.ShouldBe("Held");
+        started.Stages[0].Candidates.ShouldBeEmpty("the other sign-in ids are left off the list when the level opens");
         var stage = started.Stages[0].StageId;
-
-        foreach (var who in new[] { other, A })
-        {
-            (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(who.Value, clock, samePeople: rule).DecideAsync(id, started.Version, Guid.CreateVersion7(), stage, true, null, Ct)))
-                .Refusal.ShouldBe(ApprovalRefusal.SamePerson);
-        }
 
         (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator, clock, samePeople: rule).EscalateAsync(id, started.Version, stage, [other], "Owner away", Ct)))
             .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "nobody names them an approver");
-        (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator, clock, samePeople: rule).ProposeEscalationAsync(id, started.Version, stage, [C], "Owner away", Ct)))
-            .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "too many links to judge is refused");
+        (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator, clock, samePeople: rule).EscalateAsync(id, started.Version, stage, [C], "Owner away", Ct)))
+            .Refusal.ShouldBe(ApprovalRefusal.LinksUnjudgeable, "too many links to judge is refused");
         (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator2, clock, samePeople: rule).EscalateAsync(id, started.Version, stage, [B], "Owner away", Ct)))
             .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "nor chooses the approvers");
-        (await AuditCountAsync(id, WorkflowAuditActions.Refused, "Denied")).ShouldBe(5);
+        (await AuditCountAsync(id, WorkflowAuditActions.Refused, "Denied")).ShouldBe(3);
 
-        // The refusals changed nothing: the one listed approver who isn't one of them still decides.
-        (await Service(B.Value, clock, samePeople: rule).DecideAsync(id, started.Version, Guid.CreateVersion7(), stage, true, null, Ct)).State.ShouldBe("Approved");
+        // The refusals changed nothing: someone who is none of them escalates to B, who decides.
+        var escalated = await Service(Escalator, clock, samePeople: rule).EscalateAsync(id, started.Version, stage, [B], "Owner away", Ct);
+        (await Service(B.Value, clock, samePeople: rule).DecideAsync(id, escalated.Version, Guid.CreateVersion7(), stage, true, null, Ct)).State.ShouldBe("Approved");
     }
+
+    [Fact]
+    public async Task OneHrPersonActsOnAnApprovalUnderOneSignInIdOnly()
+    {
+        // DL-122 h: B and D are one HR person, as are Escalator and A. Neither is anyone the request is about, so both are listed, but one
+        // person can't fill a two-approver level, sign a second level, or escalate under one id and decide under the other.
+        var clock = new MovingClock(T0);
+        var p = Guid.NewGuid();
+        var q = Guid.NewGuid();
+        var rule = TestPeople.Linked((B.Value, p), (D.Value, p), (Escalator, q), (A.Value, q));
+        var both = new StageDefinition(Guid.CreateVersion7(), 1, QuorumMode.All, null, false, false, true, TimeSpan.FromHours(4), TimeoutAction.Escalate, ApproverSource.Named([B, D]));
+
+        var id = Guid.CreateVersion7();
+        var started = await Service(null, clock, samePeople: rule).StartAsync(Binding(id), Route(both, Level(2, D)), Ct);
+        started.Stages[0].Candidates.ShouldBe([B.Value, D.Value], ignoreOrder: true);
+        var stage = started.Stages[0].StageId;
+        var afterB = await Service(B.Value, clock, samePeople: rule).DecideAsync(id, started.Version, Guid.CreateVersion7(), stage, true, null, Ct);
+        (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(D.Value, clock, samePeople: rule).DecideAsync(id, afterB.Version, Guid.CreateVersion7(), stage, true, null, Ct)))
+            .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "one person doesn't fill a two-approver level");
+
+        // Nor does an escalator name their own other sign-in id as the approver.
+        var held = Guid.CreateVersion7();
+        var opened = await Service(null, clock, samePeople: rule).StartAsync(Binding(held), Route(Level(1, Requester)), Ct);
+        (await Should.ThrowAsync<ApprovalRefusedException>(() => Service(Escalator, clock, samePeople: rule).EscalateAsync(held, opened.Version, opened.Stages[0].StageId, [A], "Owner away", Ct)))
+            .Refusal.ShouldBe(ApprovalRefusal.SamePerson, "nor escalates under one id to decide under the other");
+
+        // Approved before the link was known (no links), it is refused as linked now by the check provisioning runs.
+        var later = Guid.CreateVersion7();
+        var two = await Service(null, clock).StartAsync(Binding(later), Route(Level(1, B), Level(2, D)), Ct);
+        var first = await Service(B.Value, clock).DecideAsync(later, two.Version, Guid.CreateVersion7(), two.Stages[0].StageId, true, null, Ct);
+        (await Service(D.Value, clock).DecideAsync(later, first.Version, Guid.CreateVersion7(), first.Stages[1].StageId, true, null, Ct)).State.ShouldBe("Approved");
+        (await Integrity(TestPeople.NoLinks).CheckAsync(later, Ct)).Status.ShouldBe(IAM.Modules.Workflow.Contracts.ApprovalIntegrityStatus.Verified);
+        (await Integrity(rule).CheckAsync(later, Ct)).ShouldSatisfyAllConditions(
+            r => r.Status.ShouldBe(IAM.Modules.Workflow.Contracts.ApprovalIntegrityStatus.SamePerson), r => r.Problem.ShouldBe("SamePerson"),
+            r => r.Route.ShouldNotBeNull("the rest of the report stands, for an undo"));
+    }
+
+    private ApprovalIntegrityCheck Integrity(SamePersonRule rule) =>
+        new(TestSupport.CreateWorkflow(db.Provider, db.WorkflowAppConnectionString), TestAudit.Trail(db), rule);
 
     [Fact]
     public async Task EscalationAndCancellingNeedTheirPermissions()

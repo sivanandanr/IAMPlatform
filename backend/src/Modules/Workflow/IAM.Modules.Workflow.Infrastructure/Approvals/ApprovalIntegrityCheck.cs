@@ -150,15 +150,15 @@ public sealed class ApprovalIntegrityCheck(WorkflowDbContext db, IAuditTrail tra
         }
 
         var binding = loaded.Instance.Binding;
-        if (await ActedAsSamePersonAsync(loaded.Instance, cancellationToken).ConfigureAwait(false))
-        {
-            return ApprovalIntegrityReport.Failed(instanceId, ApprovalIntegrityStatus.SamePerson, "SamePerson");
-        }
 
+        // DL-122: the log and the audit agree, but someone who acted is one of the people the request is about, or two who acted are one
+        // person, as linked now. The rest of the report is still given: an undo of what was already done may rely on it (it takes access
+        // away); nothing new is granted, since only Verified plans.
+        var samePerson = await SamePersonProblemAsync(loaded.Instance, cancellationToken).ConfigureAwait(false);
         return new ApprovalIntegrityReport(
             instanceId,
-            ApprovalIntegrityStatus.Verified,
-            null,
+            samePerson is null ? ApprovalIntegrityStatus.Verified : ApprovalIntegrityStatus.SamePerson,
+            samePerson,
             binding.RequestItemId,
             binding.Requester.Value,
             binding.Beneficiary.Value,
@@ -176,41 +176,37 @@ public sealed class ApprovalIntegrityCheck(WorkflowDbContext db, IAuditTrail tra
     }
 
     /// <summary>
-    /// Whether anyone who decided, completed a level or chose approvers is, as linked now, one of the people the request is about under
-    /// another sign-in id (DL-122). Too many links to judge counts as yes. Those sign-in ids themselves were the engine's to refuse.
+    /// Null, or why the approval can't be acted on as linked now (DL-122): <c>SamePerson</c> when anyone who decided, completed a level or
+    /// chose approvers is one of the people the request is about under another sign-in id, or two different sign-in ids who acted are
+    /// one HR person (DL-122 h); <c>LinksUnjudgeable</c> when there are too many links to tell. The bound sign-in ids themselves were the
+    /// engine's to refuse.
     /// </summary>
-    private async Task<bool> ActedAsSamePersonAsync(ApprovalInstance instance, CancellationToken cancellationToken)
+    private async Task<string?> SamePersonProblemAsync(ApprovalInstance instance, CancellationToken cancellationToken)
     {
         var binding = instance.Binding;
-        HashSet<PersonId> actors = [];
-        actors.UnionWith(instance.History.Where(e => e.Actor is not null).Select(e => e.Actor!.Value));
-        actors.UnionWith(instance.Decisions.SelectMany(d => new[] { d.Actor, d.Principal }));
-        actors.UnionWith(instance.Escalations.SelectMany(e => e.SecondActor is { } second ? new[] { e.Actor, second } : [e.Actor]));
-        actors.ExceptWith([binding.Requester, binding.Beneficiary, binding.PolicyMaker]);
+        var actors = SamePersonRule.ActorsOf(instance).Except([binding.Requester, binding.Beneficiary, binding.PolicyMaker]).ToList();
         if (actors.Count == 0)
         {
-            return false;
+            return null;
         }
 
-        IReadOnlySet<Guid> people;
         try
         {
-            people = await samePeople.BoundPeopleAsync(binding, cancellationToken).ConfigureAwait(false);
+            var people = await samePeople.BoundPeopleAsync(binding, cancellationToken).ConfigureAwait(false);
+            foreach (var actor in actors)
+            {
+                if (await samePeople.IsOneOfAsync(actor, people, cancellationToken).ConfigureAwait(false))
+                {
+                    return "SamePerson";
+                }
+            }
+
+            return await samePeople.AnyTwoAreOnePersonAsync(actors, cancellationToken).ConfigureAwait(false) ? "SamePerson" : null;
         }
         catch (ApprovalRefusedException)
         {
-            return true;
+            return "LinksUnjudgeable";
         }
-
-        foreach (var actor in actors)
-        {
-            if (await samePeople.IsOneOfAsync(actor, people, cancellationToken).ConfigureAwait(false))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>The name the last completion that recorded one stood behind (DL-099); the log has replayed, so it reads.</summary>

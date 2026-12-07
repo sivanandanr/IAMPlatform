@@ -57,6 +57,8 @@ When a key is removed, every row it signed stops being evidence. Links and appro
 The audit table is append-only, so old rows are never signed afterwards. By owner decision (2026-12-06), they are no evidence. Links and approvals made in a database before this change must be made again:
 - a link reads `AuditMissing`;
 - an approval reads `AuditMissing` and is blocked by provisioning.
+- since DL-122(h), an approved account review clears nothing, so the account it was about waits for a new review;
+- since DL-122(h), an anonymisation request waiting for approval is refused (`ProposalUnproven`): withdraw it and propose it again.
 
 Phase 0 has no production data.
 

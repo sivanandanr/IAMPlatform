@@ -1036,7 +1036,7 @@ public sealed partial class RequestItemParityTests
             context,
             new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(PersonAnonymisationAuditActions.All.Select(a => new AuditActionRegistration(a)))),
             TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor),
-            new Grants(("pilot-anon-a", AccessActions.PeopleAnonymise), ("pilot-anon-b", AccessActions.PeopleApproveAnonymisation)));
+            new Grants(("pilot-anon-a", AccessActions.PeopleAnonymise), ("pilot-anon-b", AccessActions.PeopleApproveAnonymisation)), TestAudit.Trail(db));
         Guid request;
         await using (var context = TestSupport.CreateIdentity(db.Provider, db.IdentityAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("pilot-anon-a"))))
         {
@@ -1087,7 +1087,7 @@ public sealed partial class RequestItemParityTests
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         var accounts = TestSupport.CreateAccount(db.Provider, db.AccountAppConnectionString, new AuditingSaveChangesInterceptor(TimeProvider.System, new FixedActor("system:provisioning")));
         var decider = new BirthrightDecider(plans, Registry(identity), plans, new EntitlementDirectory(catalog), new AccountDirectory(accounts), AccountRecorder(accounts),
-            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity), Conflicts(), new AccountReviewGate(accounts, new PersonLinks(identity), ProvisioningTimes.AsRecorded), LinkIntegrity());
+            new PilotNaming(tag), new ConnectorBindings(Bound(world)), new PersonLinks(identity), Conflicts(), new AccountReviewGate(accounts, new PersonLinks(identity), ProvisioningTimes.AsRecorded, TestAudit.Trail(db)), LinkIntegrity());
         return (decider, [identity, catalog, accounts]);
     }
 

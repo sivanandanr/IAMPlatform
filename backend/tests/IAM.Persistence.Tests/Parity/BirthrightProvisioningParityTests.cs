@@ -256,7 +256,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
 
     /// <summary>Account reviews (DL-119): <c>acct-admin</c> proposes, <c>acct-checker</c> approves.</summary>
     private AccountReviewService Reviews(Modules.Account.Infrastructure.Persistence.AccountDbContext accounts, World world, string actor) =>
-        new(accounts, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded),
+        new(accounts, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded, TestAudit.Trail(db)),
             new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(actor), new AuditActionCatalog(AccountReviewAuditActions.All.Select(a => new AuditActionRegistration(a)))),
             TimeProvider.System, TestSupport.ProviderFor(db.Provider), new FixedActor(actor), new AccountAdmins(), world);
 
@@ -289,7 +289,7 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
         await using var audit = TestSupport.CreateAudit(db.Provider, db.AuditAppConnectionString);
         var runner = new ProvisioningRunner(
             context, Writer(), TestAudit.Trail(audit), TimeProvider.System, new Targets(new ConnectorTarget(world.Mock)), Recorder(world, accounts), new AccountDirectory(accounts),
-            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(world, accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded), world, Birthright(world, accounts)),
+            new ConnectorBindings([world.Binding]), new ProvisioningDecider(new NoApprovals(), new NoRequests(), world, new AccountDirectory(accounts), Recorder(world, accounts), new ConnectorBindings([world.Binding]), new NoConflicts(), world, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded, TestAudit.Trail(db)), world, Birthright(world, accounts)),
             new ProvisioningRunnerSettings(batchSize: 10, leaseSeconds: 60, maxAttempts: 3, retryDelaySeconds: 30),
             TestSupport.ProviderFor(db.Provider), Microsoft.Extensions.Logging.Abstractions.NullLogger<ProvisioningRunner>.Instance);
         return await runner.RunItemAsync(itemId, Ct);
@@ -298,11 +298,11 @@ public sealed class BirthrightProvisioningParityTests(ParityDatabase db)
     private BirthrightDecider Decider(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) => Birthright(world, accounts);
 
     private BirthrightDecider Birthright(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
-        new(world, world, world, world, new AccountDirectory(accounts), Recorder(world, accounts), world, new ConnectorBindings([world.Binding]), world, world, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded), world);
+        new(world, world, world, world, new AccountDirectory(accounts), Recorder(world, accounts), world, new ConnectorBindings([world.Binding]), world, world, new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded, TestAudit.Trail(db)), world);
 
     private AccountProvisioningService Recorder(World world, Modules.Account.Infrastructure.Persistence.AccountDbContext accounts) =>
         new(accounts, new AuditWriter(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog([new AuditActionRegistration(AccountProvisioningService.Created)])),
-            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded));
+            TimeProvider.System, TestSupport.ProviderFor(db.Provider), new AccountReviewGate(accounts, world, ProvisioningTimes.AsRecorded, TestAudit.Trail(db)));
 
     private AuditWriter Writer() =>
         new(TestAudit.Keyring, TestSupport.ProviderFor(db.Provider), TimeProvider.System, new FixedActor(Actor), new AuditActionCatalog(ProvisioningAuditActions.All.Select(a => new AuditActionRegistration(a))));

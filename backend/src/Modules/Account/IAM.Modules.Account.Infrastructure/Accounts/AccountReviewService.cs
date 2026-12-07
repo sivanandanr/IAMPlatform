@@ -31,8 +31,10 @@ public static class AccountReviewAuditActions
 /// <summary>
 /// Which accounts wait for a review (DL-119): an account owned by a sign-in id, made while a link of that sign-in id was in force, where
 /// that link has since ended, and no approved review has cleared it for that link. Read-only; used by Request and Provisioning.
+/// Since the DL-122 review an approved review clears an account only when its audit records back it (<see cref="AccountReviewEvidence"/>):
+/// a review row written or changed by SQL with the Account login alone clears nothing.
 /// </summary>
-public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links, IProvisioningItemTimes items) : IAccountReviewGate
+public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links, IProvisioningItemTimes items, IAuditTrail trail) : IAccountReviewGate
 {
     private const string ApprovedState = nameof(SecondPersonState.Approved);
     private const int AccountsLimit = 100;
@@ -126,10 +128,17 @@ public sealed class AccountReviewGate(AccountDbContext db, IPersonLinks links, I
             }
 
             var ids = owner.Select(a => a.Id).ToList();
-            var cleared = (await db.Reviews.AsNoTracking()
-                    .Where(r => ids.Contains(r.AccountId) && r.State == ApprovedState)
-                    .Select(r => new { r.AccountId, r.LinkId }).ToListAsync(cancellationToken).ConfigureAwait(false))
-                .Select(r => (r.AccountId, r.LinkId)).ToHashSet();
+            var approved = await db.Reviews.AsNoTracking()
+                .Where(r => ids.Contains(r.AccountId) && r.State == ApprovedState)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            HashSet<(Guid AccountId, Guid LinkId)> cleared = [];
+            foreach (var review in approved)
+            {
+                if (await AccountReviewEvidence.BackedAsync(trail, review, cancellationToken).ConfigureAwait(false))
+                {
+                    cleared.Add((review.AccountId, review.LinkId));
+                }
+            }
             foreach (var account in owner)
             {
                 var made = MadeFrom(account.ProvisioningItemId, account.MadeFromUtc, account.Created);
