@@ -205,10 +205,33 @@ Telemetry__OtlpEndpoint=http://localhost:4317
 Open the Aspire dashboard at `http://localhost:18888` (token: `ASPIRE_BROWSER_TOKEN` from your `.env`). Services show as `iam-api`, `iam-bff` and `iam-worker-<name>`; a request's trace id is its correlation id, so the API call, the outbox publish and the worker's handling show as one trace.
 
 - The endpoint must be loopback (`localhost`, `127.0.0.1`, `[::1]`) unless its host is listed in `Telemetry:AllowedHosts` (at most 10), and then it must use **https**; no user info, path, query or fragment. Anything else stops the host at start.
-- `Telemetry:ExportTimeoutSeconds` 1 to 30, default 5, checked only when telemetry is on. `OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY=disk` stops the host: unsent telemetry is dropped, never written to disk.
-- A collector that is down never slows a host: at most 2048 spans wait, sent in batches of 512 every 5 s; when the queue is full new spans are dropped, and the drops are not counted anywhere. On shutdown a host may wait up to the export timeout for a final flush.
+- `Telemetry:ExportTimeoutSeconds` 1 to 10, default 5, checked only when telemetry is on; traces and metrics both use it. `OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY=disk` stops the host: unsent telemetry is dropped, never written to disk.
+- A collector that is down never slows a host: at most 2048 spans wait, sent in batches of 512 every 5 s; when the queue is full new spans are dropped, and the drops are not counted anywhere. On shutdown a host whose collector is down may wait for one trace export and one metric export, so up to twice the export timeout (10 s by default, at most 20 s).
 - Spans keep only method, route template, status code, error type, scheme and protocol version (.NET 10's own server spans carry none of these yet and show as `HTTP`); a span with an event or link is not exported; metrics keep only listed attributes; no database spans; logs stay on the console.
 - No `traceparent` is read from callers or sent to other services, with or without telemetry.
+
+**Checking export without the dashboard (DL-123(l)).** To see exactly what a host sends, run a throwaway collector that prints what it receives, then point one host at it. Put this in a file outside the repo, for example `debug-collector.yaml`:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+exporters:
+  debug:
+    verbosity: detailed
+service:
+  pipelines:
+    traces: { receivers: [otlp], exporters: [debug] }
+    metrics: { receivers: [otlp], exporters: [debug] }
+```
+
+```
+docker run -d --name iam-otel-livecheck -p 127.0.0.1:14317:4317 -v <path>/debug-collector.yaml:/etc/otelcol/config.yaml:ro <the collector image pinned in compose.yaml> --config=/etc/otelcol/config.yaml
+```
+
+Start a host with `Telemetry__OtlpEndpoint=http://localhost:14317`, wait at least 30 seconds (the metric interval), stop it, then read `docker logs iam-otel-livecheck`: the resource should carry only `service.name` and `service.instance.id`, and data points only attributes from the allowlist. Remove it with `docker rm -f iam-otel-livecheck`. On 2026-12-08 this was run with the Notification worker (no broker running): it sent runtime metrics with resource `service.name=iam-worker-notification` and `service.instance.id`, and data point attributes `error.type` and `gc.heap.generation` only. Spans, the dashboard leg and one trace across hosts were not checked that way.
 
 ## 3e. HR sync worker (DL-111, DL-113)
 `IAM.Workers.Lifecycle` reads joiners from the **mock** HR source (a file of synthetic people; not production-ready) and records people in Identity. It needs `IAM_DB_PROVIDER`, `ConnectionStrings:lifecycle` (the `iam_app_lifecycle` login, bootstrapped like the other modules and granted `iam_audit_writer`), `ConnectionStrings:identity` for its **own narrow login** `iam_app_identity_hr` (created by `infra/db/{sqlserver,postgresql}/grant-identity-hr.sql` after the Identity migrations and `grant-audit-role.sql`; not the Identity module's login), the HR hash keys, the mock source and the broker user `iam-lifecycle`:

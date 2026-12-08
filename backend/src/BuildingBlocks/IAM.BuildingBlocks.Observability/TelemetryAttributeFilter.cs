@@ -8,7 +8,7 @@ namespace IAM.BuildingBlocks.Observability;
 /// server address and headers are dropped, so a sign-in id, person id or token in a URL never leaves the host; the route template stays.
 /// A span's status description (which can hold an exception message) is dropped too. The collector's own filter is a second layer.
 /// <para>Span events and links can't be edited, and an exception event holds the exception's message, so a span carrying either is not
-/// exported at all (DL-123(h)): it is marked not recorded, which the export processor after this one skips.</para>
+/// exported at all (DL-123(k)): it is marked not recorded, which the export processor after this one skips.</para>
 /// </summary>
 public sealed class TelemetryAttributeFilter : BaseProcessor<Activity>
 {

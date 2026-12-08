@@ -11,7 +11,7 @@ using Shouldly;
 namespace IAM.Persistence.Tests;
 
 /// <summary>
-/// DL-123(h): every worker reads its telemetry settings after all its settings are in, so a collector set the way a test or a deployment
+/// DL-123(k): every worker reads its telemetry settings after all its settings are in, so a collector set the way a test or a deployment
 /// sets it is checked (and refused when not allowed) before anything else starts. No database or broker needed.
 /// </summary>
 public sealed class WorkerTelemetryTests
