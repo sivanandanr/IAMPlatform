@@ -1,6 +1,6 @@
 # Audit integrity keys (P0-013b, DL-121)
 
-Status: Phase 0. The keys are read from configuration. Loading them from Key Vault is a deployment control that is **not built**.
+Status: Phase 0. Outside Development the keys are read only from the host's secret files (DL-124, ADR-0031): one file per key, `Audit__Integrity__Keys__<id>`, in `Secrets:Directory`; from anywhere else the host does not start. `Audit:Integrity:ActiveKeyId` is ordinary configuration. In Development they may come from user secrets.
 
 ## What the keys do
 Every audit row carries `MacKeyId` and `RowMac`, an HMAC-SHA256 of the row's hash under an audit key. The checks that decide read the audit trail. A row counts as evidence only if both of these hold:

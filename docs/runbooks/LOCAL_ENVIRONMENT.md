@@ -192,6 +192,22 @@ Since DL-107 (amended by DL-108): an item that fails with problem `LedgerDamaged
 
 Change topology only by changing `definitions.json` through review and importing it again; a queue's arguments can't change in place (the worker logs `BrokerPreconditionFailed` until the queue is recreated). Unprocessable messages are in `iam.notification.approval_tasks.dlq` (logged with id and type once validated); there is no replay tool yet. `iam.unrouted` keeps events no consumer takes for at most 7 days (100,000 messages, 100 MB, oldest dropped): it is not a source to replay from.
 
+## 3d-1. Secrets (DL-124)
+Outside Development every host (API, BFF, workers) reads its secrets only from **secret files**: one file per secret in `Secrets:Directory` (default `/run/secrets` when it exists), named after the setting with `__` for `:`. In Development nothing changes: user secrets still work.
+
+| Secret | File |
+|---|---|
+| A module login's database password | `DatabasePasswords__<schema>` (the connection string `ConnectionStrings:<schema>` then holds no password) |
+| Broker password | `Messaging__RabbitMq__Password` |
+| BFF client secret | `Oidc__ClientSecret` |
+| Audit, ledger and HR hash keys | `Audit__Integrity__Keys__<id>`, `Provisioning__Ledger__Keys__<id>`, `Lifecycle__HrHash__Keys__<id>` |
+
+- Only these names may be in the directory; any other file stops the host (so nobody can override an ordinary setting by dropping a file there). Files hold one line of UTF-8 text, 1 to 8 KB; at most 100 files.
+- Outside Development a secret from an environment variable, the command line or a configuration file stops the host, and so does a connection string that carries a password. The message names the setting, never the value.
+- To try the production path locally: make a folder outside the repo, write the files there, set `Secrets:Directory` to its absolute path and run the host with `DOTNET_ENVIRONMENT=Production` (or `ASPNETCORE_ENVIRONMENT=Production`).
+- Rotation: change the file and restart the host; key rings keep their two-step switch (see the key runbooks).
+- Mount one secret set per host, read-only, holding only that host's files (R-047).
+
 ## 3d-2. Audit integrity keys (DL-121)
 Since DL-121 the API and the Lifecycle, Provisioning and Workflow workers don't start without the audit keys, the same on each host. Settings, the local commands, rotation and what they don't cover: [AUDIT_INTEGRITY_KEYS.md](AUDIT_INTEGRITY_KEYS.md). Audit rows written before DL-121 are no evidence: after upgrading a local database, make links, approvals, account reviews and waiting anonymisation requests again (DL-122 h).
 

@@ -295,6 +295,16 @@ public sealed class BffStartupGuardTests
             .ShouldContain(e => e is InvalidOperationException && e.Message.Contains("Oidc:ClientSecret", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void RefusesAClientSecretFromTheCommandLineOutsideDevelopment()
+    {
+        // DL-124: outside Development the client secret comes only from the secret files.
+        using var host = new BffTestHost(clientSecret: null, settings: new Dictionary<string, string> { ["Oidc:ClientSecret"] = "from-the-command-line" });
+        var refused = Flatten(Should.Throw<Exception>(() => host.CreateClient())).Single(e => e is InvalidOperationException && e.Message.Contains("secret files", StringComparison.Ordinal));
+        refused.Message.ShouldContain("Oidc:ClientSecret");
+        refused.Message.ShouldNotContain("from-the-command-line");
+    }
+
     private static IEnumerable<Exception> Flatten(Exception ex)
     {
         for (var e = ex; e is not null; e = e.InnerException)

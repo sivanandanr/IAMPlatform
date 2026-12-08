@@ -13,4 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Host\IAM.Bff\IAM.Bff.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\TestSupport\TestSecretFiles.cs" Link="TestSupport\TestSecretFiles.cs" />
+  </ItemGroup>
 </Project>

@@ -12,6 +12,8 @@
 **/appsettings.local.json
 *.user
 **/secrets/
+# DL-124: source code for reading secret files (no secrets in it). Only this one folder is re-included; gitleaks still scans it.
+!backend/src/BuildingBlocks/IAM.BuildingBlocks.Security/Secrets/
 
 # --- Keys, certificates, keystores, password stores ---
 *.pfx

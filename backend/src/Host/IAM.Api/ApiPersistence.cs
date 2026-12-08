@@ -22,7 +22,7 @@ internal static class ApiPersistence
             DatabaseProvider.PostgreSql => new PostgreSqlDatabaseProvider(),
             _ => throw new InvalidOperationException("Unsupported database provider."),
         });
-        services.AddSingleton<IIamConnectionStrings>(new ConfigurationConnectionStrings(configuration));
+        services.AddSingleton<IIamConnectionStrings>(sp => new SecretConnectionStrings(configuration, sp.GetRequiredService<IIamDatabaseProvider>()));
         services.AddSingleton(TimeProvider.System);
         services.AddHttpContextAccessor();
         services.AddScoped<IAuditActorAccessor, HttpContextAuditActorAccessor>();
@@ -37,18 +37,6 @@ internal static class ApiPersistence
         foreach (var schema in registry?.Schemas ?? [])
         {
             connectionStrings.ForSchema(schema);
-        }
-    }
-
-    private sealed class ConfigurationConnectionStrings(IConfiguration configuration) : IIamConnectionStrings
-    {
-        public string ForSchema(string schema)
-        {
-            var value = configuration.GetConnectionString(schema);
-            return string.IsNullOrWhiteSpace(value)
-                ? throw new InvalidOperationException(
-                    $"ConnectionStrings:{schema} is not configured. Each module schema needs its own least-privilege login (ADR-0017).")
-                : value;
         }
     }
 

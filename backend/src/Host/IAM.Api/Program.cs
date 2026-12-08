@@ -1,6 +1,7 @@
 using IAM.Api;
 using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Security;
+using IAM.BuildingBlocks.Security.Secrets;
 using IAM.Modules.Account.Endpoints;
 using IAM.Modules.Administration.Endpoints;
 using IAM.Modules.Audit.Endpoints;
@@ -22,6 +23,8 @@ using IAM.Modules.Workflow.Endpoints;
 // (RequirePermission), checked per request against the stored access model; an API test refuses any endpoint without one.
 // Not production-ready (R-033).
 var builder = WebApplication.CreateBuilder(args);
+// DL-124: the secret files, then a check that every secret came from them (or code) outside Development.
+builder.Configuration.AddIamSecrets(builder.Environment);
 // DL-123: traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
 builder.Services.AddIamTelemetry(builder.Configuration, "iam-api");
 

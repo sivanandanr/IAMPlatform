@@ -1,4 +1,5 @@
 using IAM.BuildingBlocks.Persistence;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace IAM.Persistence.SqlServer;
@@ -49,5 +50,28 @@ public sealed class SqlServerDatabaseProvider : IIamDatabaseProvider
         }
 
         return false;
+    }
+
+    public string WithPassword(string connectionString, string password)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentException.ThrowIfNullOrEmpty(password);
+        SqlConnectionStringBuilder builder;
+        try
+        {
+            builder = new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            throw new InvalidOperationException("A connection string could not be read.");
+        }
+
+        if (!string.IsNullOrEmpty(builder.Password))
+        {
+            throw new InvalidOperationException("A connection string carries a password and a password setting is given too; give the password once, in the secret file.");
+        }
+
+        builder.Password = password;
+        return builder.ConnectionString;
     }
 }

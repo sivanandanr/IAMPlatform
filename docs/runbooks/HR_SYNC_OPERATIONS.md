@@ -10,7 +10,7 @@ The HR sync worker (`IAM.Workers.Lifecycle`) reads joiners from the HR source, r
 | `IAM_DB_PROVIDER` | `SqlServer` or `PostgreSql` |
 | `ConnectionStrings:lifecycle` | the `iam_app_lifecycle` login (bootstrapped like the other modules, granted `iam_audit_writer`) |
 | `ConnectionStrings:identity` | the HR worker's own login `iam_app_identity_hr` (DL-113): read the published catalog, write people, their values and answers, add history rows; nothing else. Created by `infra/db/*/grant-identity-hr.sql` after the Identity migrations; re-run it after any Identity migration that changes the people tables |
-| `Lifecycle:HrHash:ActiveKeyId`, `Lifecycle:HrHash:Keys:<id>` | the HR hash keys (DL-113): ids of lower-case letters, digits and `-` (up to 32), base64 values of 32 to 64 bytes, at most 10; secret configuration only (Key Vault loading is not built) |
+| `Lifecycle:HrHash:ActiveKeyId`, `Lifecycle:HrHash:Keys:<id>` | the HR hash keys (DL-113): ids of lower-case letters, digits and `-` (up to 32), base64 values of 32 to 64 bytes, at most 10; the keys only from secret files outside Development (`Lifecycle__HrHash__Keys__<id>`, DL-124); `ActiveKeyId` is ordinary configuration |
 | `Lifecycle:MockHr:Source` | the source code, lower-case letters, digits and `_`; catalog attributes must name it as their source system |
 | `Lifecycle:MockHr:Path` | absolute path to the `.json` file; not a link; at most 1 MiB and 1,000 events |
 | `Lifecycle:HrSync:IntervalSeconds` | 5 to 3,600, default 60 |

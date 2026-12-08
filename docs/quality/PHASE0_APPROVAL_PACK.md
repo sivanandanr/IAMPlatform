@@ -142,7 +142,7 @@ Taken from the code and `TRACEABILITY_TEMPLATE.md`; nothing below is signed off.
 | P0-010 Outbox and inbox | Built in tests | Security Architect sign-off |
 | P0-011 Connector SDK and mock AD | Built in tests; mock only (rule 10) | A real connector is Phase 1 |
 | P0-012 Audit and telemetry correlation | Audit trace across API, database, broker and workers built; keyed audit proof (DL-121); OpenTelemetry traces and metrics in every .NET host under the correlation id, no trace context in or out, review fixes (DL-123, DL-123(k), DL-123(l)) | Production telemetry backend not chosen; logs not exported; server spans carry no HTTP attributes yet; dropped spans not counted; not checked live: spans from a running host, the collector to dashboard leg, one trace across the API and the workers; hash chain and SIEM export (spec §12.6, R-026) |
-| P0-013 Secrets and permissions | Permissions slices 1 to 5 built; audit and ledger keys from host configuration | Key Vault integration not built |
+| P0-013 Secrets and permissions | Permissions slices 1 to 5 built; secrets from mounted secret files, refused from any other source outside Development (DL-124, ADR-0031) | No secret server or cloud vault (owner: not Azure for now); per-host secret mounts are a deployment control (R-047); audit key shared by the hosts that hold it (R-027) |
 | P0-014 Local environments | `compose.yaml` with both engine profiles | Seed dataset of the blueprint's size |
 | P0-015 CI/CD | GitHub Actions (ADR-0024): secret scan, build, tests, e2e, parity on both engines, CodeQL | SBOM, image scan, signing, promotion stages; branch protection (O-2) |
 | P0-016 Agents and review policy | Agent roles and REVIEW_POLICY written | Enforcement (O-2, O-3) |
@@ -174,4 +174,5 @@ One row per decision. "Approved with conditions" lists the conditions; "Sent bac
 | DL-117 to DL-122, ADR-0018 amendment (DL-121), DL-122(h) residuals | Security Architect + IAM Domain lead | | | | |
 | Stage 10 slices 6 to 10 migrations | Database Architect / DBA lead | | | | |
 | DL-123, DL-123(k) and DL-123(l) (OpenTelemetry), R-046 trace-header closure | Security Architect + DevOps lead | | | | |
+| DL-124 and ADR-0031 (secret files), R-047 | Security Architect + DevOps lead | | | | |
 | Open decisions in 2.7 | Business owners / BA | | | | |
