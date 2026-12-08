@@ -204,9 +204,10 @@ Telemetry__OtlpEndpoint=http://localhost:4317
 
 Open the Aspire dashboard at `http://localhost:18888` (token: `ASPIRE_BROWSER_TOKEN` from your `.env`). Services show as `iam-api`, `iam-bff` and `iam-worker-<name>`; a request's trace id is its correlation id, so the API call, the outbox publish and the worker's handling show as one trace.
 
-- The endpoint must be loopback (`localhost`, `127.0.0.1`, `[::1]`) unless its host is listed in `Telemetry:AllowedHosts` (at most 10); no user info, path, query or fragment. Anything else stops the host at start.
-- `Telemetry:ExportTimeoutSeconds` 1 to 30, default 5. A collector that is down never slows a host; what can't be sent is dropped.
-- Spans keep only method, route template, status code, error type, scheme and protocol version; no database spans; logs stay on the console.
+- The endpoint must be loopback (`localhost`, `127.0.0.1`, `[::1]`) unless its host is listed in `Telemetry:AllowedHosts` (at most 10), and then it must use **https**; no user info, path, query or fragment. Anything else stops the host at start.
+- `Telemetry:ExportTimeoutSeconds` 1 to 30, default 5, checked only when telemetry is on. `OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY=disk` stops the host: unsent telemetry is dropped, never written to disk.
+- A collector that is down never slows a host: at most 2048 spans wait, sent in batches of 512 every 5 s; when the queue is full new spans are dropped, and the drops are not counted anywhere. On shutdown a host may wait up to the export timeout for a final flush.
+- Spans keep only method, route template, status code, error type, scheme and protocol version (.NET 10's own server spans carry none of these yet and show as `HTTP`); a span with an event or link is not exported; metrics keep only listed attributes; no database spans; logs stay on the console.
 - No `traceparent` is read from callers or sent to other services, with or without telemetry.
 
 ## 3e. HR sync worker (DL-111, DL-113)

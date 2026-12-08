@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using IAM.BuildingBlocks.Abstractions.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,6 +26,35 @@ public static class TelemetryRegistration
     /// <summary>The meters exported: the platform's own, ASP.NET Core and Kestrel, .NET's HTTP client and the runtime.</summary>
     public static readonly IReadOnlyList<string> ExportedMeters =
         [IamDiagnostics.Name, "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel", "System.Net.Http", "System.Runtime"];
+
+    /// <summary>
+    /// The metric attribute names kept (DL-123(h)); every other one is dropped by a view, so a server address, port or remote IP from
+    /// .NET's HTTP client and Kestrel meters never leaves the host. The platform's own counters use the <c>iam.*</c> names here.
+    /// </summary>
+    public static readonly IReadOnlySet<string> AllowedMetricTags = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "http.request.method",
+        "http.route",
+        "http.response.status_code",
+        "error.type",
+        "url.scheme",
+        "network.protocol.name",
+        "network.protocol.version",
+        "network.transport",
+        "network.type",
+        "tls.protocol.version",
+        "http.connection.state",
+        "gc.heap.generation",
+        "iam.outbox",
+        "iam.result",
+        "iam.consumer",
+        "iam.disposition",
+        "iam.basis",
+        "iam.state",
+    };
+
+    /// <summary>Spans waiting for export; when full, new spans are dropped (OpenTelemetry's own default, set here so it is reviewed).</summary>
+    public const int MaxQueuedSpans = 2048;
 
     /// <summary>Sets the trace context and, when <c>Telemetry:OtlpEndpoint</c> is set, exports traces and metrics as <paramref name="serviceName"/>.</summary>
     public static TelemetrySettings AddIamTelemetry(this IServiceCollection services, IConfiguration configuration, string serviceName)
@@ -56,7 +86,18 @@ public static class TelemetryRegistration
                 }
 
                 tracing.AddProcessor(new TelemetryAttributeFilter());
-                tracing.AddOtlpExporter(o => Configure(o, endpoint, timeout));
+                tracing.AddOtlpExporter(o =>
+                {
+                    Configure(o, endpoint, timeout);
+                    o.ExportProcessorType = ExportProcessorType.Batch;
+                    o.BatchExportProcessorOptions = new BatchExportProcessorOptions<Activity>
+                    {
+                        MaxQueueSize = MaxQueuedSpans,
+                        MaxExportBatchSize = 512,
+                        ScheduledDelayMilliseconds = 5_000,
+                        ExporterTimeoutMilliseconds = timeout,
+                    };
+                });
             })
             .WithMetrics(metrics =>
             {
@@ -64,6 +105,8 @@ public static class TelemetryRegistration
                 {
                     metrics.AddMeter(meter);
                 }
+
+                metrics.AddView(MetricTagView);
 
                 metrics.AddOtlpExporter((o, reader) =>
                 {
@@ -73,6 +116,9 @@ public static class TelemetryRegistration
             });
         return settings;
     }
+
+    /// <summary>Keeps every instrument, with only <see cref="AllowedMetricTags"/> as its attributes.</summary>
+    internal static MetricStreamConfiguration MetricTagView(Instrument instrument) => new() { TagKeys = [.. AllowedMetricTags] };
 
     private static void Configure(OtlpExporterOptions options, Uri endpoint, int timeoutMilliseconds)
     {

@@ -40,12 +40,13 @@ public static class WorkflowWorkerHost
     public static IHost Build(string[] args, IEnumerable<KeyValuePair<string, string?>>? settings = null)
     {
         var builder = Host.CreateApplicationBuilder(args);
-        // DL-123: traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
-        builder.Services.AddIamTelemetry(builder.Configuration, "iam-worker-workflow");
         if (settings is not null)
         {
             builder.Configuration.AddInMemoryCollection(settings);
         }
+
+        // DL-123: once every setting is in (DL-123(h)), traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
+        builder.Services.AddIamTelemetry(builder.Configuration, "iam-worker-workflow");
 
         var configuration = builder.Configuration;
         var services = builder.Services;

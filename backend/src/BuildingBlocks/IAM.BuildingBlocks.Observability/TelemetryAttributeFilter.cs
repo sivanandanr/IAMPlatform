@@ -7,8 +7,8 @@ namespace IAM.BuildingBlocks.Observability;
 /// Keeps only listed attribute names on every exported span (DL-123, CLAUDE.md rule 9). A request's raw path, query, client address,
 /// server address and headers are dropped, so a sign-in id, person id or token in a URL never leaves the host; the route template stays.
 /// A span's status description (which can hold an exception message) is dropped too. The collector's own filter is a second layer.
-/// <para>Not covered: span events. .NET's own HTTP activities add none today; a library that records exception events would export
-/// their text (R-046).</para>
+/// <para>Span events and links can't be edited, and an exception event holds the exception's message, so a span carrying either is not
+/// exported at all (DL-123(h)): it is marked not recorded, which the export processor after this one skips.</para>
 /// </summary>
 public sealed class TelemetryAttributeFilter : BaseProcessor<Activity>
 {
@@ -26,6 +26,11 @@ public sealed class TelemetryAttributeFilter : BaseProcessor<Activity>
     public override void OnEnd(Activity data)
     {
         ArgumentNullException.ThrowIfNull(data);
+        if (data.Events.Any() || data.Links.Any())
+        {
+            data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+            return;
+        }
         foreach (var name in data.TagObjects.Select(t => t.Key).Where(k => !Allowed.Contains(k)).ToList())
         {
             data.SetTag(name, null);

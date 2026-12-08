@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using IAM.Bff.Authentication;
 using IAM.Bff.Endpoints;
+using IAM.BuildingBlocks.Observability;
 using Microsoft.AspNetCore.WebUtilities;
 using Shouldly;
 
@@ -125,6 +126,27 @@ public sealed class BffSecurityTests : IDisposable
         forwarded.ShouldNotContainKey("Forwarded");
         forwarded.GetValueOrDefault("X-Forwarded-For", string.Empty).ShouldNotContain("6.6.6.6");
         response.Headers.Contains("Set-Cookie").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ABrowsersTraceContextIsNeverForwardedToTheApi()
+    {
+        // DL-123(h): the browser must not choose a trace id or baggage for anything between the BFF and the API.
+        using var client = _host.CreateClient();
+        await BffTestHost.SignInAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/identity/me", UriKind.Relative));
+        request.Headers.TryAddWithoutValidation("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01");
+        request.Headers.TryAddWithoutValidation("tracestate", "vendor=x");
+        request.Headers.TryAddWithoutValidation("baggage", "user=someone");
+        request.Headers.TryAddWithoutValidation("Request-Id", "|0af7651916cd43dd8448eb211c80319c.b7ad6b7169203331.");
+        request.Headers.TryAddWithoutValidation("Correlation-Context", "user=someone");
+
+        using var response = await client.SendAsync(request, Ct);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        _host.Backend.Requests.TryDequeue(out var forwarded).ShouldBeTrue();
+        forwarded!.Keys.ShouldNotContain(k => IamTraceContext.TraceHeaders.Contains(k, StringComparer.OrdinalIgnoreCase));
+        forwarded.Values.ShouldNotContain(v => v.Contains("0af7651916cd43dd8448eb211c80319c", StringComparison.Ordinal) || v.Contains("someone", StringComparison.Ordinal));
     }
 
     [Fact]
