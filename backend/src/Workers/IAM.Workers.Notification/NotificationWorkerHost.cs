@@ -30,7 +30,7 @@ public static class NotificationWorkerHost
             builder.Configuration.AddInMemoryCollection(settings);
         }
 
-        // DL-123: once every setting is in (DL-123(h)), traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
+        // DL-123: once every setting is in (DL-123(k)), traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
         builder.Services.AddIamTelemetry(builder.Configuration, "iam-worker-notification");
 
         var configuration = builder.Configuration;

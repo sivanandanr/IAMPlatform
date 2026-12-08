@@ -5,7 +5,7 @@ namespace IAM.BuildingBlocks.Observability;
 /// <summary>
 /// Where a host sends traces and metrics (DL-123), from the <c>Telemetry</c> section. Off unless <c>Telemetry:OtlpEndpoint</c> is set.
 /// The endpoint must name a host on <c>Telemetry:AllowedHosts</c> (default: loopback only), carry no user name, password, query or
-/// fragment, and use https (http only on loopback, DL-123(h)); anything else stops the host at startup, without echoing the value (it
+/// fragment, and use https (http only on loopback, DL-123(k)); anything else stops the host at startup, without echoing the value (it
 /// could hold a credential). The export timeout and OpenTelemetry's disk retry are checked only when telemetry is on.
 /// </summary>
 public sealed record TelemetrySettings(Uri? OtlpEndpoint, TimeSpan ExportTimeout)
@@ -22,6 +22,12 @@ public sealed record TelemetrySettings(Uri? OtlpEndpoint, TimeSpan ExportTimeout
 
     /// <summary>Whether anything is exported.</summary>
     public bool Enabled => OtlpEndpoint is not null;
+
+    /// <summary>
+    /// The longest export timeout (DL-123(l)). A host that stops with its collector down waits for one trace export and one metric export,
+    /// so at most twice this, inside a container's usual 30-second grace period.
+    /// </summary>
+    public const int MaxTimeoutSeconds = 10;
 
     private const int DefaultTimeoutSeconds = 5;
 
@@ -81,8 +87,8 @@ public sealed record TelemetrySettings(Uri? OtlpEndpoint, TimeSpan ExportTimeout
             return DefaultTimeoutSeconds;
         }
 
-        return int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds is >= 1 and <= 30
+        return int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds is >= 1 and <= MaxTimeoutSeconds
             ? seconds
-            : throw new InvalidOperationException($"{Section}:ExportTimeoutSeconds must be a whole number from 1 to 30.");
+            : throw new InvalidOperationException($"{Section}:ExportTimeoutSeconds must be a whole number from 1 to {MaxTimeoutSeconds}.");
     }
 }

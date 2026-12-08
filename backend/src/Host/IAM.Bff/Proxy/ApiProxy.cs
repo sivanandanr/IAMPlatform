@@ -16,7 +16,7 @@ internal static class ApiProxy
     private const string AccessTokenItemKey = "iam.bff.access_token";
 
     /// <summary>
-    /// Exact request headers never forwarded to the API. The caller's trace context goes too (DL-123(h)): the API ignores it, but nothing
+    /// Exact request headers never forwarded to the API. The caller's trace context goes too (DL-123(k)): the API ignores it, but nothing
     /// between the BFF and the API may take a browser-chosen trace id or baggage either.
     /// </summary>
     internal static readonly string[] StrippedRequestHeaders =

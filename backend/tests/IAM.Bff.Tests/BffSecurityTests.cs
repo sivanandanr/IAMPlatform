@@ -131,7 +131,7 @@ public sealed class BffSecurityTests : IDisposable
     [Fact]
     public async Task ABrowsersTraceContextIsNeverForwardedToTheApi()
     {
-        // DL-123(h): the browser must not choose a trace id or baggage for anything between the BFF and the API.
+        // DL-123(k): the browser must not choose a trace id or baggage for anything between the BFF and the API.
         using var client = _host.CreateClient();
         await BffTestHost.SignInAsync(client);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/identity/me", UriKind.Relative));

@@ -19,7 +19,7 @@ public sealed class IamTraceContext : DistributedContextPropagator
 
     /// <summary>
     /// The trace context headers .NET reads or writes (W3C and the older hierarchical ones). Named here so a proxy removes them from
-    /// what it forwards (DL-123(h)): with nothing to inject, a copied caller header would otherwise pass through unchanged.
+    /// what it forwards (DL-123(k)): with nothing to inject, a copied caller header would otherwise pass through unchanged.
     /// </summary>
     public static readonly IReadOnlyList<string> TraceHeaders = ["traceparent", "tracestate", "baggage", "Request-Id", "Correlation-Context"];
 

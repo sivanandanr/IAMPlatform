@@ -212,7 +212,7 @@ jobs:
           bash scripts/dev-env-init.sh
           docker compose --profile postgres --profile sqlserver config --quiet
 
-      - name: Validate the collector's own config (DL-123(h))
+      - name: Validate the collector's own config (DL-123(k))
         # The pinned collector image checks its pipelines without starting; the API key is a placeholder, never a real one.
         run: |
           set -euo pipefail

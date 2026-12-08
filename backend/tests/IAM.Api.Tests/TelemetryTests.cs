@@ -59,7 +59,7 @@ public sealed class TelemetryTests
 
     [Theory]
     [InlineData("0")]
-    [InlineData("31")]
+    [InlineData("11")]
     [InlineData("five")]
     public void TheExportTimeoutIsBoundedWhenTelemetryIsOn(string seconds)
     {
@@ -96,12 +96,15 @@ public sealed class TelemetryTests
         activity.SetTag("url.query", "?signInId=someone");
         activity.SetTag("client.address", "10.0.0.7");
         activity.SetTag("user_agent.original", "browser");
+        activity.SetTag("server.port", 8443);
+        activity.SetTag("http.response.status_code", 500);
         activity.SetStatus(ActivityStatusCode.Error, "The person ana.lim was not found.");
         activity.Stop();
 
         new TelemetryAttributeFilter().OnEnd(activity);
 
-        activity.Tags.Select(t => t.Key).ShouldBe(["http.request.method", "http.route"], ignoreOrder: true);
+        // Numbers too (DL-123(l)): TagObjects holds every attribute, Tags only the text ones.
+        activity.TagObjects.Select(t => t.Key).ShouldBe(["http.request.method", "http.route", "http.response.status_code"], ignoreOrder: true);
         activity.StatusDescription.ShouldBeNull();
         activity.Status.ShouldBe(ActivityStatusCode.Error);
     }

@@ -125,7 +125,7 @@ public sealed class TraceContextTests
         propagator.Inject(activity, new object(), (_, name, _) => written.Add(name));
         written.ShouldBeEmpty();
 
-        // It names the trace headers only so a proxy removes them (DL-123(h)); it still reads and writes none.
+        // It names the trace headers only so a proxy removes them (DL-123(k)); it still reads and writes none.
         propagator.Fields.ShouldBe(IamTraceContext.TraceHeaders, ignoreOrder: true);
     }
 

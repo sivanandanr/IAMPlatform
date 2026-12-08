@@ -28,7 +28,7 @@ public static class TelemetryRegistration
         [IamDiagnostics.Name, "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel", "System.Net.Http", "System.Runtime"];
 
     /// <summary>
-    /// The metric attribute names kept (DL-123(h)); every other one is dropped by a view, so a server address, port or remote IP from
+    /// The metric attribute names kept (DL-123(k)); every other one is dropped by a view, so a server address, port or remote IP from
     /// .NET's HTTP client and Kestrel meters never leaves the host. The platform's own counters use the <c>iam.*</c> names here.
     /// </summary>
     public static readonly IReadOnlySet<string> AllowedMetricTags = new HashSet<string>(StringComparer.Ordinal)
@@ -112,6 +112,7 @@ public static class TelemetryRegistration
                 {
                     Configure(o, endpoint, timeout);
                     reader.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds = 30_000;
+                    reader.PeriodicExportingMetricReaderOptions.ExportTimeoutMilliseconds = timeout;
                 });
             });
         return settings;
