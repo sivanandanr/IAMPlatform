@@ -9,7 +9,7 @@ namespace IAM.Persistence.Tests;
 /// <summary>The notification worker refuses to start without its settings (DL-078). No database or broker needed.</summary>
 public sealed class NotificationWorkerHostTests
 {
-    private static readonly KeyValuePair<string, string?>[] Complete =
+    internal static readonly KeyValuePair<string, string?>[] Complete =
     [
         new("IAM_DB_PROVIDER", "PostgreSql"),
         new("ConnectionStrings:notification", "Host=localhost;Database=iam;Username=u;Password=p"),

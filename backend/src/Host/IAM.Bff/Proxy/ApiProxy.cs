@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using IAM.Bff.Authentication;
 using IAM.Bff.Sessions;
+using IAM.BuildingBlocks.Observability;
 using Yarp.ReverseProxy.Transforms;
 
 namespace IAM.Bff.Proxy;
@@ -14,11 +15,15 @@ internal static class ApiProxy
 {
     private const string AccessTokenItemKey = "iam.bff.access_token";
 
-    /// <summary>Exact request headers never forwarded to the API.</summary>
+    /// <summary>
+    /// Exact request headers never forwarded to the API. The caller's trace context goes too (DL-123(h)): the API ignores it, but nothing
+    /// between the BFF and the API may take a browser-chosen trace id or baggage either.
+    /// </summary>
     internal static readonly string[] StrippedRequestHeaders =
     [
         "Authorization", "Cookie", "Proxy-Authorization", "Forwarded",
         BffAuthentication.AntiforgeryHeaderName,
+        .. IamTraceContext.TraceHeaders,
     ];
 
     /// <summary>Request header prefixes never forwarded (identity spoofing). YARP sets X-Forwarded-* itself.</summary>

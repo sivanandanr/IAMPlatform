@@ -17,7 +17,14 @@ public sealed class IamTraceContext : DistributedContextPropagator
     {
     }
 
-    public override IReadOnlyCollection<string> Fields { get; } = [];
+    /// <summary>
+    /// The trace context headers .NET reads or writes (W3C and the older hierarchical ones). Named here so a proxy removes them from
+    /// what it forwards (DL-123(h)): with nothing to inject, a copied caller header would otherwise pass through unchanged.
+    /// </summary>
+    public static readonly IReadOnlyList<string> TraceHeaders = ["traceparent", "tracestate", "baggage", "Request-Id", "Correlation-Context"];
+
+    /// <summary>The headers this context owns; it still reads and writes none of them.</summary>
+    public override IReadOnlyCollection<string> Fields => TraceHeaders;
 
     public override void Inject(Activity? activity, object? carrier, PropagatorSetterCallback? setter)
     {

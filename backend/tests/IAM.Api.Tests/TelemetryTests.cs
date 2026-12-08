@@ -4,6 +4,7 @@ using IAM.BuildingBlocks.Messaging;
 using IAM.BuildingBlocks.Observability;
 using Microsoft.Extensions.Configuration;
 using OpenTelemetry;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using Shouldly;
 
@@ -31,9 +32,15 @@ public sealed class TelemetryTests
         TelemetrySettings.From(Settings(("Telemetry:OtlpEndpoint", endpoint))).OtlpEndpoint.ShouldNotBeNull();
 
     [Fact]
-    public void AListedCollectorIsAllowed() =>
-        TelemetrySettings.From(Settings(("Telemetry:OtlpEndpoint", "http://otel-collector:4317"), ("Telemetry:AllowedHosts:0", "otel-collector")))
+    public void AListedCollectorIsAllowedOverHttps() =>
+        TelemetrySettings.From(Settings(("Telemetry:OtlpEndpoint", "https://otel-collector:4317"), ("Telemetry:AllowedHosts:0", "otel-collector")))
             .OtlpEndpoint!.Host.ShouldBe("otel-collector");
+
+    [Fact]
+    public void AListedCollectorOffThisMachineIsRefusedOverPlainHttp() =>
+        Should.Throw<InvalidOperationException>(() =>
+                TelemetrySettings.From(Settings(("Telemetry:OtlpEndpoint", "http://otel-collector:4317"), ("Telemetry:AllowedHosts:0", "otel-collector"))))
+            .Message.ShouldContain("https");
 
     [Theory]
     [InlineData("http://collector.example:4317")]
@@ -54,8 +61,21 @@ public sealed class TelemetryTests
     [InlineData("0")]
     [InlineData("31")]
     [InlineData("five")]
-    public void TheExportTimeoutIsBounded(string seconds) =>
-        Should.Throw<InvalidOperationException>(() => TelemetrySettings.From(Settings(("Telemetry:ExportTimeoutSeconds", seconds))));
+    public void TheExportTimeoutIsBoundedWhenTelemetryIsOn(string seconds)
+    {
+        Should.Throw<InvalidOperationException>(() =>
+            TelemetrySettings.From(Settings(("Telemetry:OtlpEndpoint", "http://localhost:4317"), ("Telemetry:ExportTimeoutSeconds", seconds))));
+
+        // With telemetry off the setting is never used, so it never stops a host.
+        TelemetrySettings.From(Settings(("Telemetry:ExportTimeoutSeconds", seconds))).Enabled.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("disk")]
+    [InlineData(" DISK ")]
+    public void UnsentTelemetryIsNeverWrittenToDisk(string retry) =>
+        Should.Throw<InvalidOperationException>(() =>
+            TelemetrySettings.From(Settings(("Telemetry:OtlpEndpoint", "http://localhost:4317"), (TelemetrySettings.RetrySetting, retry))));
 
     [Fact]
     public void AllowedHostsAreBounded()
@@ -84,6 +104,91 @@ public sealed class TelemetryTests
         activity.Tags.Select(t => t.Key).ShouldBe(["http.request.method", "http.route"], ignoreOrder: true);
         activity.StatusDescription.ShouldBeNull();
         activity.Status.ShouldBe(ActivityStatusCode.Error);
+    }
+
+    [Fact]
+    public void ASpanWithAnEventOrALinkIsNotExported()
+    {
+        var exported = new List<Activity>();
+        using (var tracing = Sdk.CreateTracerProviderBuilder()
+            .AddSource("telemetry-test-events")
+            .SetSampler(new AlwaysOnSampler())
+            .AddProcessor(new TelemetryAttributeFilter())
+            .AddInMemoryExporter(exported)
+            .Build())
+        {
+            using var source = new ActivitySource("telemetry-test-events");
+            using (var failing = source.StartActivity("failing").ShouldNotBeNull())
+            {
+                failing.AddException(new InvalidOperationException("The person ana.lim was not found."));
+            }
+
+            using (source.StartActivity("linked", ActivityKind.Internal, default(ActivityContext), links: [new ActivityLink(new ActivityContext(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded))]))
+            {
+            }
+
+            using (source.StartActivity("plain"))
+            {
+            }
+        }
+
+        exported.Select(a => a.DisplayName).ShouldBe(["plain"]);
+    }
+
+    [Fact]
+    public void AMetricKeepsOnlyListedAttributes()
+    {
+        var exported = new List<Metric>();
+        using var meter = new System.Diagnostics.Metrics.Meter("telemetry-test-metrics");
+        using (var metrics = Sdk.CreateMeterProviderBuilder()
+            .AddMeter("telemetry-test-metrics")
+            .AddView(TelemetryRegistration.MetricTagView)
+            .AddInMemoryExporter(exported)
+            .Build())
+        {
+            meter.CreateCounter<long>("http.client.open_connections").Add(
+                1,
+                new KeyValuePair<string, object?>("http.request.method", "GET"),
+                new KeyValuePair<string, object?>("server.address", "idp.internal"),
+                new KeyValuePair<string, object?>("server.port", 8443),
+                new KeyValuePair<string, object?>("network.peer.address", "10.0.0.7"));
+            metrics.ForceFlush();
+        }
+
+        var keys = new List<string>();
+        foreach (var metric in exported)
+        {
+            foreach (ref readonly var point in metric.GetMetricPoints())
+            {
+                foreach (var tag in point.Tags)
+                {
+                    keys.Add(tag.Key);
+                }
+            }
+        }
+
+        keys.Distinct().ShouldBe(["http.request.method"]);
+    }
+
+    [Fact]
+    public void TheExportedResourceNamesTheServiceOnly()
+    {
+        var configuration = Settings(
+            ("Telemetry:OtlpEndpoint", "http://127.0.0.1:9"),
+            ("OTEL_RESOURCE_ATTRIBUTES", "deployment.secret=abc,host.name=build-01"),
+            ("OTEL_SERVICE_NAME", "chosen-elsewhere"));
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, configuration);
+        services.AddIamTelemetry(configuration, "iam-test");
+        using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+
+        var resource = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<TracerProvider>(provider).GetResource();
+
+        var attributes = resource.Attributes.ToDictionary(a => a.Key, a => a.Value);
+        attributes["service.name"].ShouldBe("iam-test");
+        attributes.Keys.ShouldNotContain("deployment.secret");
+        attributes.Keys.ShouldNotContain("host.name");
+        attributes.Keys.ShouldAllBe(k => k.StartsWith("service.", StringComparison.Ordinal) || k.StartsWith("telemetry.sdk.", StringComparison.Ordinal));
     }
 
     [Fact]

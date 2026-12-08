@@ -55,10 +55,52 @@ public sealed class TraceContextTests
         // What was exported is the API's own trace, a root span, with only listed attributes and no caller baggage.
         var span = exported.Where(a => a.Kind == ActivityKind.Server && a.TraceId.ToHexString() == traceId).ShouldHaveSingleItem();
         span.ParentSpanId.ShouldBe(default);
-        span.Tags.Select(t => t.Key).ShouldAllBe(k => TelemetryAttributeFilter.Allowed.Contains(k));
+        span.TagObjects.Select(t => t.Key).ShouldAllBe(k => TelemetryAttributeFilter.Allowed.Contains(k));
         span.Baggage.ShouldBeEmpty();
         span.DisplayName.ShouldNotContain(Probe.Path);
         exported.ShouldNotContain(a => a.TraceId.ToHexString() == CallerTraceId);
+    }
+
+    [Fact]
+    public async Task AFailingRequestExportsNoExceptionText()
+    {
+        var seen = new List<string?>();
+        var exported = new List<Activity>();
+        using (var host = new ApiTestHost(
+            configureServices: services =>
+            {
+                services.AddSingleton<IStartupFilter>(new Probe(seen));
+                services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddInMemoryExporter(exported));
+            },
+            settings: new Dictionary<string, string> { ["Telemetry:OtlpEndpoint"] = UnreachableCollector }))
+        {
+            using var client = host.CreateClient();
+            try
+            {
+                using var response = await client.GetAsync(new Uri(Probe.FailingPath, UriKind.Relative), TestContext.Current.CancellationToken);
+                ((int)response.StatusCode).ShouldBe(StatusCodes.Status500InternalServerError);
+            }
+            catch (InvalidOperationException failure) when (failure.Message.Contains(Probe.Secret, StringComparison.Ordinal))
+            {
+                // The test server hands an unhandled exception back to the client; the request still failed inside the API.
+            }
+
+            // The server span ends just after the failure is handed back; wait for its export before the host goes.
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !Snapshot(exported).Any(a => a.Kind == ActivityKind.Server && a.TraceId.ToHexString() == seen.SingleOrDefault()))
+            {
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            }
+        }
+
+        var traceId = seen.ShouldHaveSingleItem();
+        var spans = Snapshot(exported).Where(a => a.TraceId.ToHexString() == traceId).ToList();
+        spans.ShouldAllBe(a => !a.Events.Any() && !a.Links.Any() && a.StatusDescription == null);
+        spans.SelectMany(a => a.TagObjects).ShouldNotContain(t => (t.Value as string ?? string.Empty).Contains(Probe.Secret, StringComparison.Ordinal));
+        spans.ShouldAllBe(a => a.TagObjects.All(t => TelemetryAttributeFilter.Allowed.Contains(t.Key)));
+
+        // .NET's own server activity records no exception event, so the failing request's span is still exported, without the text.
+        spans.ShouldContain(a => a.Kind == ActivityKind.Server);
     }
 
     [Fact]
@@ -82,7 +124,9 @@ public sealed class TraceContextTests
         var written = new List<string>();
         propagator.Inject(activity, new object(), (_, name, _) => written.Add(name));
         written.ShouldBeEmpty();
-        propagator.Fields.ShouldBeEmpty();
+
+        // It names the trace headers only so a proxy removes them (DL-123(h)); it still reads and writes none.
+        propagator.Fields.ShouldBe(IamTraceContext.TraceHeaders, ignoreOrder: true);
     }
 
     [Fact]
@@ -107,6 +151,10 @@ public sealed class TraceContextTests
     {
         public const string Path = "/__trace-probe";
 
+        public const string FailingPath = "/__trace-probe-fail";
+
+        public const string Secret = "ana.lim";
+
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
             app.Use(async (HttpContext context, RequestDelegate following) =>
@@ -116,6 +164,12 @@ public sealed class TraceContextTests
                     seen.Add(Activity.Current?.TraceId.ToHexString());
                     context.Response.StatusCode = StatusCodes.Status200OK;
                     return;
+                }
+
+                if (context.Request.Path == FailingPath)
+                {
+                    seen.Add(Activity.Current?.TraceId.ToHexString());
+                    throw new InvalidOperationException($"The person {Secret} was not found.");
                 }
 
                 await following(context);
