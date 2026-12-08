@@ -195,6 +195,20 @@ Change topology only by changing `definitions.json` through review and importing
 ## 3d-2. Audit integrity keys (DL-121)
 Since DL-121 the API and the Lifecycle, Provisioning and Workflow workers don't start without the audit keys, the same on each host. Settings, the local commands, rotation and what they don't cover: [AUDIT_INTEGRITY_KEYS.md](AUDIT_INTEGRITY_KEYS.md). Audit rows written before DL-121 are no evidence: after upgrading a local database, make links, approvals, account reviews and waiting anonymisation requests again (DL-122 h).
 
+## 3d-3. Telemetry (DL-123)
+Every .NET host (API, BFF, workers) exports traces and metrics over OTLP gRPC once `Telemetry:OtlpEndpoint` is set; with it unset nothing is exported. Locally, start the stack (§2), then set it for each host you run, as a user secret or an environment variable:
+
+```
+Telemetry__OtlpEndpoint=http://localhost:4317
+```
+
+Open the Aspire dashboard at `http://localhost:18888` (token: `ASPIRE_BROWSER_TOKEN` from your `.env`). Services show as `iam-api`, `iam-bff` and `iam-worker-<name>`; a request's trace id is its correlation id, so the API call, the outbox publish and the worker's handling show as one trace.
+
+- The endpoint must be loopback (`localhost`, `127.0.0.1`, `[::1]`) unless its host is listed in `Telemetry:AllowedHosts` (at most 10); no user info, path, query or fragment. Anything else stops the host at start.
+- `Telemetry:ExportTimeoutSeconds` 1 to 30, default 5. A collector that is down never slows a host; what can't be sent is dropped.
+- Spans keep only method, route template, status code, error type, scheme and protocol version; no database spans; logs stay on the console.
+- No `traceparent` is read from callers or sent to other services, with or without telemetry.
+
 ## 3e. HR sync worker (DL-111, DL-113)
 `IAM.Workers.Lifecycle` reads joiners from the **mock** HR source (a file of synthetic people; not production-ready) and records people in Identity. It needs `IAM_DB_PROVIDER`, `ConnectionStrings:lifecycle` (the `iam_app_lifecycle` login, bootstrapped like the other modules and granted `iam_audit_writer`), `ConnectionStrings:identity` for its **own narrow login** `iam_app_identity_hr` (created by `infra/db/{sqlserver,postgresql}/grant-identity-hr.sql` after the Identity migrations and `grant-audit-role.sql`; not the Identity module's login), the HR hash keys, the mock source and the broker user `iam-lifecycle`:
 
@@ -234,7 +248,7 @@ Attributes in the file must be published in the catalog with source system `mock
 - `required variable ... is missing a value: run scripts/dev-env-init first` → create `.env` (step 1).
 - SQL Server exits immediately → `MSSQL_ACCEPT_EULA` not set to `Y`, or less than 2 GB memory available to Docker.
 - Port already in use → another local service holds the port; stop it (ports are fixed for now).
-- Telemetry missing → `docker compose logs otel-collector`; an API-key mismatch shows as 401 from the dashboard.
+- Telemetry missing → check `Telemetry:OtlpEndpoint` is set on the host (§3d-3), then `docker compose logs otel-collector`; an API-key mismatch shows as 401 from the dashboard.
 
 ## 6. Updating an image
 Resolve the new digest (`docker buildx imagetools inspect <image>:<tag>`), update tag **and** digest together in `compose.yaml` and the table in ADR-0023, run the checks in ADR-0023 "Tests / evidence", and get DevOps/Security review.

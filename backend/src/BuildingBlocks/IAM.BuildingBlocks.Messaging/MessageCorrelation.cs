@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using IAM.BuildingBlocks.Abstractions.Diagnostics;
 
 namespace IAM.BuildingBlocks.Messaging;
 
@@ -25,19 +26,35 @@ public static class MessageCorrelation
     public static Activity? StartHandling(MessageEnvelope envelope, string consumer)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        return StartFor(envelope.CorrelationId, $"iam.consume {consumer}");
+        return Start(envelope.CorrelationId, $"iam.consume {consumer}", ActivityKind.Consumer);
     }
 
     /// <summary>Starts a trace with a stored correlation id (work that runs later from stored state), or null when there is none.</summary>
-    public static Activity? StartFor(string? correlationId, string operation)
+    public static Activity? StartFor(string? correlationId, string operation) => Start(correlationId, operation, ActivityKind.Internal);
+
+    /// <summary>Starts a trace for sending a message under its correlation id, or null when the id isn't a trace id.</summary>
+    public static Activity? StartPublishing(string? correlationId, string messageType) => Start(correlationId, $"iam.publish {messageType}", ActivityKind.Producer);
+
+    /// <summary>
+    /// DL-123: from the platform's activity source, so telemetry records it, under the given trace id. When nothing listens (telemetry
+    /// off) or a sampler drops it, a plain activity is started instead, so the correlation id is never lost either way.
+    /// </summary>
+    private static Activity? Start(string? correlationId, string operation, ActivityKind kind)
     {
         if (!IsTraceId(correlationId))
         {
             return null;
         }
 
+        var traceId = ActivityTraceId.CreateFromString(correlationId);
+        var parent = new ActivityContext(traceId, ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded, isRemote: true);
+        if (IamDiagnostics.Source.StartActivity(operation, kind, parent) is { } recorded)
+        {
+            return recorded;
+        }
+
         var activity = new Activity(operation);
-        activity.SetParentId(ActivityTraceId.CreateFromString(correlationId), ActivitySpanId.CreateRandom(), ActivityTraceFlags.None);
+        activity.SetParentId(traceId, ActivitySpanId.CreateRandom(), ActivityTraceFlags.None);
         return activity.Start();
     }
 }

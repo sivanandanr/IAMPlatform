@@ -141,7 +141,7 @@ Taken from the code and `TRACEABILITY_TEMPLATE.md`; nothing below is signed off.
 | P0-009 Workflow state machine | Built and stored; sequential, parallel, quorum, escalation, deadlines, no self-approval across sign-in ids | Manager hierarchy (R-036); re-evaluation (IAM-WF-012); notifications |
 | P0-010 Outbox and inbox | Built in tests | Security Architect sign-off |
 | P0-011 Connector SDK and mock AD | Built in tests; mock only (rule 10) | A real connector is Phase 1 |
-| P0-012 Audit and telemetry correlation | Audit trace across API, database, broker and workers built; keyed audit proof (DL-121) | No OpenTelemetry SDK in the .NET hosts yet (only the collector in `compose.yaml`); hash chain and SIEM export (spec §12.6, R-026) |
+| P0-012 Audit and telemetry correlation | Audit trace across API, database, broker and workers built; keyed audit proof (DL-121); OpenTelemetry traces and metrics in every .NET host under the correlation id, no trace context in or out (DL-123) | Production telemetry backend not chosen; logs not exported; span events not filtered (R-046); hash chain and SIEM export (spec §12.6, R-026) |
 | P0-013 Secrets and permissions | Permissions slices 1 to 5 built; audit and ledger keys from host configuration | Key Vault integration not built |
 | P0-014 Local environments | `compose.yaml` with both engine profiles | Seed dataset of the blueprint's size |
 | P0-015 CI/CD | GitHub Actions (ADR-0024): secret scan, build, tests, e2e, parity on both engines, CodeQL | SBOM, image scan, signing, promotion stages; branch protection (O-2) |

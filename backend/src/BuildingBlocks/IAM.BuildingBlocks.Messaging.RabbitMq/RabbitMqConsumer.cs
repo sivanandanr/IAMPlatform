@@ -1,5 +1,7 @@
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text;
+using IAM.BuildingBlocks.Abstractions.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,6 +10,15 @@ using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 
 namespace IAM.BuildingBlocks.Messaging.RabbitMq;
+
+/// <summary>DL-123: deliveries handled per consumer and what the broker was told; tagged with the handler's type name and the disposition only.</summary>
+internal static class ConsumerMetrics
+{
+    private static readonly Counter<long> Deliveries = IamDiagnostics.Meter.CreateCounter<long>("iam.messaging.deliveries", "{delivery}", "Broker deliveries handled, by consumer and disposition.");
+
+    public static void Record(string consumer, DeliveryDisposition disposition) =>
+        Deliveries.Add(1, new KeyValuePair<string, object?>("iam.consumer", consumer), new KeyValuePair<string, object?>("iam.disposition", disposition.ToString()));
+}
 
 /// <summary>A consumer's settings (<c>{module}:Consumer</c>), checked when the worker is built (DL-078, DL-079).</summary>
 public sealed class ConsumerSettings
@@ -164,6 +175,13 @@ public sealed partial class RabbitMqConsumer<THandler>(
 
     /// <summary>Handles one delivery and says what to tell the broker. Public for tests; the worker calls it per delivery.</summary>
     public async Task<DeliveryDisposition> DispatchAsync(string exchange, string routingKey, IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+    {
+        var disposition = await HandleDeliveryAsync(exchange, routingKey, properties, body, cancellationToken).ConfigureAwait(false);
+        ConsumerMetrics.Record(typeof(THandler).Name, disposition);
+        return disposition;
+    }
+
+    private async Task<DeliveryDisposition> HandleDeliveryAsync(string exchange, string routingKey, IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(properties);
         try

@@ -13,6 +13,7 @@
     <InternalsVisibleTo Include="IAM.Bff.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\BuildingBlocks\IAM.BuildingBlocks.Observability\IAM.BuildingBlocks.Observability.csproj" />
     <ProjectReference Include="..\..\BuildingBlocks\IAM.BuildingBlocks.Security\IAM.BuildingBlocks.Security.csproj" />
   </ItemGroup>
 </Project>
