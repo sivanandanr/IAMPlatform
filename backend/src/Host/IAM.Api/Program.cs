@@ -1,4 +1,5 @@
 using IAM.Api;
+using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Security;
 using IAM.Modules.Account.Endpoints;
 using IAM.Modules.Administration.Endpoints;
@@ -21,10 +22,10 @@ using IAM.Modules.Workflow.Endpoints;
 // (RequirePermission), checked per request against the stored access model; an API test refuses any endpoint without one.
 // Not production-ready (R-033).
 var builder = WebApplication.CreateBuilder(args);
+// DL-123: traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
+builder.Services.AddIamTelemetry(builder.Configuration, "iam-api");
 
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 1 * 1024 * 1024);
-// DL-116: a caller's traceparent never becomes the correlation id the audit records and the audit trace follow.
-builder.Services.AddSingleton<System.Diagnostics.DistributedContextPropagator, IAM.Api.ServerTraceContext>();
 builder.Services.AddIamApiAuthentication(builder.Configuration, builder.Environment);
 builder.Services.AddIamPermissionAuthorization();
 builder.Services.AddIamRateLimits(builder.Configuration);

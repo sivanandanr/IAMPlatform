@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Telemetry for the hosts (Blueprint §5 BuildingBlocks/Observability, DL-123): traces and metrics exported over OTLP to an allowed
+    collector, off unless configured. The platform's own sources are in Abstractions (no package), so modules never reference this.
+  -->
+  <ItemGroup>
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\IAM.BuildingBlocks.Abstractions\IAM.BuildingBlocks.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="IAM.Api.Tests" />
+  </ItemGroup>
+</Project>

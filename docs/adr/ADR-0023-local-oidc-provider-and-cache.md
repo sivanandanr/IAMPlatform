@@ -41,6 +41,8 @@ The full digests are in `compose.yaml`. Versions are local-development choices o
 - Keycloak does not enforce `nonce`; the BFF must generate and validate it (and `state`, PKCE) itself — S1-05 acceptance criterion.
 - S1-06: least-privilege migration and application roles; never put `sa` / `iam_owner` connection strings in appsettings.
 
+**.NET hosts (DL-123, 2026-12-08):** the API, BFF and workers export traces and metrics to this collector over OTLP gRPC when `Telemetry:OtlpEndpoint` is set (loopback or an allowlisted host only); spans keep allowlisted attributes only, no database spans, no logs, and no trace context is read from callers or sent on outbound calls.
+
 ## Security and privacy impact
 Test IdP issuer must never be trusted in non-dev environments. Cache never stores tokens, sessions with secrets, or sensitive attributes unless explicitly approved and isolated. Keycloak dev mode uses HTTP and an embedded H2 store — local only.
 

@@ -8,6 +8,11 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
+  <ItemGroup Label="Telemetry (DL-123, owner approved 2026-12-08: traces and metrics, Apache-2.0)">
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.20.1" />  <!-- Apache-2.0 (nuspec license expression, checked 2026-12-08); 1.20.1, not 1.21.0: 1.21.0 needs System.Diagnostics.DiagnosticSource 11.0.0 on net10.0, replacing the framework copy (DL-123) -->
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.20.1" />  <!-- Apache-2.0 (nuspec license expression, checked 2026-12-08); 1.20.1, not 1.21.0: 1.21.0 needs System.Diagnostics.DiagnosticSource 11.0.0 on net10.0, replacing the framework copy (DL-123) -->
+    <PackageVersion Include="OpenTelemetry.Exporter.InMemory" Version="1.20.1" />               <!-- Apache-2.0 (nuspec, checked 2026-12-08); tests only -->
+  </ItemGroup>
   <ItemGroup Label="Authentication and gateway (S1-05, ADR-0012/0013, approved by owner 2026-11-08)">
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.14" /> <!-- MIT -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />     <!-- MIT -->

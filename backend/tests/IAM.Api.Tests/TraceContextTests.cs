@@ -1,49 +1,70 @@
 using System.Diagnostics;
+using IAM.BuildingBlocks.Observability;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry.Trace;
 using Shouldly;
 
 namespace IAM.Api.Tests;
 
 /// <summary>
-/// DL-116: a request's trace id is the correlation id its audit records carry and the audit trace follows, so the API starts its own
-/// trace and never takes the caller's <c>traceparent</c>.
+/// DL-116, DL-123: a request's trace id is the correlation id its audit records carry and the audit trace follows, so the API starts its
+/// own trace and never takes the caller's <c>traceparent</c>, with OpenTelemetry on (R-046); and no trace id leaves the host.
 /// </summary>
 public sealed class TraceContextTests
 {
     private const string CallerTraceId = "0af7651916cd43dd8448eb211c80319c";
 
-    [Fact]
-    public async Task ACallersTraceparentNeverBecomesTheRequestsTraceId()
-    {
-        // Listen to ASP.NET Core's activities so every request has one. This is not the OpenTelemetry instrumentation, which reads
-        // inbound headers itself: when it is added, this test must run with it on (R-046).
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == "Microsoft.AspNetCore",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-        };
-        ActivitySource.AddActivityListener(listener);
+    /// <summary>Nothing listens there, so every export fails: the API must still answer.</summary>
+    private const string UnreachableCollector = "http://127.0.0.1:9";
 
+    [Fact]
+    public async Task ACallersTraceparentNeverBecomesTheRequestsTraceIdWithTelemetryOn()
+    {
         var seen = new List<string?>();
-        using var host = new ApiTestHost(configureServices: services => services.AddSingleton<IStartupFilter>(new Probe(seen)));
-        using var client = host.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Get, Probe.Path);
-        request.Headers.Add("traceparent", $"00-{CallerTraceId}-b7ad6b7169203331-01");
-        request.Headers.Add("tracestate", "vendor=x");
-        (await client.SendAsync(request, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+        var exported = new List<Activity>();
+        using (var host = new ApiTestHost(
+            configureServices: services =>
+            {
+                services.AddSingleton<IStartupFilter>(new Probe(seen));
+                services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddInMemoryExporter(exported));
+            },
+            settings: new Dictionary<string, string> { ["Telemetry:OtlpEndpoint"] = UnreachableCollector }))
+        {
+            using var client = host.CreateClient();
+            using var request = new HttpRequestMessage(HttpMethod.Get, Probe.Path);
+            request.Headers.Add("traceparent", $"00-{CallerTraceId}-b7ad6b7169203331-01");
+            request.Headers.Add("tracestate", "vendor=x");
+            request.Headers.Add("baggage", "user=someone");
+            (await client.SendAsync(request, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+
+            // The server span ends just after the response is handed back; wait for its export before the host goes.
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !Snapshot(exported).Any(a => a.Kind == ActivityKind.Server && a.TraceId.ToHexString() == seen.SingleOrDefault()))
+            {
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            }
+        }
 
         var traceId = seen.ShouldHaveSingleItem();
         traceId.ShouldNotBeNull("the request has its own trace");
         traceId.ShouldNotBe(CallerTraceId);
+
+        // What was exported is the API's own trace, a root span, with only listed attributes and no caller baggage.
+        var span = exported.Where(a => a.Kind == ActivityKind.Server && a.TraceId.ToHexString() == traceId).ShouldHaveSingleItem();
+        span.ParentSpanId.ShouldBe(default);
+        span.Tags.Select(t => t.Key).ShouldAllBe(k => TelemetryAttributeFilter.Allowed.Contains(k));
+        span.Baggage.ShouldBeEmpty();
+        span.DisplayName.ShouldNotContain(Probe.Path);
+        exported.ShouldNotContain(a => a.TraceId.ToHexString() == CallerTraceId);
     }
 
     [Fact]
-    public void TheApiPropagatorIgnoresInboundContextAndStillWritesOutbound()
+    public void TheTraceContextReadsNothingInAndWritesNothingOut()
     {
-        var propagator = new ServerTraceContext();
+        var propagator = IamTraceContext.Instance;
         propagator.ExtractTraceIdAndState(new object(), (object? _, string name, out string? value, out IEnumerable<string>? values) =>
         {
             value = name == "traceparent" ? $"00-{CallerTraceId}-b7ad6b7169203331-01" : "x";
@@ -51,7 +72,35 @@ public sealed class TraceContextTests
         }, out var traceId, out var state);
         traceId.ShouldBeNull();
         state.ShouldBeNull();
-        propagator.Fields.ShouldContain("traceparent");
+        propagator.ExtractBaggage(new object(), (object? _, string _, out string? value, out IEnumerable<string>? values) =>
+        {
+            value = "user=someone";
+            values = null;
+        }).ShouldBeNull();
+
+        using var activity = new Activity("outbound").Start();
+        var written = new List<string>();
+        propagator.Inject(activity, new object(), (_, name, _) => written.Add(name));
+        written.ShouldBeEmpty();
+        propagator.Fields.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void OutboundHttpCallsCarryNoTraceHeaders()
+    {
+        // HttpClient and YARP take the process-wide propagator when their handler is made.
+        new ServiceCollection().AddIamTelemetry(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), "test");
+        DistributedContextPropagator.Current.ShouldBeSameAs(IamTraceContext.Instance);
+        using var handler = new SocketsHttpHandler();
+        handler.ActivityHeadersPropagator.ShouldBeSameAs(IamTraceContext.Instance);
+    }
+
+    private static Activity[] Snapshot(List<Activity> exported)
+    {
+        lock (exported)
+        {
+            return [.. exported];
+        }
     }
 
     private sealed class Probe(List<string?> seen) : IStartupFilter

@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text.Json;
+using IAM.BuildingBlocks.Abstractions.Diagnostics;
 using IAM.BuildingBlocks.Messaging;
 using IAM.BuildingBlocks.Persistence;
 using IAM.Modules.Account.Contracts;
@@ -13,6 +15,15 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace IAM.Modules.Provisioning.Infrastructure.Items;
+
+/// <summary>DL-123: provisioning runs by basis and the state the item was left in; enum names only.</summary>
+internal static class ProvisioningMetrics
+{
+    private static readonly Counter<long> Runs = IamDiagnostics.Meter.CreateCounter<long>("iam.provisioning.runs", "{run}", "Provisioning item runs, by basis and resulting state.");
+
+    public static void Record(string basis, string state) =>
+        Runs.Add(1, new KeyValuePair<string, object?>("iam.basis", basis), new KeyValuePair<string, object?>("iam.state", state));
+}
 
 /// <summary>
 /// Runs planned items on their targets (DL-094). A runner claims a due item (Planned to Running, with a lease; the row
@@ -148,6 +159,7 @@ public sealed partial class ProvisioningRunner(
         try
         {
             await RunClaimedAsync(item, takeover, cancellationToken).ConfigureAwait(false);
+            ProvisioningMetrics.Record(item.Basis.ToString(), item.State.ToString());
         }
         catch (DbUpdateConcurrencyException)
         {

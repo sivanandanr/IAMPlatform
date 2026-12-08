@@ -1,4 +1,5 @@
 using IAM.BuildingBlocks.Messaging.RabbitMq;
+using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
 using IAM.Connectors.ActiveDirectory.Mock;
@@ -51,6 +52,8 @@ public static class ProvisioningWorkerHost
     public static IHost Build(string[] args, IEnumerable<KeyValuePair<string, string?>>? settings = null)
     {
         var builder = Host.CreateApplicationBuilder(args);
+        // DL-123: traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
+        builder.Services.AddIamTelemetry(builder.Configuration, "iam-worker-provisioning");
         if (settings is not null)
         {
             builder.Configuration.AddInMemoryCollection(settings);

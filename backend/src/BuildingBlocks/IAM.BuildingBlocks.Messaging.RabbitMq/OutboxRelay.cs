@@ -1,3 +1,5 @@
+using System.Diagnostics.Metrics;
+using IAM.BuildingBlocks.Abstractions.Diagnostics;
 using IAM.BuildingBlocks.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -5,6 +7,28 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace IAM.BuildingBlocks.Messaging.RabbitMq;
+
+/// <summary>DL-123: outbox messages per relay pass result, tagged with the module's database context name and the result only.</summary>
+internal static class OutboxRelayMetrics
+{
+    private static readonly Counter<long> Messages = IamDiagnostics.Meter.CreateCounter<long>("iam.outbox.messages", "{message}", "Outbox messages handled by the relay, by result.");
+
+    public static void Record(string outbox, int sent, int failed, int skipped, int parked)
+    {
+        Add(outbox, "sent", sent);
+        Add(outbox, "failed", failed);
+        Add(outbox, "skipped", skipped);
+        Add(outbox, "parked", parked);
+    }
+
+    private static void Add(string outbox, string result, int count)
+    {
+        if (count > 0)
+        {
+            Messages.Add(count, new KeyValuePair<string, object?>("iam.outbox", outbox), new KeyValuePair<string, object?>("iam.result", result));
+        }
+    }
+}
 
 /// <summary>What one relay pass did, for logs and tests. Counts only.</summary>
 public sealed record OutboxRelayPass(int Due, int Sent, int Failed, int Skipped, int Parked);
@@ -57,7 +81,9 @@ public sealed partial class OutboxRelay<TContext>(
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(settings.PublishTimeout);
-                await publisher.PublishAsync(message.ToEnvelope(), timeout.Token).ConfigureAwait(false);
+                var envelope = message.ToEnvelope();
+                using var trace = MessageCorrelation.StartPublishing(envelope.CorrelationId, envelope.Type);
+                await publisher.PublishAsync(envelope, timeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -99,6 +125,7 @@ public sealed partial class OutboxRelay<TContext>(
             }
         }
 
+        OutboxRelayMetrics.Record(typeof(TContext).Name, sent, failed, skipped, parked);
         return new OutboxRelayPass(due.Count, sent, failed, skipped, parked);
     }
 
