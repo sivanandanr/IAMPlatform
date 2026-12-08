@@ -1,6 +1,7 @@
 using IAM.BuildingBlocks.Messaging.RabbitMq;
 using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Persistence;
+using IAM.BuildingBlocks.Security.Secrets;
 using IAM.Modules.Notification.Infrastructure;
 using IAM.Modules.Notification.Infrastructure.Approvals;
 using IAM.Persistence.PostgreSql;
@@ -30,6 +31,9 @@ public static class NotificationWorkerHost
             builder.Configuration.AddInMemoryCollection(settings);
         }
 
+        // DL-124: the secret files, then a check that every secret came from them (or code) outside Development.
+        builder.Configuration.AddIamSecrets(builder.Environment);
+
         // DL-123: once every setting is in (DL-123(k)), traces and metrics to an allowed collector when configured; the trace id never comes from a caller or leaves the host.
         builder.Services.AddIamTelemetry(builder.Configuration, "iam-worker-notification");
 
@@ -42,7 +46,7 @@ public static class NotificationWorkerHost
             DatabaseProvider.PostgreSql => new PostgreSqlDatabaseProvider(),
             _ => throw new InvalidOperationException("Unsupported database provider."),
         });
-        services.AddSingleton<IIamConnectionStrings>(new ConfigurationConnectionStrings(configuration));
+        services.AddSingleton<IIamConnectionStrings>(sp => new SecretConnectionStrings(configuration, sp.GetRequiredService<IIamDatabaseProvider>()));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IAuditActorAccessor>(new SystemActor(Actor));
 
@@ -61,18 +65,6 @@ public static class NotificationWorkerHost
         }
 
         return host;
-    }
-
-    private sealed class ConfigurationConnectionStrings(IConfiguration configuration) : IIamConnectionStrings
-    {
-        public string ForSchema(string schema)
-        {
-            var value = configuration.GetConnectionString(schema);
-            return string.IsNullOrWhiteSpace(value)
-                ? throw new InvalidOperationException(
-                    $"ConnectionStrings:{schema} is not configured. Each module schema needs its own least-privilege login (ADR-0017).")
-                : value;
-        }
     }
 
     private sealed class SystemActor(string actor) : IAuditActorAccessor

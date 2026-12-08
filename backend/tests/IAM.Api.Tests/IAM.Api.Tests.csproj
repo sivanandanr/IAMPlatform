@@ -14,4 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Host\IAM.Api\IAM.Api.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\TestSupport\TestSecretFiles.cs" Link="TestSupport\TestSecretFiles.cs" />
+  </ItemGroup>
 </Project>

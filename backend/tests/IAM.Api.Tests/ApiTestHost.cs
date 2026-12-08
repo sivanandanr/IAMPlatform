@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
+using IAM.TestSupport;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -24,6 +25,8 @@ public sealed class ApiTestHost : IDisposable
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly WebApplicationFactory<Program> _factory;
 
+    private readonly TestSecretFiles _secrets = new();
+
     /// <summary>Placeholder connection string; the API never opens it in these tests.</summary>
     public const string UnusedConnectionString = "Host=unused.invalid;Database=iam";
 
@@ -47,7 +50,9 @@ public sealed class ApiTestHost : IDisposable
 
             // P0-013b (DL-121): the API doesn't start without the audit keys. Made up, used by no deployment.
             builder.UseSetting("Audit:Integrity:ActiveKeyId", "api-test-1");
-            builder.UseSetting("Audit:Integrity:Keys:api-test-1", Convert.ToBase64String([.. Enumerable.Range(1, 32).Select(i => (byte)i)]));
+            // DL-124: secrets reach the host as secret files, as in a deployment.
+            _secrets.Add("Audit:Integrity:Keys:api-test-1", Convert.ToBase64String([.. Enumerable.Range(1, 32).Select(i => (byte)i)]));
+            builder.UseSetting("Secrets:Directory", _secrets.Directory);
             builder.UseSetting("ConnectionStrings:identity", identityConnectionString);
             builder.UseSetting("ConnectionStrings:configuration", UnusedConnectionString);
             builder.UseSetting("ConnectionStrings:catalog", UnusedConnectionString);
@@ -120,5 +125,6 @@ public sealed class ApiTestHost : IDisposable
     {
         _factory.Dispose();
         _rsa.Dispose();
+        _secrets.Dispose();
     }
 }

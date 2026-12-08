@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
+using IAM.TestSupport;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -313,6 +314,7 @@ internal sealed class ApiParityHost : IDisposable
     private const string Audience = "iam-api";
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly RsaSecurityKey _key;
+    private readonly TestSecretFiles _secrets = new();
     private readonly WebApplicationFactory<Program> _factory;
 
     public ApiParityHost(ParityDatabase db, int writesPerMinute = 10_000)
@@ -325,18 +327,20 @@ internal sealed class ApiParityHost : IDisposable
             builder.UseSetting("Authentication:Jwt:Audience", Audience);
             builder.UseSetting("IAM_DB_PROVIDER", db.Provider.ToString());
             builder.UseSetting($"{IAM.Modules.Audit.Infrastructure.AuditKeyring.Section}:ActiveKeyId", TestAudit.KeyId);
-            builder.UseSetting($"{IAM.Modules.Audit.Infrastructure.AuditKeyring.Section}:Keys:{TestAudit.KeyId}", Convert.ToBase64String(TestAudit.Key));
-            builder.UseSetting("ConnectionStrings:identity", db.IdentityAppConnectionString);
-            builder.UseSetting("ConnectionStrings:configuration", db.AdministrationAppConnectionString);
-            builder.UseSetting("ConnectionStrings:catalog", db.CatalogAppConnectionString);
-            builder.UseSetting("ConnectionStrings:organization", db.OrganizationAppConnectionString);
-            builder.UseSetting("ConnectionStrings:workflow", db.WorkflowAppConnectionString);
-            builder.UseSetting("ConnectionStrings:account", db.AccountAppConnectionString);
-            builder.UseSetting("ConnectionStrings:policy", db.PolicyAppConnectionString);
-            builder.UseSetting("ConnectionStrings:request", db.RequestAppConnectionString);
-            builder.UseSetting("ConnectionStrings:provisioning", db.ProvisioningAppConnectionString);
-            builder.UseSetting("ConnectionStrings:lifecycle", db.LifecycleReaderConnectionString);
-            builder.UseSetting("ConnectionStrings:audit", db.AuditAppConnectionString);
+            // DL-124: secrets and database passwords reach the API as secret files, as in a deployment.
+            _secrets.Add($"{IAM.Modules.Audit.Infrastructure.AuditKeyring.Section}:Keys:{TestAudit.KeyId}", Convert.ToBase64String(TestAudit.Key));
+            builder.UseSetting("Secrets:Directory", _secrets.Directory);
+            builder.UseSetting("ConnectionStrings:identity", _secrets.Connection("identity", db.IdentityAppConnectionString));
+            builder.UseSetting("ConnectionStrings:configuration", _secrets.Connection("configuration", db.AdministrationAppConnectionString));
+            builder.UseSetting("ConnectionStrings:catalog", _secrets.Connection("catalog", db.CatalogAppConnectionString));
+            builder.UseSetting("ConnectionStrings:organization", _secrets.Connection("organization", db.OrganizationAppConnectionString));
+            builder.UseSetting("ConnectionStrings:workflow", _secrets.Connection("workflow", db.WorkflowAppConnectionString));
+            builder.UseSetting("ConnectionStrings:account", _secrets.Connection("account", db.AccountAppConnectionString));
+            builder.UseSetting("ConnectionStrings:policy", _secrets.Connection("policy", db.PolicyAppConnectionString));
+            builder.UseSetting("ConnectionStrings:request", _secrets.Connection("request", db.RequestAppConnectionString));
+            builder.UseSetting("ConnectionStrings:provisioning", _secrets.Connection("provisioning", db.ProvisioningAppConnectionString));
+            builder.UseSetting("ConnectionStrings:lifecycle", _secrets.Connection("lifecycle", db.LifecycleReaderConnectionString));
+            builder.UseSetting("ConnectionStrings:audit", _secrets.Connection("audit", db.AuditAppConnectionString));
             builder.UseSetting(IamRateLimits.AdministrationWritesPerMinuteKey, writesPerMinute.ToString(CultureInfo.InvariantCulture));
             builder.ConfigureTestServices(services =>
                 services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
@@ -361,6 +365,7 @@ internal sealed class ApiParityHost : IDisposable
     {
         _factory.Dispose();
         _rsa.Dispose();
+        _secrets.Dispose();
     }
 
     private string Token(string subject)

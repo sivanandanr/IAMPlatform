@@ -28,6 +28,24 @@ public sealed class ApiPersistenceStartupTests
         Flatten(ex).ShouldContain(e => e is InvalidOperationException && e.Message.Contains("ConnectionStrings:identity", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void ApiRefusesASecretFromTheCommandLineOutsideDevelopment()
+    {
+        // DL-124: the test host hands settings over as command-line arguments; a secret must come from the secret files instead.
+        using var host = new ApiTestHost(settings: new Dictionary<string, string> { ["DatabasePasswords:identity"] = "from-the-command-line" });
+        var refused = Flatten(Should.Throw<Exception>(() => host.CreateClient())).OfType<InvalidOperationException>().First(e => e.Message.Contains("secret files", StringComparison.Ordinal));
+        refused.Message.ShouldContain("DatabasePasswords:identity");
+        refused.Message.ShouldNotContain("from-the-command-line");
+    }
+
+    [Fact]
+    public void ApiRefusesAConnectionStringCarryingAPasswordOutsideDevelopment()
+    {
+        using var host = new ApiTestHost(identityConnectionString: "Host=db;Database=iam;Username=iam_identity;Password=inline-secret");
+        var refused = Flatten(Should.Throw<Exception>(() => host.CreateClient())).OfType<InvalidOperationException>().First(e => e.Message.Contains("DatabasePasswords__identity", StringComparison.Ordinal));
+        refused.Message.ShouldNotContain("inline-secret");
+    }
+
     [Theory]
     [InlineData("SqlServer")]
     [InlineData("PostgreSql")]

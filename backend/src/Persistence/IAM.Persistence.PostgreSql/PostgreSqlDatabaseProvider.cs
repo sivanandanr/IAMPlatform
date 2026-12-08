@@ -1,5 +1,6 @@
 using IAM.BuildingBlocks.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace IAM.Persistence.PostgreSql;
 
@@ -49,5 +50,28 @@ public sealed class PostgreSqlDatabaseProvider : IIamDatabaseProvider
         }
 
         return false;
+    }
+
+    public string WithPassword(string connectionString, string password)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentException.ThrowIfNullOrEmpty(password);
+        NpgsqlConnectionStringBuilder builder;
+        try
+        {
+            builder = new NpgsqlConnectionStringBuilder(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            throw new InvalidOperationException("A connection string could not be read.");
+        }
+
+        if (!string.IsNullOrEmpty(builder.Password))
+        {
+            throw new InvalidOperationException("A connection string carries a password and a password setting is given too; give the password once, in the secret file.");
+        }
+
+        builder.Password = password;
+        return builder.ConnectionString;
     }
 }

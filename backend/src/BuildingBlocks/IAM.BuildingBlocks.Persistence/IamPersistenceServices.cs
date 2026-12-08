@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace IAM.BuildingBlocks.Persistence;
@@ -25,6 +26,33 @@ public interface IIamDatabaseProvider
     /// serialization failure or 40P01 deadlock). Nothing was committed; the caller may report a conflict.
     /// </summary>
     bool IsConcurrencyFailure(Exception exception);
+
+    /// <summary>
+    /// Sets <paramref name="password"/> as the login's password in <paramref name="connectionString"/> with the driver's own builder, never
+    /// by joining text (DL-124). Throws, without echoing either value, if the connection string already carries a password or can't be read.
+    /// </summary>
+    string WithPassword(string connectionString, string password);
+}
+
+/// <summary>
+/// Connection strings from <c>ConnectionStrings:&lt;schema&gt;</c>, with the login's password from <c>DatabasePasswords:&lt;schema&gt;</c>
+/// (a secret file outside Development, DL-124) set by the driver's builder. Without a password setting the connection string is used as
+/// it is (Development and tests, or a login that needs no password). Anything missing stops startup.
+/// </summary>
+public sealed class SecretConnectionStrings(IConfiguration configuration, IIamDatabaseProvider provider) : IIamConnectionStrings
+{
+    public string ForSchema(string schema)
+    {
+        var value = configuration.GetConnectionString(schema);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new InvalidOperationException(
+                $"ConnectionStrings:{schema} is not configured. Each module schema needs its own least-privilege login (ADR-0017).");
+        }
+
+        var password = configuration[$"DatabasePasswords:{schema}"];
+        return string.IsNullOrEmpty(password) ? value : provider.WithPassword(value, password);
+    }
 }
 
 /// <summary>Supplies the connection string for a module schema. Each module connects with its own least-privilege login.</summary>

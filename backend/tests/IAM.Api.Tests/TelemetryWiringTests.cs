@@ -62,7 +62,8 @@ public sealed class TelemetryWiringTests
             new KeyValuePair<string, object?>("http.request.method", "GET"),
             new KeyValuePair<string, object?>("server.address", "idp.internal"),
             new KeyValuePair<string, object?>("network.peer.address", "10.0.0.7"));
-        metrics.ForceFlush(5_000); // false overall: the OTLP reader can't reach its collector; the in-memory reader still collects
+        // False overall (the OTLP reader cannot reach its collector); a long budget so the in-memory reader still collects under load.
+        metrics.ForceFlush(30_000);
 
         var keys = new List<string>();
         foreach (var metric in exported.Where(m => m.MeterName == "telemetry-test-wiring"))

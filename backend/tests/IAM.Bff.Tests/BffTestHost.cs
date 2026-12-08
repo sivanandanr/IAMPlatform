@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using IAM.Bff.Authentication;
 using IAM.Bff.Sessions;
+using IAM.TestSupport;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -30,13 +31,25 @@ internal sealed class BffTestHost : IDisposable
 
     private readonly WebApplicationFactory<Program> _factory;
 
-    public BffTestHost(string environment = "Testing", string authority = Issuer, string? clientSecret = "test-only-not-a-secret", bool requireHttpsMetadata = true)
+    private readonly TestSecretFiles _secrets = new();
+
+    public BffTestHost(string environment = "Testing", string authority = Issuer, string? clientSecret = "test-only-not-a-secret", bool requireHttpsMetadata = true, IReadOnlyDictionary<string, string>? settings = null)
     {
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(environment);
             builder.UseSetting("Oidc:Authority", authority);
-            builder.UseSetting("Oidc:ClientSecret", clientSecret ?? string.Empty);
+            // DL-124: the client secret reaches the BFF as a secret file, as in a deployment.
+            if (!string.IsNullOrEmpty(clientSecret))
+            {
+                _secrets.Add("Oidc:ClientSecret", clientSecret);
+            }
+
+            builder.UseSetting("Secrets:Directory", _secrets.Directory);
+            foreach (var (key, value) in settings ?? new Dictionary<string, string>())
+            {
+                builder.UseSetting(key, value);
+            }
             builder.UseSetting("Oidc:RequireHttpsMetadata", requireHttpsMetadata ? "true" : "false");
             builder.UseSetting("ReverseProxy:Clusters:iam-api:Destinations:test:Address", "http://backend.test/");
             builder.ConfigureTestServices(services =>
@@ -84,7 +97,11 @@ internal sealed class BffTestHost : IDisposable
         return await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
     }
 
-    public void Dispose() => _factory.Dispose();
+    public void Dispose()
+    {
+        _factory.Dispose();
+        _secrets.Dispose();
+    }
 
     private sealed class TestSignInStartupFilter : IStartupFilter
     {
