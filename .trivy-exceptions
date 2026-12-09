@@ -1,0 +1,10 @@
+# Trivy scan-gate exceptions (DL-125, ADR-0032, R-049). Read only by the CI "Scan gate" step (--ignorefile); the report-only step
+# still lists every finding. Each entry: one finding, a reason, a reference, an owner decision and an expiry date (exp:), after which
+# Trivy fails the gate again. Adding or extending an entry changes a security gate: it needs Security Architect approval.
+# Never ignore a whole package, severity or path.
+
+# CVE-2026-136270, HIGH, libc6 2.39-0ubuntu8.12 in mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled (fixed in 2.39-0ubuntu8.13).
+# Published 2026-12-08; Microsoft had not yet published a rebuilt image on 2026-12-09. Exploitation needs a setuid program and
+# control of its environment: the images contain no setuid or setgid file (checked 2026-12-09) and run with no-new-privileges.
+# Owner decision 2026-12-09 (expiring exception); pending Security Architect sign-off. Remove when the base image is updated.
+CVE-2026-136270 exp:2026-12-23
