@@ -1,7 +1,7 @@
 using IAM.BuildingBlocks.Messaging.RabbitMq;
 using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Persistence;
-using IAM.BuildingBlocks.Security.Secrets;
+using IAM.BuildingBlocks.Security.SecretDelivery;
 using IAM.Modules.Notification.Infrastructure;
 using IAM.Modules.Notification.Infrastructure.Approvals;
 using IAM.Persistence.PostgreSql;

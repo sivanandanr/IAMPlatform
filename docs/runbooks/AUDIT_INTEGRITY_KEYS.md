@@ -44,11 +44,11 @@ $key = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::
 foreach ($p in "backend/src/Host/IAM.Api", "backend/src/Workers/IAM.Workers.Lifecycle", "backend/src/Workers/IAM.Workers.Provisioning", "backend/src/Workers/IAM.Workers.Workflow") { dotnet user-secrets set "Audit:Integrity:Keys:local-1" $key --project $p; dotnet user-secrets set "Audit:Integrity:ActiveKeyId" "local-1" --project $p }
 ```
 
-The access bootstrap tool reads only environment variables. Set `Audit__Integrity__ActiveKeyId` and `Audit__Integrity__Keys__local-1` in the shell that runs it, and clear them afterwards, as with its connection string (`ACCESS_CONTROL_BOOTSTRAP.md`).
+The access bootstrap tool reads the key from its secret files like the hosts (DL-124(j)): write `Audit__Integrity__Keys__<id>` into its private secret folder and set `Audit__Integrity__ActiveKeyId`, as in `ACCESS_CONTROL_BOOTSTRAP.md` step 2. Outside Development a key in an environment variable stops it.
 
 ## Rotation
-1. Add the new key to every host, keeping the old one, and restart them all.
-2. Change `ActiveKeyId` to the new key on every host, and restart them.
+1. Add the new key file `Audit__Integrity__Keys__<new id>` to every host's secret set, keeping the old one, and replace every host (on Kubernetes a rollout restart, not a container restart: `SECRET_FILES_OPERATIONS.md`).
+2. Only when every host holds the new key, change `ActiveKeyId` to it on every host, and replace them again.
 3. Keep the old key for as long as rows it signed must still count as evidence. In Phase 0 that means for as long as the approvals, links and undo records they back are in use.
 
 When a key is removed, every row it signed stops being evidence. Links and approvals backed by those rows are then refused: the system fails closed, nothing is granted. Do not remove a key until retention and the evidence it backs allow it. Retention is OPEN-002 (DL-023).

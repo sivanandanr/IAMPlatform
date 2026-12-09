@@ -32,12 +32,19 @@ public interface IIamDatabaseProvider
     /// by joining text (DL-124). Throws, without echoing either value, if the connection string already carries a password or can't be read.
     /// </summary>
     string WithPassword(string connectionString, string password);
+
+    /// <summary>
+    /// The login <paramref name="connectionString"/> connects as, read by the driver's own builder (DL-124(k)): with duplicate or synonym
+    /// keywords the driver's choice wins, not a generic parser's. Empty when it names none; throws, without echoing it, if it can't be read.
+    /// </summary>
+    string LoginOf(string connectionString);
 }
 
 /// <summary>
 /// Connection strings from <c>ConnectionStrings:&lt;schema&gt;</c>, with the login's password from <c>DatabasePasswords:&lt;schema&gt;</c>
 /// (a secret file outside Development, DL-124) set by the driver's builder. Without a password setting the connection string is used as
-/// it is (Development and tests, or a login that needs no password). Anything missing stops startup.
+/// it is: Development and tests, or Integrated Security. Outside Development a connection string with neither a password file nor Integrated
+/// Security already stopped the host at startup (<c>SecretSourceGuard</c>, DL-124(k)), so no driver falls back to an environment variable.
 /// </summary>
 public sealed class SecretConnectionStrings(IConfiguration configuration, IIamDatabaseProvider provider) : IIamConnectionStrings
 {

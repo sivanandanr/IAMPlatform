@@ -30,6 +30,9 @@ public sealed class ApiTestHost : IDisposable
     /// <summary>Placeholder connection string; the API never opens it in these tests.</summary>
     public const string UnusedConnectionString = "Host=unused.invalid;Database=iam";
 
+    private static readonly string[] Schemas =
+        ["identity", "configuration", "catalog", "organization", "account", "policy", "request", "provisioning", "workflow", "lifecycle", "audit"];
+
     public ApiTestHost(
         string environment = "Testing",
         string authority = Issuer,
@@ -53,17 +56,26 @@ public sealed class ApiTestHost : IDisposable
             // DL-124: secrets reach the host as secret files, as in a deployment.
             _secrets.Add("Audit:Integrity:Keys:api-test-1", Convert.ToBase64String([.. Enumerable.Range(1, 32).Select(i => (byte)i)]));
             builder.UseSetting("Secrets:Directory", _secrets.Directory);
-            builder.UseSetting("ConnectionStrings:identity", identityConnectionString);
-            builder.UseSetting("ConnectionStrings:configuration", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:catalog", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:organization", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:account", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:policy", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:request", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:provisioning", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:workflow", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:lifecycle", UnusedConnectionString);
-            builder.UseSetting("ConnectionStrings:audit", UnusedConnectionString);
+
+            // DL-124(k): outside Development every connection string needs its password file. Made up; nothing is opened with it.
+            foreach (var schema in Schemas)
+            {
+                _secrets.Add($"DatabasePasswords:{schema}", "unused-test-password");
+            }
+
+            // The SQL Server driver can't read a PostgreSQL-style placeholder, and the password is now joined by the driver.
+            var unused = databaseProvider == "SqlServer" ? "Server=unused.invalid;Database=iam" : UnusedConnectionString;
+            builder.UseSetting("ConnectionStrings:identity", identityConnectionString == UnusedConnectionString ? unused : identityConnectionString);
+            builder.UseSetting("ConnectionStrings:configuration", unused);
+            builder.UseSetting("ConnectionStrings:catalog", unused);
+            builder.UseSetting("ConnectionStrings:organization", unused);
+            builder.UseSetting("ConnectionStrings:account", unused);
+            builder.UseSetting("ConnectionStrings:policy", unused);
+            builder.UseSetting("ConnectionStrings:request", unused);
+            builder.UseSetting("ConnectionStrings:provisioning", unused);
+            builder.UseSetting("ConnectionStrings:workflow", unused);
+            builder.UseSetting("ConnectionStrings:lifecycle", unused);
+            builder.UseSetting("ConnectionStrings:audit", unused);
             foreach (var (key, value) in settings ?? new Dictionary<string, string>())
             {
                 builder.UseSetting(key, value);

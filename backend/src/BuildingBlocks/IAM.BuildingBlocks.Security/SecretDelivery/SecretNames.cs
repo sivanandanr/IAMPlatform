@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace IAM.BuildingBlocks.Security.Secrets;
+namespace IAM.BuildingBlocks.Security.SecretDelivery;
 
 /// <summary>
 /// The settings that are secrets (DL-124): they reach a host only from its secret files (or from code, in tests), never from

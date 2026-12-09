@@ -4,4 +4,9 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- DL-124(k): tests inject process variables and the later-violation action instead of touching the real process. -->
+    <InternalsVisibleTo Include="IAM.Api.Tests" />
+    <InternalsVisibleTo Include="IAM.Persistence.Tests" />
+  </ItemGroup>
 </Project>

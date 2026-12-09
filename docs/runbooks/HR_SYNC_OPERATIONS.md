@@ -52,7 +52,7 @@ A file that can't be read at all (`MockHrMissing`, `MockHrLink`, `MockHrTooLarge
 
 ## Keys (DL-113)
 The content hash is HMAC-SHA256 under an HR hash key, stored with the key id, so a reader of the event log, Identity's answers or the audit trail can't confirm a guess at what HR sent.
-- **Rotate:** add a new key, make it `ActiveKeyId`, keep the old one. New events use the new key; stored events are still checked with the key they were stored under.
+- **Rotate (two steps, DL-124(k)):** (1) add the new key file `Lifecycle__HrHash__Keys__<new id>` beside the old one and replace every Lifecycle worker; (2) only when every worker holds it, make it `ActiveKeyId` and replace them again. Never add and activate in one step: with more than one worker, a worker still without the new key can't check an event stored under it and holds that person's later events. New events use the new key; stored events are still checked with the key they were stored under. On Kubernetes "replace" means a rollout restart (`SECRET_FILES_OPERATIONS.md`).
 - **Retire a key** only when no event stored under it is still `Received` and no anonymised employee's marker uses it. An event whose key is gone is never matched: the pass counts `HrHashKeyUnavailableException` and holds that person's later events. Restore the key to clear it.
 - Rows from before DL-113 have no key id and are never matched (development and test databases only).
 

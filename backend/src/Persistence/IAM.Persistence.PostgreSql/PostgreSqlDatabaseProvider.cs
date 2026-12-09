@@ -56,16 +56,7 @@ public sealed class PostgreSqlDatabaseProvider : IIamDatabaseProvider
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrEmpty(password);
-        NpgsqlConnectionStringBuilder builder;
-        try
-        {
-            builder = new NpgsqlConnectionStringBuilder(connectionString);
-        }
-        catch (ArgumentException)
-        {
-            throw new InvalidOperationException("A connection string could not be read.");
-        }
-
+        var builder = Parse(connectionString);
         if (!string.IsNullOrEmpty(builder.Password))
         {
             throw new InvalidOperationException("A connection string carries a password and a password setting is given too; give the password once, in the secret file.");
@@ -73,5 +64,25 @@ public sealed class PostgreSqlDatabaseProvider : IIamDatabaseProvider
 
         builder.Password = password;
         return builder.ConnectionString;
+    }
+
+    public string LoginOf(string connectionString)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        return Parse(connectionString).Username ?? string.Empty;
+    }
+
+    // DL-124(k): the driver's own parser, so a check reads the login and password the driver will use. Whatever it throws on a malformed
+    // string, the message never carries the string.
+    private static NpgsqlConnectionStringBuilder Parse(string connectionString)
+    {
+        try
+        {
+            return new NpgsqlConnectionStringBuilder(connectionString);
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidCastException or KeyNotFoundException or OverflowException or NotSupportedException)
+        {
+            throw new InvalidOperationException("A connection string could not be read.");
+        }
     }
 }

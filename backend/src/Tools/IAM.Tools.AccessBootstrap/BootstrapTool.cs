@@ -148,7 +148,20 @@ internal static class BootstrapTool
             return Failed;
         }
 
-        if (!LoginOf(connectionString).StartsWith(RequiredLoginPrefix, StringComparison.Ordinal))
+        // DL-124(k): the login is read by the driver's own parser, so duplicate or synonym keywords (User ID=iam_bootstrap;UID=iam_api)
+        // resolve to the login the driver will really use.
+        string login;
+        try
+        {
+            login = provider.LoginOf(connectionString);
+        }
+        catch (InvalidOperationException ex)
+        {
+            await output.WriteLineAsync(ex.Message).ConfigureAwait(false);
+            return Failed;
+        }
+
+        if (!login.StartsWith(RequiredLoginPrefix, StringComparison.Ordinal))
         {
             await output.WriteLineAsync($"Refusing to run with this login: use the dedicated {RequiredLoginPrefix} login from grant-access-bootstrap.sql, never the API's own.").ConfigureAwait(false);
             return Failed;
@@ -189,21 +202,6 @@ internal static class BootstrapTool
 
         await output.WriteLineAsync($"Refused: {result.RefusalCode ?? result.Failure.ToString()}. Nothing was changed.").ConfigureAwait(false);
         return result.RefusalCode is null ? Failed : Refused;
-    }
-
-    /// <summary>The login named in the connection string (SQL Server "User ID", PostgreSQL "Username"), or empty.</summary>
-    internal static string LoginOf(string connectionString)
-    {
-        var builder = new DbConnectionStringBuilder { ConnectionString = connectionString };
-        foreach (var key in new[] { "User ID", "UID", "User", "Username", "User Name" })
-        {
-            if (builder.TryGetValue(key, out var value) && value is string login && login.Length > 0)
-            {
-                return login;
-            }
-        }
-
-        return string.Empty;
     }
 
     private sealed class SingleSchemaConnectionStrings(string schema, string connectionString) : IIamConnectionStrings
