@@ -72,6 +72,31 @@ public sealed class PostgreSqlDatabaseProvider : IIamDatabaseProvider
         return Parse(connectionString).Username ?? string.Empty;
     }
 
+    public IReadOnlyList<string> HostsOf(string connectionString)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        var hosts = Parse(connectionString).Host;
+        if (string.IsNullOrWhiteSpace(hosts))
+        {
+            return [];
+        }
+
+        // Npgsql takes a list (h1:5432,h2); an IPv6 address is written in brackets ([::1]:5432).
+        return [.. hosts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(HostPart)];
+    }
+
+    private static string HostPart(string entry)
+    {
+        if (entry.StartsWith('['))
+        {
+            var close = entry.IndexOf(']', StringComparison.Ordinal);
+            return close > 0 ? entry[1..close] : entry;
+        }
+
+        var colon = entry.LastIndexOf(':');
+        return colon > 0 && entry.IndexOf(':', StringComparison.Ordinal) == colon ? entry[..colon] : entry;
+    }
+
     // DL-124(k): the driver's own parser, so a check reads the login and password the driver will use. Whatever it throws on a malformed
     // string, the message never carries the string.
     private static NpgsqlConnectionStringBuilder Parse(string connectionString)

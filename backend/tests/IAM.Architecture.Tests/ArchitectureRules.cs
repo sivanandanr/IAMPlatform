@@ -5,7 +5,7 @@ namespace IAM.Architecture.Tests;
 /// Each check returns human-readable violations; an empty list means the rule holds.
 /// The rules are pure functions so they can be tested with deliberately bad inputs.
 /// </summary>
-public static class ArchitectureRules
+public static partial class ArchitectureRules
 {
     /// <summary>Approved module list (ADR-0011, accepted 2026-11-07).</summary>
     public static readonly IReadOnlySet<string> ApprovedModules = new HashSet<string>(StringComparer.Ordinal)
@@ -203,6 +203,27 @@ public static class ArchitectureRules
 
         return violations;
     }
+
+    /// <summary>
+    /// ADR-0001 amendment (DL-126): a tool references modules only through their Endpoints projects, and may call the public application
+    /// services those register (as the access bootstrap and local seed tools do), never a module's Domain or Infrastructure types.
+    /// </summary>
+    public static IReadOnlyList<string> CheckToolSources(IEnumerable<(string Path, string Text)> files)
+    {
+        var violations = new List<string>();
+        foreach (var (path, text) in files)
+        {
+            foreach (System.Text.RegularExpressions.Match match in ToolInternals().Matches(text))
+            {
+                violations.Add($"{path}: {match.Value}: a tool uses a module's application services and contracts, never its Domain or Infrastructure (ADR-0001, DL-126).");
+            }
+        }
+
+        return violations;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\bIAM\.Modules\.\w+\.(Domain|Infrastructure)\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex ToolInternals();
 
     public static IReadOnlyList<string> CheckHostsWorkersConnectors(IReadOnlyList<ProjectInfo> projects)
     {

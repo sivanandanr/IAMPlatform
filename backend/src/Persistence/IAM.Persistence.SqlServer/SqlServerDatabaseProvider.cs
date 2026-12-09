@@ -72,6 +72,26 @@ public sealed class SqlServerDatabaseProvider : IIamDatabaseProvider
         return Parse(connectionString).UserID ?? string.Empty;
     }
 
+    public IReadOnlyList<string> HostsOf(string connectionString)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        var source = Parse(connectionString).DataSource?.Trim() ?? string.Empty;
+        if (source.Length == 0)
+        {
+            return [];
+        }
+
+        // tcp:host\instance,port: the protocol prefix, the instance name and the port aren't part of the host.
+        var colon = source.IndexOf(':', StringComparison.Ordinal);
+        if (colon > 0 && source[..colon] is "tcp" or "np" or "lpc" or "admin")
+        {
+            source = source[(colon + 1)..];
+        }
+
+        var end = source.IndexOfAny([',', '\\']);
+        return [(end < 0 ? source : source[..end]).Trim()];
+    }
+
     // DL-124(k): the driver's own parser, so a check reads the login and password the driver will use. Whatever it throws on a malformed
     // string, the message never carries the string.
     private static SqlConnectionStringBuilder Parse(string connectionString)

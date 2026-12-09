@@ -38,6 +38,12 @@ public interface IIamDatabaseProvider
     /// keywords the driver's choice wins, not a generic parser's. Empty when it names none; throws, without echoing it, if it can't be read.
     /// </summary>
     string LoginOf(string connectionString);
+
+    /// <summary>
+    /// The server host names <paramref name="connectionString"/> connects to, read by the driver's own builder, without ports, protocol
+    /// prefixes or instance names (DL-126). Empty when it names none; throws, without echoing it, if it can't be read.
+    /// </summary>
+    IReadOnlyList<string> HostsOf(string connectionString);
 }
 
 /// <summary>
