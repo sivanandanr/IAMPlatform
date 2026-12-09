@@ -30,23 +30,21 @@ The tool refuses any login that doesn't start with `iam_bootstrap`, so it can't 
 ## 2. Run it (operator)
 Secrets come from secret files (DL-124(j), ADR-0031), never the environment, the command line or shell history. The connection string in the environment holds server, database and login only; a password in it stops the tool. Unless `DOTNET_ENVIRONMENT` is `Development`, a password or audit key from an environment variable stops it too.
 ```bash
-umask 077
-secrets="$(mktemp -d)"                       # private to you; never a shared or synced folder
-read -rs pw && printf '%s' "$pw" > "$secrets/DatabasePasswords__bootstrap" && unset pw
-read -rs key && printf '%s' "$key" > "$secrets/Audit__Integrity__Keys__<active key id>" && unset key
-export IAM_DB_PROVIDER=PostgreSql            # or SqlServer
-export ConnectionStrings__bootstrap='Host=<server>;Database=<database>;Username=iam_bootstrap_<run>'   # no password
-export Audit__Integrity__ActiveKeyId='<active key id>'
-export Secrets__Directory="$secrets"
-dotnet run --project backend/src/Tools/IAM.Tools.AccessBootstrap -- \
-  --administrator '<sub of the first IAM Administrator>' \
-  --manager '<sub of the first IAM Manager>' \
-  --operator '<your short name, a-z 0-9 . - _>' \
-  --approval '<ticket reference>' \
-  --confirm
-rm -rf -- "$secrets"; unset Secrets__Directory ConnectionStrings__bootstrap
+(                                            # a subshell: the trap removes the folder however the run ends, Ctrl+C included
+  set -eu
+  umask 077
+  secrets="$(mktemp -d -p "${XDG_RUNTIME_DIR:-/dev/shm}")"   # in memory and private to you; never a shared, synced or on-disk folder
+  trap 'rm -rf -- "$secrets"' EXIT
+  read -rs pw && printf '%s' "$pw" > "$secrets/DatabasePasswords__bootstrap" && unset pw
+  read -rs key && printf '%s' "$key" > "$secrets/Audit__Integrity__Keys__<active key id>" && unset key
+  export IAM_DB_PROVIDER=PostgreSql          # or SqlServer
+  export ConnectionStrings__bootstrap='Host=<server>;Database=<database>;Username=iam_bootstrap_<run>'   # no password
+  export Audit__Integrity__ActiveKeyId='<active key id>'
+  export Secrets__Directory="$secrets"
+  dotnet run --project backend/src/Tools/IAM.Tools.AccessBootstrap --     --administrator '<sub of the first IAM Administrator>'     --manager '<sub of the first IAM Manager>'     --operator '<your short name, a-z 0-9 . - _>'     --approval '<ticket reference>'     --confirm
+)
 ```
-Only the two secret names above may be in the folder; any other file stops the tool. The audit key is the deployment's current audit key (`AUDIT_INTEGRITY_KEYS.md`); the bootstrap's audit row is signed with it.
+Only the two secret names above may be in the folder; any other file stops the tool. `PGPASSWORD`, `PGPASSFILE` and the `AZURE_*` credential variables must be unset in that shell, or the tool stops (DL-124(k)). The audit key is the deployment's current audit key (`AUDIT_INTEGRITY_KEYS.md`); the bootstrap's audit row is signed with it.
 Exit codes: `0` done; `2` refused (for example `AlreadyBootstrapped`, `SameBootstrapPerson`, `InvalidSubject`); `1` anything else (arguments, configuration, the wrong login, database). Output names a refusal code or an exception type only. Ctrl+C cancels; check the audit log before running again.
 
 ## 3. Confirm (second person)

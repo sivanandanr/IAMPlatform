@@ -1,7 +1,7 @@
 using IAM.Api;
 using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Security;
-using IAM.BuildingBlocks.Security.Secrets;
+using IAM.BuildingBlocks.Security.SecretDelivery;
 using IAM.Modules.Account.Endpoints;
 using IAM.Modules.Administration.Endpoints;
 using IAM.Modules.Audit.Endpoints;

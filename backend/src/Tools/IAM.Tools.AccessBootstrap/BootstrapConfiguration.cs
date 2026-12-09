@@ -1,4 +1,4 @@
-using IAM.BuildingBlocks.Security.Secrets;
+using IAM.BuildingBlocks.Security.SecretDelivery;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;

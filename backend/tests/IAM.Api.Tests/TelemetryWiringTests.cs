@@ -20,9 +20,15 @@ namespace IAM.Api.Tests;
 /// <summary>
 /// DL-123(l): the controls hold as <see cref="TelemetryRegistration.AddIamTelemetry"/> wires them, on the batch export path production
 /// uses, not only when each piece is called on its own.
-/// </summary>
+/// <remarks>
+/// Runs alone: an ASP.NET Core server span is seen by every tracer listening in the process, so another test's host running at the same time
+/// would add its spans to these assertions (seen in CI on PR 88).
+/// </remarks>
+[Collection(TelemetryWiringTests.Alone)]
 public sealed class TelemetryWiringTests
 {
+    public const string Alone = "Process-wide telemetry listeners";
+
     private const string UnreachableCollector = "http://127.0.0.1:9";
 
     [Fact]
@@ -207,3 +213,7 @@ public sealed class TelemetryWiringTests
         }
     }
 }
+
+/// <summary>Tests that listen to process-wide activity sources run with no other test alongside.</summary>
+[CollectionDefinition(TelemetryWiringTests.Alone, DisableParallelization = true)]
+public sealed class TelemetryWiringGroup;

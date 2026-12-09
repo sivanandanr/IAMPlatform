@@ -1,5 +1,5 @@
 using IAM.BuildingBlocks.Persistence;
-using IAM.BuildingBlocks.Security.Secrets;
+using IAM.BuildingBlocks.Security.SecretDelivery;
 using IAM.Persistence.PostgreSql;
 using IAM.Persistence.SqlServer;
 using IAM.TestSupport;
@@ -183,9 +183,12 @@ public sealed class SecretFilesTests : IDisposable
     }
 
     [Fact]
-    public void AConnectionStringWithoutAPasswordIsOrdinaryConfiguration() =>
+    public void AConnectionStringWithoutAPasswordIsOrdinaryConfigurationWhenItsPasswordFileIsThere()
+    {
+        _files.Add("DatabasePasswords:audit", Value);
         Build(Environments.Production, b => b.AddCommandLine(["--ConnectionStrings:audit=Host=db;Database=iam;Username=iam_audit"]))
             .GetConnectionString("audit").ShouldNotBeNull();
+    }
 
     [Fact]
     public void ASecretFromAChainedConfigurationIsJudgedByItsRealSource()

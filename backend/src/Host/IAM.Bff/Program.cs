@@ -4,7 +4,7 @@ using IAM.Bff.Proxy;
 using IAM.Bff.Sessions;
 using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Security;
-using IAM.BuildingBlocks.Security.Secrets;
+using IAM.BuildingBlocks.Security.SecretDelivery;
 
 // S1-05 browser edge (ADR-0012 BFF, ADR-0013 separate BFF/YARP host). Browser -> IAM.Bff (cookie session)
 // -> IAM.Api (bearer token, private network). Sprint 1 limits: in-memory sessions (single instance, lost on

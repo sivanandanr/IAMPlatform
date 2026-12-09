@@ -2,7 +2,7 @@ using IAM.BuildingBlocks.Messaging.RabbitMq;
 using IAM.BuildingBlocks.Observability;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
-using IAM.BuildingBlocks.Security.Secrets;
+using IAM.BuildingBlocks.Security.SecretDelivery;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Catalog.Infrastructure;
 using IAM.Modules.Identity.Infrastructure;
