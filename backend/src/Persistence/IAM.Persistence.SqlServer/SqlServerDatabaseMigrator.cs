@@ -119,7 +119,11 @@ public sealed class SqlServerDatabaseMigrator : IIamDatabaseMigrator
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(login);
         // Encrypt = true is what CodeQL's cs/insecure-sql-connection looks for; a caller's stricter Strict setting is kept, never weakened.
-        var strict = new SqlConnectionStringBuilder(connectionString).Encrypt == SqlConnectionEncryptOption.Strict;
+        // Read the caller's setting without building a second SQL connection string (CodeQL counts that as an unencrypted connection).
+        var original = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+        var strict = original.TryGetValue("Encrypt", out var value)
+            && SqlConnectionEncryptOption.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture), out var parsed)
+            && parsed == SqlConnectionEncryptOption.Strict;
         var builder = new SqlConnectionStringBuilder(connectionString) { UserID = login, Encrypt = true };
         if (strict)
         {
