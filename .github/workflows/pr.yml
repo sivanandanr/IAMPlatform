@@ -272,7 +272,8 @@ jobs:
           ls -l "$RUNNER_TEMP/sbom"
 
       - name: Scan gate (HIGH and CRITICAL with a fix; secrets)
-        # Findings with no fixed version are listed by the next step and tracked as a risk (R-049), not gated.
+        # Findings with no fixed version are listed by the next step and tracked as a risk (R-049), not gated. The only exceptions are
+        # the reviewed, expiring entries in .trivy-exceptions (read here only, so the next step still lists them).
         env:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
         run: |
@@ -281,7 +282,7 @@ jobs:
           for name in $IMAGES; do
             echo "::group::iam/${name}:ci"
             "$RUNNER_TEMP/trivy/trivy" image --quiet --no-progress --scanners vuln,secret --severity HIGH,CRITICAL \
-              --ignore-unfixed --exit-code 1 "iam/${name}:ci" || status=1
+              --ignore-unfixed --ignorefile .trivy-exceptions --exit-code 1 "iam/${name}:ci" || status=1
             echo "::endgroup::"
           done
           exit "$status"

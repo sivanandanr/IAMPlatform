@@ -175,5 +175,5 @@ One row per decision. "Approved with conditions" lists the conditions; "Sent bac
 | Stage 10 slices 6 to 10 migrations | Database Architect / DBA lead | | | | |
 | DL-123, DL-123(k) and DL-123(l) (OpenTelemetry), R-046 trace-header closure | Security Architect + DevOps lead | | | | |
 | DL-124 and ADR-0031 (secret files) with the DL-124(k) review fixes, R-047, R-048, and an exception to SECURITY_BASELINE §5 (no vault in Phase 0) | Security Architect + DevOps lead | | | | |
-| DL-125 and ADR-0032 (container images, CI SBOM and scan gate), R-049 | DevOps lead + Security Architect | | | | |
+| DL-125 and ADR-0032 (container images, CI SBOM and scan gate), R-049, the `.trivy-exceptions` entry for CVE-2026-136270 (expires 2026-12-23) | DevOps lead + Security Architect | | | | |
 | Open decisions in 2.7 | Business owners / BA | | | | |
