@@ -1589,6 +1589,21 @@
           "IAM.Persistence.SqlServer": "[1.0.0, )"
         }
       },
+      "iam.tools.localseed": {
+        "type": "Project",
+        "dependencies": {
+          "IAM.BuildingBlocks.Persistence": "[1.0.0, )",
+          "IAM.BuildingBlocks.Security": "[1.0.0, )",
+          "IAM.Modules.Administration.Endpoints": "[1.0.0, )",
+          "IAM.Modules.Audit.Endpoints": "[1.0.0, )",
+          "IAM.Modules.Catalog.Endpoints": "[1.0.0, )",
+          "IAM.Modules.Identity.Endpoints": "[1.0.0, )",
+          "IAM.Modules.Organization.Endpoints": "[1.0.0, )",
+          "IAM.Modules.Policy.Endpoints": "[1.0.0, )",
+          "IAM.Persistence.PostgreSql": "[1.0.0, )",
+          "IAM.Persistence.SqlServer": "[1.0.0, )"
+        }
+      },
       "iam.workers.lifecycle": {
         "type": "Project",
         "dependencies": {

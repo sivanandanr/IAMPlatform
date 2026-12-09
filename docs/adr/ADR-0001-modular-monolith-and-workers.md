@@ -29,6 +29,8 @@ API and workers are versioned and deployed independently but must be contract-co
 ## Tests / evidence
 Architecture tests (S1-02): no module references another module's non-Contracts assembly; Workers/Connectors do not reference Endpoints. Evidence: none yet.
 
+**Amendment, Proposed (DL-126, 2026-12-09; pending named architecture and security approval):** a tool (`IAM.Tools.*`) still references modules only through their Endpoints projects, and may call the public application services those projects register, as the access bootstrap tool already did and the local seed tool does. It never uses a module's Domain or Infrastructure types. Checked by `RepositoryArchitectureTests.ToolsUseNoModuleDomainOrInfrastructureTypes` (a source scan of `src/Tools`), with negative tests.
+
 ## Open questions and approvals
 - Module list (ADR-0011).
 - Approval by named architecture and security owners.

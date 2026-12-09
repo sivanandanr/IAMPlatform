@@ -31,6 +31,7 @@
     <ProjectReference Include="..\..\src\Workers\IAM.Workers.Provisioning\IAM.Workers.Provisioning.csproj" />
     <ProjectReference Include="..\..\src\Connectors\IAM.Connectors.ActiveDirectory.Mock\IAM.Connectors.ActiveDirectory.Mock.csproj" />
     <ProjectReference Include="..\..\src\Tools\IAM.Tools.AccessBootstrap\IAM.Tools.AccessBootstrap.csproj" />
+    <ProjectReference Include="..\..\src\Tools\IAM.Tools.LocalSeed\IAM.Tools.LocalSeed.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The reviewed bootstrap scripts themselves are what the parity tests execute. -->

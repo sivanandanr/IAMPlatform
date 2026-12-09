@@ -128,4 +128,18 @@ public sealed class ArchitectureRulesNegativeTests
     [Fact]
     public void ProjectMissingFromSolutionIsReported() =>
         ArchitectureRules.CheckSolutionMembership([Project("IAM.Modules.Identity.Domain")], []).ShouldNotBeEmpty();
+
+    [Theory]
+    [InlineData("using IAM.Modules.Catalog.Infrastructure.Persistence;")]
+    [InlineData("var model = IAM.Modules.Administration.Domain.Access.AccessModel.Defaults();")]
+    public void AToolUsingAModulesDomainOrInfrastructureIsReported(string text) =>
+        ArchitectureRules.CheckToolSources([("Tool.cs", text)]).ShouldNotBeEmpty();
+
+    [Theory]
+    [InlineData("using IAM.Modules.Catalog.Application.Entitlements;")]
+    [InlineData("using IAM.Modules.Policy.Contracts;")]
+    [InlineData("using IAM.Modules.Policy.Endpoints;")]
+    [InlineData("// IAM.Modules.DomainEvents is not a module layer")]
+    public void AToolUsingApplicationServicesContractsOrEndpointsIsAllowed(string text) =>
+        ArchitectureRules.CheckToolSources([("Tool.cs", text)]).ShouldBeEmpty();
 }

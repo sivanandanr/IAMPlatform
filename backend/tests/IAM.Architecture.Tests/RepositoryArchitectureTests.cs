@@ -33,6 +33,18 @@ public sealed class RepositoryArchitectureTests
         ArchitectureRules.CheckHostsWorkersConnectors(Projects).ShouldBeEmpty();
 
     [Fact]
+    public void ToolsUseNoModuleDomainOrInfrastructureTypes()
+    {
+        var files = Directory.EnumerateFiles(Path.Combine(RepositoryProjects.BackendRoot, "src", "Tools"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Select(f => (f, File.ReadAllText(f)))
+            .ToList();
+        files.Count.ShouldBeGreaterThan(0);
+        ArchitectureRules.CheckToolSources(files).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void EveryProjectIsInTheSolution() =>
         ArchitectureRules.CheckSolutionMembership(Projects, RepositoryProjects.SolutionProjectPaths()).ShouldBeEmpty();
 
