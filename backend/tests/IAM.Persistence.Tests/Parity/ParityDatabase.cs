@@ -15,6 +15,8 @@ using IAM.Modules.Policy.Infrastructure.Persistence;
 using IAM.Modules.Provisioning.Infrastructure.Persistence;
 using IAM.Modules.Request.Infrastructure.Persistence;
 using IAM.Modules.Workflow.Infrastructure.Persistence;
+using IAM.Persistence.PostgreSql;
+using IAM.Persistence.SqlServer;
 using IAM.Persistence.Tests.Probe;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -61,8 +63,8 @@ public sealed class ParityDatabase : IAsyncLifetime
     /// <summary>The API's read-only Lifecycle login (DL-116), granted by infra/db/*/grant-lifecycle-reader.sql.</summary>
     public const string LifecycleReaderLogin = "iam_app_lifecycle_reader";
 
-    private const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04@sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718";
-    private const string PostgreSqlImage = "postgres:17.11-alpine3.24@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac";
+    internal const string SqlServerImage = "mcr.microsoft.com/mssql/server:2022-CU27-GDR1-ubuntu-22.04@sha256:cf8f0ab2ebe61feec2eed2629061a07d247f791c2a8ddda74a4ac9f06a291718";
+    internal const string PostgreSqlImage = "postgres:17.11-alpine3.24@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac";
     private const string DatabaseName = "iam";
 
     private readonly string _migratorPassword = NewPassword();
@@ -203,193 +205,25 @@ public sealed class ParityDatabase : IAsyncLifetime
             _adminConnectionString = container.GetConnectionString();
         }
 
-        await BootstrapAsync(IdentityDbContext.SchemaName, IdentityAppLogin, _identityAppPassword, ct);
-        await BootstrapAsync(ProbeDbContext.SchemaName, ProbeAppLogin, _probeAppPassword, ct);
-        await BootstrapAsync(AuditDbContext.SchemaName, AuditAppLogin, _auditAppPassword, ct);
-        await BootstrapAsync(AdministrationDbContext.SchemaName, AdministrationAppLogin, _administrationAppPassword, ct);
-        await BootstrapAsync(CatalogDbContext.SchemaName, CatalogAppLogin, _catalogAppPassword, ct);
-        await BootstrapAsync(OrganizationDbContext.SchemaName, OrganizationAppLogin, _organizationAppPassword, ct);
-        await BootstrapAsync(WorkflowDbContext.SchemaName, WorkflowAppLogin, _workflowAppPassword, ct);
-        await BootstrapAsync(NotificationDbContext.SchemaName, NotificationAppLogin, _notificationAppPassword, ct);
-        await BootstrapAsync(AccountDbContext.SchemaName, AccountAppLogin, _accountAppPassword, ct);
-        await BootstrapAsync(PolicyDbContext.SchemaName, PolicyAppLogin, _policyAppPassword, ct);
-        await BootstrapAsync(RequestDbContext.SchemaName, RequestAppLogin, _requestAppPassword, ct);
-        await BootstrapAsync(ProvisioningDbContext.SchemaName, ProvisioningAppLogin, _provisioningAppPassword, ct);
-        await BootstrapAsync(LifecycleDbContext.SchemaName, LifecycleAppLogin, _lifecycleAppPassword, ct);
-
-        // Every module runtime login may append audit events in its own transaction; only the audit login may read
-        // them (ADR-0018). Roles must exist before the audit migration grants to them.
-        foreach (var login in new[] { IdentityAppLogin, ProbeAppLogin, AuditAppLogin, AdministrationAppLogin, CatalogAppLogin, OrganizationAppLogin, WorkflowAppLogin, AccountAppLogin, PolicyAppLogin, RequestAppLogin, ProvisioningAppLogin, LifecycleAppLogin })
-        {
-            await GrantAuditRoleAsync(login, AuditDbContext.WriterRole, ct);
-        }
-
-        await GrantAuditRoleAsync(AuditAppLogin, AuditDbContext.ReaderRole, ct);
-
-        // Product migrations, as the migrator, twice: the second run must find nothing to do.
-        await using (var identity = TestSupport.CreateIdentity(Provider, MigratorConnectionString))
-        {
-            var pending = (await identity.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await identity.Database.MigrateAsync(ct);
-            FirstRunApplied = pending;
-        }
-
-        await using (var identity = TestSupport.CreateIdentity(Provider, MigratorConnectionString))
-        {
-            SecondRunPending = (await identity.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await identity.Database.MigrateAsync(ct);
-        }
-
-        // The HR worker's narrow Identity login, after the Identity migrations and the audit role (DL-113, M4); twice, as it is idempotent.
-        await GrantIdentityHrLoginAsync(ct);
-        await GrantIdentityHrLoginAsync(ct);
-
-        await using (var audit = TestSupport.CreateAudit(Provider, MigratorConnectionString))
-        {
-            var pending = (await audit.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await audit.Database.MigrateAsync(ct);
-            AuditFirstRunApplied = pending;
-        }
-
-        await using (var audit = TestSupport.CreateAudit(Provider, MigratorConnectionString))
-        {
-            AuditSecondRunPending = (await audit.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await audit.Database.MigrateAsync(ct);
-        }
-
-        await using (var administration = TestSupport.CreateAdministration(Provider, MigratorConnectionString))
-        {
-            var pending = (await administration.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await administration.Database.MigrateAsync(ct);
-            AdministrationFirstRunApplied = pending;
-        }
-
-        await using (var administration = TestSupport.CreateAdministration(Provider, MigratorConnectionString))
-        {
-            AdministrationSecondRunPending = (await administration.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await administration.Database.MigrateAsync(ct);
-        }
-
-        await using (var catalog = TestSupport.CreateCatalog(Provider, MigratorConnectionString))
-        {
-            var pending = (await catalog.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await catalog.Database.MigrateAsync(ct);
-            CatalogFirstRunApplied = pending;
-        }
-
-        await using (var catalog = TestSupport.CreateCatalog(Provider, MigratorConnectionString))
-        {
-            CatalogSecondRunPending = (await catalog.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await catalog.Database.MigrateAsync(ct);
-        }
-
-        await using (var organization = TestSupport.CreateOrganization(Provider, MigratorConnectionString))
-        {
-            var pending = (await organization.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await organization.Database.MigrateAsync(ct);
-            OrganizationFirstRunApplied = pending;
-        }
-
-        await using (var organization = TestSupport.CreateOrganization(Provider, MigratorConnectionString))
-        {
-            OrganizationSecondRunPending = (await organization.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await organization.Database.MigrateAsync(ct);
-        }
-
-        await using (var workflow = TestSupport.CreateWorkflow(Provider, MigratorConnectionString))
-        {
-            var pending = (await workflow.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await workflow.Database.MigrateAsync(ct);
-            WorkflowFirstRunApplied = pending;
-        }
-
-        await using (var workflow = TestSupport.CreateWorkflow(Provider, MigratorConnectionString))
-        {
-            WorkflowSecondRunPending = (await workflow.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await workflow.Database.MigrateAsync(ct);
-        }
-
-        await using (var account = TestSupport.CreateAccount(Provider, MigratorConnectionString))
-        {
-            var pending = (await account.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await account.Database.MigrateAsync(ct);
-            AccountFirstRunApplied = pending;
-        }
-
-        await using (var account = TestSupport.CreateAccount(Provider, MigratorConnectionString))
-        {
-            AccountSecondRunPending = (await account.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await account.Database.MigrateAsync(ct);
-        }
-
-        await using (var policy = TestSupport.CreatePolicy(Provider, MigratorConnectionString))
-        {
-            var pending = (await policy.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await policy.Database.MigrateAsync(ct);
-            PolicyFirstRunApplied = pending;
-        }
-
-        await using (var policy = TestSupport.CreatePolicy(Provider, MigratorConnectionString))
-        {
-            PolicySecondRunPending = (await policy.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await policy.Database.MigrateAsync(ct);
-        }
-
-        await using (var request = TestSupport.CreateRequest(Provider, MigratorConnectionString))
-        {
-            var pending = (await request.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await request.Database.MigrateAsync(ct);
-            RequestFirstRunApplied = pending;
-        }
-
-        await using (var request = TestSupport.CreateRequest(Provider, MigratorConnectionString))
-        {
-            RequestSecondRunPending = (await request.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await request.Database.MigrateAsync(ct);
-        }
-
-        await using (var provisioning = TestSupport.CreateProvisioning(Provider, MigratorConnectionString))
-        {
-            var pending = (await provisioning.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await provisioning.Database.MigrateAsync(ct);
-            ProvisioningFirstRunApplied = pending;
-        }
-
-        await using (var provisioning = TestSupport.CreateProvisioning(Provider, MigratorConnectionString))
-        {
-            ProvisioningSecondRunPending = (await provisioning.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await provisioning.Database.MigrateAsync(ct);
-        }
-
-        await using (var lifecycle = TestSupport.CreateLifecycle(Provider, MigratorConnectionString))
-        {
-            var pending = (await lifecycle.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await lifecycle.Database.MigrateAsync(ct);
-            LifecycleFirstRunApplied = pending;
-        }
-
-        await using (var lifecycle = TestSupport.CreateLifecycle(Provider, MigratorConnectionString))
-        {
-            LifecycleSecondRunPending = (await lifecycle.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await lifecycle.Database.MigrateAsync(ct);
-        }
-
-        // The API's read-only Lifecycle login, after the Lifecycle migrations (DL-116); twice, as it is idempotent.
-        await GrantLifecycleReaderLoginAsync(ct);
-        await GrantLifecycleReaderLoginAsync(ct);
-
-        await using (var notification = TestSupport.CreateNotification(Provider, MigratorConnectionString))
-        {
-            var pending = (await notification.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await notification.Database.MigrateAsync(ct);
-            NotificationFirstRunApplied = pending;
-        }
-
-        await using (var notification = TestSupport.CreateNotification(Provider, MigratorConnectionString))
-        {
-            NotificationSecondRunPending = (await notification.Database.GetPendingMigrationsAsync(ct)).ToList();
-            await notification.Database.MigrateAsync(ct);
-        }
+        // The shared setup order (DL-127), the same path the local setup tool takes; twice, as every step must be safe to repeat and the
+        // second run must find no migration to apply.
+        IIamDatabaseMigrator migrator = Provider == DatabaseProvider.SqlServer ? new SqlServerDatabaseMigrator() : new PostgreSqlDatabaseMigrator();
+        var scripts = Path.Combine(AppContext.BaseDirectory, "db");
+        ModuleLogin[] probeSchema = [new(ProbeDbContext.SchemaName, ProbeAppLogin)];
+        var first = await IamDatabaseSetup.RunAsync(migrator, _adminConnectionString, scripts, PasswordOf, probeSchema, ct);
+        var second = await IamDatabaseSetup.RunAsync(migrator, _adminConnectionString, scripts, PasswordOf, probeSchema, ct);
+        (FirstRunApplied, SecondRunPending) = (first[IdentityDbContext.SchemaName], second[IdentityDbContext.SchemaName]);
+        (AuditFirstRunApplied, AuditSecondRunPending) = (first[AuditDbContext.SchemaName], second[AuditDbContext.SchemaName]);
+        (AdministrationFirstRunApplied, AdministrationSecondRunPending) = (first[AdministrationDbContext.SchemaName], second[AdministrationDbContext.SchemaName]);
+        (CatalogFirstRunApplied, CatalogSecondRunPending) = (first[CatalogDbContext.SchemaName], second[CatalogDbContext.SchemaName]);
+        (OrganizationFirstRunApplied, OrganizationSecondRunPending) = (first[OrganizationDbContext.SchemaName], second[OrganizationDbContext.SchemaName]);
+        (WorkflowFirstRunApplied, WorkflowSecondRunPending) = (first[WorkflowDbContext.SchemaName], second[WorkflowDbContext.SchemaName]);
+        (NotificationFirstRunApplied, NotificationSecondRunPending) = (first[NotificationDbContext.SchemaName], second[NotificationDbContext.SchemaName]);
+        (AccountFirstRunApplied, AccountSecondRunPending) = (first[AccountDbContext.SchemaName], second[AccountDbContext.SchemaName]);
+        (PolicyFirstRunApplied, PolicySecondRunPending) = (first[PolicyDbContext.SchemaName], second[PolicyDbContext.SchemaName]);
+        (RequestFirstRunApplied, RequestSecondRunPending) = (first[RequestDbContext.SchemaName], second[RequestDbContext.SchemaName]);
+        (ProvisioningFirstRunApplied, ProvisioningSecondRunPending) = (first[ProvisioningDbContext.SchemaName], second[ProvisioningDbContext.SchemaName]);
+        (LifecycleFirstRunApplied, LifecycleSecondRunPending) = (first[LifecycleDbContext.SchemaName], second[LifecycleDbContext.SchemaName]);
 
         // Probe tables, created by the migrator from the model with the provider's own DDL generator.
         await using (var probe = TestSupport.CreateProbe(Provider, MigratorConnectionString))
@@ -435,78 +269,6 @@ public sealed class ParityDatabase : IAsyncLifetime
         await using var command = connection.CreateCommand();
         command.CommandText = constantSql;
         return await command.ExecuteScalarAsync(ct);
-    }
-
-    [SuppressMessage("Security", "CA2100", Justification = "Executes the reviewed bootstrap script from infra/db; every input is a bound parameter.")]
-    private async Task BootstrapAsync(string schema, string appLogin, string appPassword, CancellationToken ct)
-    {
-        var dialect = Provider == DatabaseProvider.SqlServer ? "sqlserver" : "postgresql";
-        var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "db", dialect, "bootstrap-module.sql"), ct);
-        await using var connection = OpenConnection(_adminConnectionString);
-
-        if (Provider == DatabaseProvider.SqlServer)
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = script;
-            AddParameter(command, "@Schema", schema);
-            AddParameter(command, "@MigratorLogin", MigratorLogin);
-            AddParameter(command, "@MigratorPassword", _migratorPassword);
-            AddParameter(command, "@AppLogin", appLogin);
-            AddParameter(command, "@AppPassword", appPassword);
-            await command.ExecuteNonQueryAsync(ct);
-        }
-        else
-        {
-            await using (var settings = connection.CreateCommand())
-            {
-                settings.CommandText =
-                    "SELECT set_config('iam_bootstrap.schema', @schema, false), " +
-                    "set_config('iam_bootstrap.migrator_login', @migrator, false), " +
-                    "set_config('iam_bootstrap.migrator_password', @migratorPassword, false), " +
-                    "set_config('iam_bootstrap.app_login', @app, false), " +
-                    "set_config('iam_bootstrap.app_password', @appPassword, false)";
-                AddParameter(settings, "@schema", schema);
-                AddParameter(settings, "@migrator", MigratorLogin);
-                AddParameter(settings, "@migratorPassword", _migratorPassword);
-                AddParameter(settings, "@app", appLogin);
-                AddParameter(settings, "@appPassword", appPassword);
-                await settings.ExecuteNonQueryAsync(ct);
-            }
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = script;
-            await command.ExecuteNonQueryAsync(ct);
-        }
-    }
-
-    [SuppressMessage("Security", "CA2100", Justification = "Executes the reviewed grant script from infra/db; the inputs are bound parameters.")]
-    private async Task GrantAuditRoleAsync(string appLogin, string role, CancellationToken ct)
-    {
-        var dialect = Provider == DatabaseProvider.SqlServer ? "sqlserver" : "postgresql";
-        var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "db", dialect, "grant-audit-role.sql"), ct);
-        await using var connection = OpenConnection(_adminConnectionString);
-        if (Provider == DatabaseProvider.SqlServer)
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = script;
-            AddParameter(command, "@AppLogin", appLogin);
-            AddParameter(command, "@Role", role);
-            await command.ExecuteNonQueryAsync(ct);
-        }
-        else
-        {
-            await using (var settings = connection.CreateCommand())
-            {
-                settings.CommandText = "SELECT set_config('iam_bootstrap.app_login', @app, false), set_config('iam_bootstrap.audit_role', @role, false)";
-                AddParameter(settings, "@app", appLogin);
-                AddParameter(settings, "@role", role);
-                await settings.ExecuteNonQueryAsync(ct);
-            }
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = script;
-            await command.ExecuteNonQueryAsync(ct);
-        }
     }
 
     /// <summary>The connection string for <paramref name="login"/> on this database (the bootstrap login tests, slice 5).</summary>
@@ -629,6 +391,27 @@ public sealed class ParityDatabase : IAsyncLifetime
         parameter.Value = value;
         command.Parameters.Add(parameter);
     }
+
+    private string PasswordOf(string login) => login switch
+    {
+        MigratorLogin => _migratorPassword,
+        IdentityAppLogin => _identityAppPassword,
+        ProbeAppLogin => _probeAppPassword,
+        AuditAppLogin => _auditAppPassword,
+        AdministrationAppLogin => _administrationAppPassword,
+        CatalogAppLogin => _catalogAppPassword,
+        OrganizationAppLogin => _organizationAppPassword,
+        WorkflowAppLogin => _workflowAppPassword,
+        NotificationAppLogin => _notificationAppPassword,
+        AccountAppLogin => _accountAppPassword,
+        PolicyAppLogin => _policyAppPassword,
+        RequestAppLogin => _requestAppPassword,
+        ProvisioningAppLogin => _provisioningAppPassword,
+        LifecycleAppLogin => _lifecycleAppPassword,
+        IdentityHrLogin => _identityHrPassword,
+        LifecycleReaderLogin => _lifecycleReaderPassword,
+        _ => throw new ArgumentException("Unknown login.", nameof(login)),
+    };
 
     private string WithLogin(string login, string password) => Provider == DatabaseProvider.SqlServer
         ? new SqlConnectionStringBuilder(_adminConnectionString) { UserID = login, Password = password, Pooling = false }.ConnectionString

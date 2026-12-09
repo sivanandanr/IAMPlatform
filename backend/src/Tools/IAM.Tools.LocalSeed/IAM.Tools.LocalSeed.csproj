@@ -3,7 +3,8 @@
     Local seed dataset (P0-014, DL-126). A developer command with no HTTP surface, refused outside Development and against any
     database host that isn't this machine. Like the hosts it references modules only through their Endpoints projects, and calls
     their public application services (ADR-0001 amendment, DL-126), so every permission, maker-checker and audit rule still applies.
-    Runbook: docs/runbooks/LOCAL_SEED_DATASET.md.
+    Runbook: docs/runbooks/LOCAL_SEED_DATASET.md. Its `setup` command (DL-127) makes an empty local database ready first, then seeds it;
+    scripts/local-up and scripts/local-health run it. Runbook: docs/runbooks/LOCAL_ENVIRONMENT.md.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -14,6 +15,10 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="IAM.Persistence.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The reviewed bootstrap and grant scripts the `setup` command runs (DL-127). -->
+    <None Include="..\..\..\..\infra\db\**\*.sql" LinkBase="db" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\BuildingBlocks\IAM.BuildingBlocks.Persistence\IAM.BuildingBlocks.Persistence.csproj" />

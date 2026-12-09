@@ -7,6 +7,46 @@ Scope: **local development only.** Nothing here is a deployment artefact; never 
 - Bash (Git Bash on Windows) or PowerShell.
 - ~4 GB free RAM for everything including SQL Server. The SQL Server image is amd64; it runs emulated (slowly) on ARM hosts.
 
+## One-command setup (DL-127)
+From an empty database to a ready, seeded one. It runs steps 1 and 2 below for you, then sets up the database and every host's local settings.
+
+```bash
+scripts/local-up.sh            # or: scripts/local-up.sh postgres
+```
+or on Windows PowerShell:
+```powershell
+.\scripts\local-up.ps1         # or: .\scripts\local-up.ps1 -Engine postgres
+```
+SQL Server needs `MSSQL_ACCEPT_EULA=Y` in `.env`, set by you (step 1). The script never removes volumes or data, and it is safe to run again: what exists is kept.
+
+What it does, in order:
+1. Creates `.env` if it's missing, and starts compose with the engine's profile.
+2. Builds the seed tool and runs its `setup` command as the compose database administrator (the password is passed from `.env` to that one process, never printed).
+3. Creates the migrator and every module login with fresh random passwords, through the reviewed `infra/db/<engine>/` scripts, then applies every module's migrations. The parity tests run exactly this sequence (`IamDatabaseSetup`).
+4. Writes each host's settings to its user secrets: `IAM_DB_PROVIDER`, `ConnectionStrings:<schema>` with the host's own least-privilege login and no password, `DatabasePasswords:<schema>`, and the local audit, HR hash and ledger keys (`local-1`). Other keys in those files are kept. The setup keeps its own copy of the passwords and keys in the user secrets `iam-platform-local-setup`, so a second run reuses them.
+5. Runs the one-time access bootstrap through a short-lived `iam_bootstrap_local` login, removed again afterwards: `dev.admin` becomes IAM Administrator and `dev.approver` IAM Manager.
+6. Gives `dev.author` the Policy author and Application administrator roles, and `dev.checker` the Policy checker and Application checker roles. `dev.admin` proposes each change and `dev.approver` approves it. Nobody may give themselves a role, so the seed's maker and checker are these two further users.
+7. Runs the seed ([LOCAL_SEED_DATASET.md](LOCAL_SEED_DATASET.md)) with `dev.author` as maker, `dev.checker` as checker and `dev.requester` as owner. It writes the HR file to `.local/seed/` (gitignored), points the Lifecycle worker at it, and binds the seed's directory application to the mock AD connector in the Provisioning worker's settings.
+
+Check it at any time (changes nothing):
+```bash
+scripts/local-health.sh        # or: .\scripts\local-health.ps1
+```
+It checks the compose services, every login, pending migrations, each host's settings, access control and the seed's roles, and the API's `/health/live` if the API is running.
+
+Not covered yet: the RabbitMQ users and topology (§3d), starting the API and workers, the Angular dev server and the Playwright smoke tests. Start the hosts as §3a to §3e describe; their database settings are already in place.
+
+**The dev users' ids are fixed** in `infra/docker/keycloak/import/iam-dev-realm.json`, so the ids the setup gives roles are the ones Keycloak puts in tokens. Keycloak only imports the realm when it has none: if it ran before this change, run `docker compose up -d --force-recreate keycloak` once (this signs everyone out).
+
+**When it stops.** Every stop names the step and leaves what was done:
+| Message | Fix |
+|---|---|
+| `login ... exists, but this setup has no password for it` | The local database was set up by hand or by another copy of the setup. Recreate it (§4, "Delete data volumes", needs your approval), then run again. |
+| `access control was set up with other people` | Access control was bootstrapped by hand with other people. Make the role changes in the portal, or recreate the database. |
+| `... refused (NotAllowed)` or another refusal code | A role is missing or a rule refused the change; the code says which. |
+| `... exists but isn't active, or has a draft` | See [LOCAL_SEED_DATASET.md](LOCAL_SEED_DATASET.md), "Running it again". |
+| `the database refused a step (...)` | The driver's message names the step. Usually the engine isn't healthy yet: run `scripts/local-health.sh`. |
+
 ## 1. Create your `.env` (once per machine)
 ```bash
 scripts/dev-env-init.sh
