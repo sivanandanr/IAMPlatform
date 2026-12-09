@@ -1,6 +1,8 @@
 using System.Globalization;
 using IAM.BuildingBlocks.Persistence;
+using IAM.Modules.Audit.Infrastructure;
 using IAM.Persistence.Tests.Parity;
+using IAM.TestSupport;
 using IAM.Tools.AccessBootstrap;
 using Microsoft.Extensions.Configuration;
 using Shouldly;
@@ -78,11 +80,98 @@ public sealed class AccessBootstrapToolTests
         text.ShouldNotContain("iam_bootstrap_x");
     }
 
+    [Fact]
+    public void ThePasswordFromAnEnvironmentVariableIsRefusedOutsideDevelopment()
+    {
+        using var env = new ScopedEnvironment(("DatabasePasswords__bootstrap", "env-secret-value"));
+        foreach (var name in new string?[] { null, " ", "Production", "Staging" })
+        {
+            var ex = Should.Throw<InvalidOperationException>(() => BootstrapConfiguration.Build(name, env.AddTo));
+            ex.Message.ShouldContain("environment variable");
+            ex.Message.ShouldNotContain("env-secret-value");
+        }
+    }
+
+    [Fact]
+    public void AConnectionStringCarryingAPasswordIsRefusedOutsideDevelopment()
+    {
+        using var env = new ScopedEnvironment(("ConnectionStrings__bootstrap", "Host=db.invalid;Username=iam_bootstrap_x;Password=env-secret-value"));
+        var ex = Should.Throw<InvalidOperationException>(() => BootstrapConfiguration.Build(null, env.AddTo));
+        ex.Message.ShouldContain("DatabasePasswords__");
+        ex.Message.ShouldNotContain("env-secret-value");
+    }
+
+    [Fact]
+    public void InDevelopmentTheEnvironmentMayCarryThePassword()
+    {
+        using var env = new ScopedEnvironment(("DatabasePasswords__bootstrap", "dev-value"));
+        BootstrapConfiguration.Build("Development", env.AddTo)[BootstrapConfiguration.PasswordKey].ShouldBe("dev-value");
+    }
+
+    [Fact]
+    public void ThePasswordAndAuditKeyAreReadFromSecretFiles()
+    {
+        using var secrets = new TestSecretFiles()
+            .Add(BootstrapConfiguration.PasswordKey, "file-value")
+            .Add($"{AuditKeyring.Section}:Keys:{TestAudit.KeyId}", Convert.ToBase64String(TestAudit.Key));
+        using var env = new ScopedEnvironment(("Secrets__Directory", secrets.Directory));
+        var configuration = BootstrapConfiguration.Build(null, env.AddTo);
+        configuration[BootstrapConfiguration.PasswordKey].ShouldBe("file-value");
+        configuration[$"{AuditKeyring.Section}:Keys:{TestAudit.KeyId}"].ShouldBe(Convert.ToBase64String(TestAudit.Key));
+    }
+
+    [Fact]
+    public async Task APasswordGivenTwiceFailsWithoutEchoingEither()
+    {
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+        var exit = await BootstrapTool.RunAsync(
+            Valid,
+            Config(
+                ("IAM_DB_PROVIDER", "PostgreSql"),
+                ("ConnectionStrings:bootstrap", "Host=db.invalid;Database=iam;Username=iam_bootstrap_x;Password=inline-value"),
+                (BootstrapConfiguration.PasswordKey, "setting-value")),
+            output,
+            Ct);
+        exit.ShouldBe(BootstrapTool.Failed);
+        output.ToString().ShouldNotContain("inline-value");
+        output.ToString().ShouldNotContain("setting-value");
+        output.ToString().ShouldNotContain("Failed:");
+    }
+
     internal static IConfiguration Config(params (string Key, string Value)[] values) =>
         new ConfigurationBuilder()
             .AddConfiguration(TestAudit.Configuration)
             .AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>(v.Key, v.Value)))
             .Build();
+
+    /// <summary>
+    /// Real environment variables under a prefix no other test uses, read back as an environment-variable source (so the source
+    /// check sees what the tool sees in production). Removed on dispose.
+    /// </summary>
+    private sealed class ScopedEnvironment : IDisposable
+    {
+        private readonly string _prefix = $"IAMTEST{Guid.NewGuid():N}_";
+        private readonly string[] _names;
+
+        public ScopedEnvironment(params (string Name, string Value)[] variables)
+        {
+            _names = [.. variables.Select(v => _prefix + v.Name)];
+            foreach (var (name, value) in variables)
+            {
+                Environment.SetEnvironmentVariable(_prefix + name, value);
+            }
+        }
+
+        public void AddTo(IConfigurationBuilder builder) => builder.AddEnvironmentVariables(_prefix);
+
+        public void Dispose()
+        {
+            foreach (var name in _names)
+            {
+                Environment.SetEnvironmentVariable(name, null);
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -152,8 +241,23 @@ public sealed class AccessBootstrapToolParityTests(ParityDatabase db)
         (await CountAsync(db.AuditAppConnectionString, refusedSql)).ShouldBe(refusedBefore + 1);
     }
 
-    private IConfiguration Config(string connectionString) =>
-        AccessBootstrapToolTests.Config(("IAM_DB_PROVIDER", db.Provider.ToString()), ("ConnectionStrings:bootstrap", connectionString));
+    /// <summary>
+    /// DL-124b: the production path. The password and the audit key are secret files, the connection string carries no password,
+    /// and the environment is Production, so the tool connects only if the driver joined the password.
+    /// </summary>
+    private IConfiguration Config(string connectionString)
+    {
+        using var secrets = new TestSecretFiles()
+            .Add($"{AuditKeyring.Section}:Keys:{TestAudit.KeyId}", Convert.ToBase64String(TestAudit.Key));
+        var withoutPassword = secrets.Connection("bootstrap", connectionString);
+        return BootstrapConfiguration.Build(null, builder => builder.AddInMemoryCollection(
+        [
+            new("IAM_DB_PROVIDER", db.Provider.ToString()),
+            new("ConnectionStrings:bootstrap", withoutPassword),
+            new("Secrets:Directory", secrets.Directory),
+            new($"{AuditKeyring.Section}:ActiveKeyId", TestAudit.KeyId),
+        ]));
+    }
 
     private async Task<long> CountAsync(string connectionString, string sql) =>
         Convert.ToInt64(await db.ScalarAsync(connectionString, sql, Ct), CultureInfo.InvariantCulture);

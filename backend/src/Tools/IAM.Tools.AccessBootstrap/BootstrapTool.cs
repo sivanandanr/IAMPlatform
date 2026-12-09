@@ -11,13 +11,14 @@ using Bootstrap = IAM.Modules.Administration.Endpoints.AccessBootstrap;
 
 namespace IAM.Tools.AccessBootstrap;
 
-/// <summary>Parsed command line. Secrets never come from arguments: the connection string is read from the environment.</summary>
+/// <summary>Parsed command line. Secrets never come from arguments: the password and audit key are read from secret files (DL-124b).</summary>
 internal sealed record BootstrapArguments(string Administrator, string Manager, string Operator, string Approval)
 {
     public const string Usage =
         "Usage: IAM.Tools.AccessBootstrap --administrator <sub> --manager <sub> --operator <your-name> --approval <ticket> --confirm\n" +
-        "Environment: IAM_DB_PROVIDER (SqlServer|PostgreSql), ConnectionStrings__bootstrap (the short-lived iam_bootstrap login from\n" +
-        "grant-access-bootstrap.sql; never the API's own login).";
+        "Environment: IAM_DB_PROVIDER (SqlServer|PostgreSql), ConnectionStrings__bootstrap (server, database and the short-lived\n" +
+        "iam_bootstrap login from grant-access-bootstrap.sql, never the API's own; no password), Secrets__Directory (absolute path).\n" +
+        "Secret files there: DatabasePasswords__bootstrap and the audit key Audit__Integrity__Keys__<id>.";
 
     private static readonly string[] Options = ["--administrator", "--manager", "--operator", "--approval"];
 
@@ -151,6 +152,21 @@ internal static class BootstrapTool
         {
             await output.WriteLineAsync($"Refusing to run with this login: use the dedicated {RequiredLoginPrefix} login from grant-access-bootstrap.sql, never the API's own.").ConfigureAwait(false);
             return Failed;
+        }
+
+        // DL-124b: the password comes from the secret file DatabasePasswords__bootstrap and is set by the driver's builder.
+        var password = configuration[BootstrapConfiguration.PasswordKey];
+        if (!string.IsNullOrEmpty(password))
+        {
+            try
+            {
+                connectionString = provider.WithPassword(connectionString, password);
+            }
+            catch (InvalidOperationException ex)
+            {
+                await output.WriteLineAsync(ex.Message).ConfigureAwait(false);
+                return Failed;
+            }
         }
 
         var services = new ServiceCollection();

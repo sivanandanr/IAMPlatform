@@ -28,18 +28,25 @@ Use a login name starting with `iam_bootstrap` and a password generated for this
 The tool refuses any login that doesn't start with `iam_bootstrap`, so it can't be run with the API's own login.
 
 ## 2. Run it (operator)
-Secrets come from the environment, never the command line or shell history:
+Secrets come from secret files (DL-124(j), ADR-0031), never the environment, the command line or shell history. The connection string in the environment holds server, database and login only; a password in it stops the tool. Unless `DOTNET_ENVIRONMENT` is `Development`, a password or audit key from an environment variable stops it too.
 ```bash
+umask 077
+secrets="$(mktemp -d)"                       # private to you; never a shared or synced folder
+read -rs pw && printf '%s' "$pw" > "$secrets/DatabasePasswords__bootstrap" && unset pw
+read -rs key && printf '%s' "$key" > "$secrets/Audit__Integrity__Keys__<active key id>" && unset key
 export IAM_DB_PROVIDER=PostgreSql            # or SqlServer
-read -rs ConnectionStrings__bootstrap && export ConnectionStrings__bootstrap
+export ConnectionStrings__bootstrap='Host=<server>;Database=<database>;Username=iam_bootstrap_<run>'   # no password
+export Audit__Integrity__ActiveKeyId='<active key id>'
+export Secrets__Directory="$secrets"
 dotnet run --project backend/src/Tools/IAM.Tools.AccessBootstrap -- \
   --administrator '<sub of the first IAM Administrator>' \
   --manager '<sub of the first IAM Manager>' \
   --operator '<your short name, a-z 0-9 . - _>' \
   --approval '<ticket reference>' \
   --confirm
-unset ConnectionStrings__bootstrap
+rm -rf -- "$secrets"; unset Secrets__Directory ConnectionStrings__bootstrap
 ```
+Only the two secret names above may be in the folder; any other file stops the tool. The audit key is the deployment's current audit key (`AUDIT_INTEGRITY_KEYS.md`); the bootstrap's audit row is signed with it.
 Exit codes: `0` done; `2` refused (for example `AlreadyBootstrapped`, `SameBootstrapPerson`, `InvalidSubject`); `1` anything else (arguments, configuration, the wrong login, database). Output names a refusal code or an exception type only. Ctrl+C cancels; check the audit log before running again.
 
 ## 3. Confirm (second person)

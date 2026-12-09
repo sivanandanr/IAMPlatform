@@ -13,7 +13,20 @@ internal static class AccessBootstrapProgram
             e.Cancel = true;
             cancellation.Cancel();
         };
-        var configuration = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+        IConfiguration configuration;
+        try
+        {
+            configuration = BootstrapConfiguration.Build(
+                Environment.GetEnvironmentVariable(BootstrapConfiguration.EnvironmentVariable),
+                builder => builder.AddEnvironmentVariables());
+        }
+        catch (InvalidOperationException ex)
+        {
+            // DL-124b: the message names the setting and the kind of source, never a value.
+            await Console.Out.WriteLineAsync(ex.Message).ConfigureAwait(false);
+            return BootstrapTool.Failed;
+        }
+
         return await BootstrapTool.RunAsync(args, configuration, Console.Out, cancellation.Token).ConfigureAwait(false);
     }
 }
