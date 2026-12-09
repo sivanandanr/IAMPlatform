@@ -118,7 +118,7 @@ public sealed class SqlServerDatabaseMigrator : IIamDatabaseMigrator
     public string LoginOnly(string connectionString, string login)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(login);
-        var builder = new SqlConnectionStringBuilder(connectionString) { UserID = login };
+        var builder = new SqlConnectionStringBuilder(connectionString) { UserID = login, Encrypt = true };
         builder.Remove("Password");
         return Encrypted(builder);
     }
