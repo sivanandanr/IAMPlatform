@@ -35,7 +35,7 @@ internal static class LocalSeedTool
         + "checker the Policy checker and Application checker roles. See docs/runbooks/LOCAL_SEED_DATASET.md.";
 
     /// <summary>Host names that are this machine. Anything else, including a host name that resolves here, is refused.</summary>
-    private static readonly HashSet<string> LocalHosts = new(StringComparer.OrdinalIgnoreCase) { "localhost", "127.0.0.1", "::1", "(local)", "." };
+    internal static readonly HashSet<string> LocalHosts = new(StringComparer.OrdinalIgnoreCase) { "localhost", "127.0.0.1", "::1", "(local)", "." };
 
     /// <summary>Module schemas whose services the seed composes; each needs its own connection string, as in the API.</summary>
     internal static readonly string[] Schemas = ["identity", "organization", "catalog", "policy", "configuration", "audit"];

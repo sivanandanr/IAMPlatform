@@ -6,6 +6,8 @@
 .env
 .env.*
 !.env.example
+# Local seed output from scripts/local-up (DL-127): synthetic HR file and worker settings
+.local/
 .claude/settings.local.json
 **/appsettings.Production.json
 **/appsettings.*.local.json

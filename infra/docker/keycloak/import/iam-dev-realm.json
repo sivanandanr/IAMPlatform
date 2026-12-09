@@ -60,6 +60,7 @@
   ],
   "users": [
     {
+      "id": "0193f1c0-de70-7000-8000-00000000d001",
       "username": "dev.requester",
       "firstName": "Dev",
       "lastName": "Requester",
@@ -69,6 +70,7 @@
       "credentials": [{ "type": "password", "value": "${IAM_DEV_USER_PASSWORD}", "temporary": false }]
     },
     {
+      "id": "0193f1c0-de70-7000-8000-00000000d002",
       "username": "dev.approver",
       "firstName": "Dev",
       "lastName": "Approver",
@@ -78,10 +80,31 @@
       "credentials": [{ "type": "password", "value": "${IAM_DEV_USER_PASSWORD}", "temporary": false }]
     },
     {
+      "id": "0193f1c0-de70-7000-8000-00000000d003",
       "username": "dev.admin",
       "firstName": "Dev",
       "lastName": "Admin",
       "email": "dev.admin@example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "${IAM_DEV_USER_PASSWORD}", "temporary": false }]
+    },
+    {
+      "id": "0193f1c0-de70-7000-8000-00000000d004",
+      "username": "dev.author",
+      "firstName": "Dev",
+      "lastName": "Author",
+      "email": "dev.author@example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "${IAM_DEV_USER_PASSWORD}", "temporary": false }]
+    },
+    {
+      "id": "0193f1c0-de70-7000-8000-00000000d005",
+      "username": "dev.checker",
+      "firstName": "Dev",
+      "lastName": "Checker",
+      "email": "dev.checker@example.com",
       "emailVerified": true,
       "enabled": true,
       "credentials": [{ "type": "password", "value": "${IAM_DEV_USER_PASSWORD}", "temporary": false }]

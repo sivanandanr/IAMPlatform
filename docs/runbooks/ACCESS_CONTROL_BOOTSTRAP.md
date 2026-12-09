@@ -9,6 +9,8 @@ The default roles are the ones in the code at bootstrap time. Actions added late
 
 It is a command-line tool with no HTTP surface (`backend/src/Tools/IAM.Tools.AccessBootstrap`). Nothing on the API can do this.
 
+**Local development:** the one-command setup (`scripts/local-up`, DL-127) runs this bootstrap for you with the dev users, through its own short-lived `iam_bootstrap_local` login that it removes again. Everything below is for shared environments.
+
 ## Who is involved
 - **Operator:** runs the tool.
 - **Database administrator:** creates the short-lived bootstrap login before, and removes it after.
