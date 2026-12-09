@@ -44,7 +44,7 @@ public sealed class SqlServerDatabaseMigrator : IIamDatabaseMigrator
 
     public async Task<DbConnection> OpenAsync(string connectionString, CancellationToken cancellationToken)
     {
-        var connection = new SqlConnection(connectionString);
+        var connection = new SqlConnection(Encrypted(connectionString));
         try
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -62,7 +62,7 @@ public sealed class SqlServerDatabaseMigrator : IIamDatabaseMigrator
         ArgumentException.ThrowIfNullOrWhiteSpace(login);
         ArgumentException.ThrowIfNullOrEmpty(password);
         var builder = new SqlConnectionStringBuilder(connectionString) { UserID = login, Password = password, Pooling = false };
-        return builder.ConnectionString;
+        return Encrypted(builder);
     }
 
     public async Task<IReadOnlyList<string>> MigrateAsync(string schema, string connectionString, CancellationToken cancellationToken)
@@ -120,7 +120,7 @@ public sealed class SqlServerDatabaseMigrator : IIamDatabaseMigrator
         ArgumentException.ThrowIfNullOrWhiteSpace(login);
         var builder = new SqlConnectionStringBuilder(connectionString) { UserID = login };
         builder.Remove("Password");
-        return builder.ConnectionString;
+        return Encrypted(builder);
     }
 
     public async Task EnsureDatabaseAsync(string adminConnectionString, CancellationToken cancellationToken)
@@ -150,11 +150,27 @@ public sealed class SqlServerDatabaseMigrator : IIamDatabaseMigrator
         }
     }
 
+    /// <summary>
+    /// Every connection this migrator makes is encrypted: <c>Encrypt=Mandatory</c>, or <c>Strict</c> if the caller already asked for it.
+    /// A connection string that turns encryption off is never honoured (CodeQL cs/insecure-sql-connection).
+    /// </summary>
+    internal static string Encrypted(string connectionString) => Encrypted(new SqlConnectionStringBuilder(connectionString));
+
+    private static string Encrypted(SqlConnectionStringBuilder builder)
+    {
+        if (builder.Encrypt != SqlConnectionEncryptOption.Strict)
+        {
+            builder.Encrypt = SqlConnectionEncryptOption.Mandatory;
+        }
+
+        return builder.ConnectionString;
+    }
+
     private static TContext Create<TContext>(string connectionString, string schema, Func<DbContextOptions<TContext>, TContext> create)
         where TContext : DbContext
     {
         var options = new DbContextOptionsBuilder<TContext>();
-        new SqlServerDatabaseProvider().Configure(options, connectionString, schema);
+        new SqlServerDatabaseProvider().Configure(options, Encrypted(connectionString), schema);
         return create(options.Options);
     }
 }

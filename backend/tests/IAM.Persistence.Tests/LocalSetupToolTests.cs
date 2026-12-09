@@ -171,6 +171,22 @@ public sealed class LocalSetupToolTests : IDisposable
         pg.ShouldNotContain("Secret-Value-9");
     }
 
+    [Theory]
+    [InlineData("Server=localhost;Database=iam;User ID=sa")]
+    [InlineData("Server=localhost;Database=iam;User ID=sa;Encrypt=False")]
+    [InlineData("Server=localhost;Database=iam;User ID=sa;Encrypt=Optional;TrustServerCertificate=True")]
+    public void EverySqlServerConnectionTheSetupMakesIsEncrypted(string connectionString)
+    {
+        var migrator = new SqlServerDatabaseMigrator();
+        foreach (var made in new[] { migrator.LoginOnly(connectionString, "iam_app_catalog"), migrator.WithLogin(connectionString, "iam_app_catalog", "not-a-real-password-1A!") })
+        {
+            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(made).Encrypt.ShouldBe(Microsoft.Data.SqlClient.SqlConnectionEncryptOption.Mandatory);
+        }
+
+        new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(migrator.LoginOnly(connectionString + ";Encrypt=Strict", "iam_app_catalog"))
+            .Encrypt.ShouldBe(Microsoft.Data.SqlClient.SqlConnectionEncryptOption.Strict);
+    }
+
     [Fact]
     public void ASecretsFileKeepsOtherKeysAndNeverEchoesBadContent()
     {
