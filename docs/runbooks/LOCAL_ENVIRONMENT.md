@@ -208,6 +208,7 @@ Outside Development every host (API, BFF, workers) reads its secrets only from *
 - Development is refused inside a container or with `Secrets:Directory` set: to try the production path, run as Production (next line).
 - To try the production path locally: make a folder outside the repo, write the files there, set `Secrets:Directory` to its absolute path and run the host with `DOTNET_ENVIRONMENT=Production` (or `ASPNETCORE_ENVIRONMENT=Production`).
 - Mounting, rotation (database passwords by switching between two logins) and a table of startup messages and their fixes: [SECRET_FILES_OPERATIONS.md](SECRET_FILES_OPERATIONS.md).
+- Building and running the hosts as container images, the CI smoke test and the scan gate (DL-125): [CONTAINER_IMAGES.md](CONTAINER_IMAGES.md).
 
 ## 3d-2. Audit integrity keys (DL-121)
 Since DL-121 the API and the Lifecycle, Provisioning and Workflow workers don't start without the audit keys, the same on each host. Settings, the local commands, rotation and what they don't cover: [AUDIT_INTEGRITY_KEYS.md](AUDIT_INTEGRITY_KEYS.md). Audit rows written before DL-121 are no evidence: after upgrading a local database, make links, approvals, account reviews and waiting anonymisation requests again (DL-122 h).

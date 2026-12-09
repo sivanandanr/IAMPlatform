@@ -144,7 +144,7 @@ Taken from the code and `TRACEABILITY_TEMPLATE.md`; nothing below is signed off.
 | P0-012 Audit and telemetry correlation | Audit trace across API, database, broker and workers built; keyed audit proof (DL-121); OpenTelemetry traces and metrics in every .NET host under the correlation id, no trace context in or out, review fixes (DL-123, DL-123(k), DL-123(l)) | Production telemetry backend not chosen; logs not exported; server spans carry no HTTP attributes yet; dropped spans not counted; not checked live: spans from a running host, the collector to dashboard leg, one trace across the API and the workers; hash chain and SIEM export (spec §12.6, R-026) |
 | P0-013 Secrets and permissions | Permissions slices 1 to 5 built; secrets from mounted secret files, refused from any other source outside Development, with no driver credential fallback (DL-124, DL-124(k), ADR-0031); Security Architect and DevOps review run, its findings fixed, not yet signed off | No secret server or cloud vault (owner: not Azure for now; needs a SECURITY_BASELINE §5 exception); per-host secret mounts are a deployment control (R-047); Development and the code seam can turn checks off (R-048); audit key shared by the hosts that hold it (R-027); no container or Kubernetes test yet |
 | P0-014 Local environments | `compose.yaml` with both engine profiles | Seed dataset of the blueprint's size |
-| P0-015 CI/CD | GitHub Actions (ADR-0024): secret scan, build, tests, e2e, parity on both engines, CodeQL | SBOM, image scan, signing, promotion stages; branch protection (O-2) |
+| P0-015 CI/CD | GitHub Actions (ADR-0024): secret scan, build, tests, e2e, parity on both engines, CodeQL; seven container images built, smoke-tested, with a CycloneDX SBOM and a Trivy scan gate on every PR (DL-125, ADR-0032) | Registry, signing, promotion stages; branch protection (O-2) |
 | P0-016 Agents and review policy | Agent roles and REVIEW_POLICY written | Enforcement (O-2, O-3) |
 | P0-017 Hybrid network diagrams | Not started (ADR-0007 only) | Diagram and traffic matrix |
 | P0-018 Pilot end to end | Built in tests (3a) | Runbook rehearsal by a person; sign-off |
@@ -175,4 +175,5 @@ One row per decision. "Approved with conditions" lists the conditions; "Sent bac
 | Stage 10 slices 6 to 10 migrations | Database Architect / DBA lead | | | | |
 | DL-123, DL-123(k) and DL-123(l) (OpenTelemetry), R-046 trace-header closure | Security Architect + DevOps lead | | | | |
 | DL-124 and ADR-0031 (secret files) with the DL-124(k) review fixes, R-047, R-048, and an exception to SECURITY_BASELINE §5 (no vault in Phase 0) | Security Architect + DevOps lead | | | | |
+| DL-125 and ADR-0032 (container images, CI SBOM and scan gate), R-049 | DevOps lead + Security Architect | | | | |
 | Open decisions in 2.7 | Business owners / BA | | | | |

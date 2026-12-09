@@ -1,0 +1,15 @@
+# DL-125: an allowlist. Everything is left out of the build context except what the image build reads, so .env, secrets, test
+# results, local settings and build output never reach it.
+*
+!global.json
+!.editorconfig
+!Directory.Build.props
+!Directory.Packages.props
+!NuGet.config
+!backend/src/
+backend/src/**/bin/
+backend/src/**/obj/
+backend/src/**/*.user
+backend/src/**/appsettings.*.local.json
+backend/src/**/appsettings.local.json
+backend/src/**/appsettings.Production.json

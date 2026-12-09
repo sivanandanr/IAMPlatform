@@ -225,6 +225,86 @@ jobs:
         if: always()
         run: rm -f .env
 
+  containers:
+    # DL-125 (ADR-0032, P0-015): the seven host images (API, BFF, five workers) are built from backend/Dockerfile, smoke-tested as
+    # a deployment runs them (secrets mounted as files, DL-124), described by a CycloneDX SBOM each and scanned. Built only: nothing is
+    # pushed or signed (owner decision, 2026-12-09). Trivy is pinned by version and SHA-256, like gitleaks above.
+    name: Container images (build, smoke test, SBOM, scan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TRIVY_VERSION: "0.77.0"
+      TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+      IMAGES: "api bff worker-lifecycle worker-notification worker-provisioning worker-request worker-workflow"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Trivy (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --max-time 120 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/trivy"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/trivy" trivy
+          "$RUNNER_TEMP/trivy/trivy" --version
+
+      - name: Build the images
+        run: bash scripts/container-build.sh ci
+
+      - name: Smoke test (secret mount, startup, refusals)
+        run: bash scripts/container-smoke-test.sh ci
+
+      - name: SBOM per image (CycloneDX)
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sbom"
+          for name in $IMAGES; do
+            "$RUNNER_TEMP/trivy/trivy" image --quiet --format cyclonedx --output "$RUNNER_TEMP/sbom/${name}.cdx.json" "iam/${name}:ci"
+          done
+          ls -l "$RUNNER_TEMP/sbom"
+
+      - name: Scan gate (HIGH and CRITICAL with a fix; secrets)
+        # Findings with no fixed version are listed by the next step and tracked as a risk (R-049), not gated.
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: |
+          set -euo pipefail
+          status=0
+          for name in $IMAGES; do
+            echo "::group::iam/${name}:ci"
+            "$RUNNER_TEMP/trivy/trivy" image --quiet --no-progress --scanners vuln,secret --severity HIGH,CRITICAL \
+              --ignore-unfixed --exit-code 1 "iam/${name}:ci" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Unfixed HIGH and CRITICAL findings (report only)
+        if: always()
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: |
+          set -euo pipefail
+          for name in $IMAGES; do
+            "$RUNNER_TEMP/trivy/trivy" image --quiet --no-progress --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "iam/${name}:ci"
+          done
+
+      - name: Keep the SBOMs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-cyclonedx
+          path: ${{ runner.temp }}/sbom
+          retention-days: 30
+          if-no-files-found: warn
+
   db-parity:
     # S1-06 (ADR-0010, ADR-0017): the same parity tests against each engine, from the pinned images in compose.yaml,
     # started by Testcontainers. Both legs are required checks; neither may be skipped or allowed to fail.
