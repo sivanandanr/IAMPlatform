@@ -51,6 +51,10 @@ Option 1 (owner answers, 2026-12-08):
   - Values set in code are accepted, which is a seam for tests only.
   - A secret in Development may still come from anywhere (user secrets).
 
+**Access bootstrap tool (DL-124(j))**
+- The one-time operator tool reads its bootstrap password (`DatabasePasswords__bootstrap`) and the audit key from secret files the same way, with the same refusals. With no host around it, `DOTNET_ENVIRONMENT` unset means Production.
+- The operator writes the files into a private folder for the run and deletes it afterwards (runbook `ACCESS_CONTROL_BOOTSTRAP.md`).
+
 ## SQL Server vs PostgreSQL impact
 - Password joining uses each driver's builder.
 - There are tests for both.

@@ -1582,6 +1582,7 @@
         "type": "Project",
         "dependencies": {
           "IAM.BuildingBlocks.Persistence": "[1.0.0, )",
+          "IAM.BuildingBlocks.Security": "[1.0.0, )",
           "IAM.Modules.Administration.Endpoints": "[1.0.0, )",
           "IAM.Modules.Audit.Endpoints": "[1.0.0, )",
           "IAM.Persistence.PostgreSql": "[1.0.0, )",
