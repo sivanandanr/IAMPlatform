@@ -41,14 +41,15 @@ public sealed class SecretFiles : IConfigurationSource
     public static SecretFiles Read(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        if (!Path.IsPathFullyQualified(directory))
-        {
-            throw new InvalidOperationException($"{SecretSettings.DirectoryKey} must be an absolute path.");
-        }
-
+        // Checked first: on Linux a Windows share path (\\server\share) isn't absolute, but it is a network path either way.
         if (IsNetworkPath(directory))
         {
             throw new InvalidOperationException($"{SecretSettings.DirectoryKey} must be a local directory, never a network share.");
+        }
+
+        if (!Path.IsPathFullyQualified(directory))
+        {
+            throw new InvalidOperationException($"{SecretSettings.DirectoryKey} must be an absolute path.");
         }
 
         if (!Directory.Exists(directory))
