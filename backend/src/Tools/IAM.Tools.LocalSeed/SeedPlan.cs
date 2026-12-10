@@ -79,6 +79,57 @@ internal static class SeedPlan
         ]),
     ];
 
+    /// <summary>The mock directory's base DN (DL-129): the worker's mock and every seed name below use it, so they can't disagree.</summary>
+    public const string DirectoryBaseDn = "DC=corp,DC=test";
+
+    /// <summary>Where the directory application's new accounts are made.</summary>
+    public const string AccountContainer = "OU=Users," + DirectoryBaseDn;
+
+    /// <summary>Where every seed entitlement's group sits.</summary>
+    public const string GroupContainer = "OU=Groups," + DirectoryBaseDn;
+
+    /// <summary>The connector the directory application is bound to: the in-memory mock, never production-ready (rule 10).</summary>
+    public const string DirectoryConnector = "mock-ad";
+
+    /// <summary>A seed entitlement's technical name: its group in <see cref="GroupContainer"/>.</summary>
+    public static string GroupName(string entitlementKey) => $"CN={entitlementKey},{GroupContainer}";
+
+    /// <summary>The groups the mock directory must hold: one per entitlement of the bound application.</summary>
+    public static IReadOnlyList<string> DirectoryGroups =>
+        [.. Applications.Single(a => a.Key == DirectoryApplication).Entitlements.Select(e => GroupName(e.Key))];
+
+    /// <summary>
+    /// The Provisioning worker's settings for the seed (DL-129): the binding of the directory application to the mock, and what
+    /// the mock holds. Written both to the worker's user secrets and to the seed folder's settings file, from this one list.
+    /// </summary>
+    public static IReadOnlyList<KeyValuePair<string, string>> ProvisioningSettings(Guid directoryApplication) =>
+    [
+        new("Provisioning:Connectors:0:ApplicationId", directoryApplication.ToString("D")),
+        new("Provisioning:Connectors:0:ConnectorKey", DirectoryConnector),
+        new("Provisioning:Connectors:0:AccountContainer", AccountContainer),
+        new("Provisioning:Connectors:0:GroupContainer", GroupContainer),
+        new($"Provisioning:Targets:{DirectoryConnector}:BaseDn", DirectoryBaseDn),
+        new($"Provisioning:Targets:{DirectoryConnector}:Containers:0", AccountContainer),
+        new($"Provisioning:Targets:{DirectoryConnector}:Containers:1", GroupContainer),
+        .. DirectoryGroups.Select((g, i) => new KeyValuePair<string, string>($"Provisioning:Targets:{DirectoryConnector}:Groups:{i}", g)),
+    ];
+
+    /// <summary>The account type the seed's naming rule is for: the directory application's new person accounts.</summary>
+    public const string NamedAccountType = "Primary";
+
+    /// <summary>
+    /// The seed's naming rule (DL-129), as literal and attribute parts: <c>seed.&lt;company&gt;.&lt;department&gt;.&lt;subgroup&gt;</c>.
+    /// The seed's attributes can't make a unique name (50 names for 100 people), so two people can get the same name; the
+    /// directory then refuses the second create (<c>AlreadyExists</c>), and nobody gets another person's account.
+    /// </summary>
+    public static readonly (string? Literal, string? Attribute)[] NamingParts =
+    [
+        ("seed.", null), (null, CompanyKey), (".", null), (null, DepartmentKey), (".", null), (null, SubgroupKey),
+    ];
+
+    /// <summary>The longest name the seed's naming rule may make.</summary>
+    public const int NamingMaxLength = 32;
+
     /// <summary>The birthright grant: joiners in the pilot department get the directory readers group, with no per-person approval.</summary>
     public const string BirthrightKey = "seed_joiner_directory";
 

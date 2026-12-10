@@ -1,5 +1,6 @@
 using System.Globalization;
 using IAM.BuildingBlocks.Persistence;
+using IAM.Modules.Account.Application.Accounts;
 using IAM.Modules.Catalog.Application.Applications;
 using IAM.Modules.Catalog.Application.Entitlements;
 using IAM.Modules.Identity.Application.Attributes;
@@ -82,6 +83,7 @@ internal sealed class SeedRunner(IServiceProvider services, SeedActors actors)
             }
         }
 
+        await NamingRuleAsync(report.Applications[SeedPlan.DirectoryApplication], report, cancellationToken).ConfigureAwait(false);
         foreach (var rule in SeedPlan.SodRules)
         {
             await SodRuleAsync(rule, report, cancellationToken).ConfigureAwait(false);
@@ -194,7 +196,7 @@ internal sealed class SeedRunner(IServiceProvider services, SeedActors actors)
 
         var settings = new EntitlementSettingsText(
             "SecurityGroup",
-            $"CN={entitlement.Key},OU=Groups,DC=corp,DC=test",
+            SeedPlan.GroupName(entitlement.Key),
             entitlement.DisplayName,
             "Person",
             actors.Owner,
@@ -218,6 +220,34 @@ internal sealed class SeedRunner(IServiceProvider services, SeedActors actors)
     }
 
     // ---- SoD rules and the birthright policy (Policy, DL-112) --------------------------------------------------------------
+
+    // ---- Naming rule (Account, DL-089, DL-129) -----------------------------------------------------------------------------
+
+    /// <summary>The directory application's Primary-account naming rule: drafted and proposed by the maker, approved by the checker.</summary>
+    private async Task NamingRuleAsync(Guid directoryApplication, SeedReport report, CancellationToken cancellationToken)
+    {
+        var what = $"naming rule {SeedPlan.DirectoryApplication}/{SeedPlan.NamedAccountType}";
+        var existing = await As(actors.Maker, (IAccountAdministration a) => a.FindNamingRuleAsync(directoryApplication, SeedPlan.NamedAccountType, cancellationToken)).ConfigureAwait(false);
+        if (existing is not null)
+        {
+            if (existing.Active is null || existing.Draft is not null)
+            {
+                throw new SeedStoppedException($"{what} exists but isn't active, or has a draft. Finish or withdraw it in the portal, then run the seed again.");
+            }
+
+            report.Found(what);
+            return;
+        }
+
+        var parts = SeedPlan.NamingParts.Select(p => (NamePartText?)new NamePartText(p.Literal, p.Attribute, [], null)).ToList();
+        var proposed = await Step(what, () => As(actors.Maker, async (IAccountAdministration a) =>
+        {
+            await a.SetNamingDraftAsync(directoryApplication, SeedPlan.NamedAccountType, null, parts, SeedPlan.NamingMaxLength, cancellationToken).ConfigureAwait(false);
+            return await a.ProposeNamingRuleAsync(directoryApplication, SeedPlan.NamedAccountType, Reason, cancellationToken).ConfigureAwait(false);
+        })).ConfigureAwait(false);
+        await Step(what, () => As(actors.Checker, (IAccountAdministration a) => a.ApproveNamingRuleAsync(proposed.Id, proposed.ContentHash, Reason, cancellationToken))).ConfigureAwait(false);
+        report.Made(what);
+    }
 
     private async Task SodRuleAsync(SeedSodRule rule, SeedReport report, CancellationToken cancellationToken)
     {

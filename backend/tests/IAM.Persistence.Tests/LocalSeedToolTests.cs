@@ -150,10 +150,17 @@ public sealed class LocalSeedToolTests : IDisposable
         SeedFiles.WriteProvisioningSettings(_directory, application);
         using var lifecycle = JsonDocument.Parse(File.ReadAllText(Path.Combine(_directory, SeedFiles.LifecycleSettingsName)));
         lifecycle.RootElement.GetProperty("Lifecycle").GetProperty("MockHr").GetProperty("Source").GetString().ShouldBe(SeedPlan.HrSource);
-        using var provisioning = JsonDocument.Parse(File.ReadAllText(Path.Combine(_directory, SeedFiles.ProvisioningSettingsName)));
-        var connector = provisioning.RootElement.GetProperty("Provisioning").GetProperty("Connectors")[0];
-        connector.GetProperty("ConnectorKey").GetString().ShouldBe("mock-ad");
-        connector.GetProperty("ApplicationId").GetString().ShouldBe(application.ToString("D"));
+
+        // Read as the worker reads settings (DL-129): the binding, and a mock directory the worker's own check accepts.
+        var provisioning = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(_directory, SeedFiles.ProvisioningSettingsName)).Build();
+        provisioning["Provisioning:Connectors:0:ConnectorKey"].ShouldBe("mock-ad");
+        provisioning["Provisioning:Connectors:0:ApplicationId"].ShouldBe(application.ToString("D"));
+        var mock = IAM.Workers.Provisioning.MockDirectorySettings.From(provisioning, IAM.Workers.Provisioning.ProvisioningWorkerHost.Bindings(provisioning));
+        mock.ShouldSatisfyAllConditions(
+            m => m.BaseDn.ShouldBe(SeedPlan.DirectoryBaseDn),
+            m => m.Containers.ShouldBe([SeedPlan.AccountContainer, SeedPlan.GroupContainer]),
+            m => m.Groups.ShouldBe(SeedPlan.DirectoryGroups));
     }
 
     [Fact]

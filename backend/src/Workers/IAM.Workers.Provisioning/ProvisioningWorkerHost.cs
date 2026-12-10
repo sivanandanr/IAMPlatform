@@ -34,8 +34,8 @@ namespace IAM.Workers.Provisioning;
 /// and the reviewed connector allowlist (<c>Provisioning:Connectors</c>), all checked before it runs. It writes as the fixed
 /// system actor <c>system:provisioning</c>, and every permission check says no. Since DL-094 it also runs planned items on
 /// their targets (<c>Provisioning:Runner</c>) and records the accounts it created (the account login). The only target is
-/// the in-memory mock AD connector (<c>Provisioning:Targets:mock-ad:BaseDn</c>): never production-ready (rule 10), and it
-/// starts empty, so its containers and groups must exist before anything can be created in it.
+/// the in-memory mock AD connector (<see cref="MockDirectorySettings"/>): never production-ready (rule 10). It holds only the
+/// OUs and groups its settings list (DL-129), and forgets everything it was given when the worker stops.
 /// </summary>
 public static class ProvisioningWorkerHost
 {
@@ -45,7 +45,7 @@ public static class ProvisioningWorkerHost
 
     public const string ConnectorsSection = "Provisioning:Connectors";
 
-    public const string MockBaseDnSetting = "Provisioning:Targets:mock-ad:BaseDn";
+    public const string MockBaseDnSetting = MockDirectorySettings.Section + ":BaseDn";
 
     /// <summary>The most applications the allowlist may name.</summary>
     public const int MaxBindings = 500;
@@ -85,7 +85,10 @@ public static class ProvisioningWorkerHost
         services.AddRequestItemSource();
         services.AddCatalogInfrastructure();
         services.AddAccountInfrastructure();
-        services.AddProvisioningInfrastructure(Bindings(configuration));
+        var bindings = Bindings(configuration);
+        services.AddProvisioningInfrastructure(bindings);
+        // DL-129: what the mock directory holds, checked against the bindings before anything runs.
+        var mockDirectory = MockDirectorySettings.From(configuration, bindings);
         // The ledger's signing keys (DL-110): from the worker's secret configuration; it doesn't start without them.
         services.AddSingleton(LedgerKeyring.From(configuration));
         services.AddSingleton<IOperationLedger, DurableOperationLedger>();
@@ -96,8 +99,12 @@ public static class ProvisioningWorkerHost
             runner.GetValue<int?>("IntervalSeconds"), runner.GetValue<int?>("BatchSize"), runner.GetValue<int?>("LeaseSeconds"),
             runner.GetValue<int?>("MaxAttempts"), runner.GetValue<int?>("RetryDelaySeconds"), runner.GetValue<int?>("StepTimeoutSeconds"),
             runner.GetValue<int?>("UndoMaxAttempts"), runner.GetValue<int?>("MaxPostponements")));
-        var baseDn = configuration[MockBaseDnSetting] ?? MockActiveDirectoryConnector.DefaultBaseDn;
-        services.AddSingleton(sp => new MockActiveDirectoryConnector(ConnectorSettings.Default, sp.GetRequiredService<IOperationLedger>(), baseDn, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp =>
+        {
+            var directory = new MockActiveDirectoryConnector(ConnectorSettings.Default, sp.GetRequiredService<IOperationLedger>(), mockDirectory.BaseDn, sp.GetRequiredService<TimeProvider>());
+            mockDirectory.Fill(directory);
+            return directory;
+        });
         services.AddSingleton<IProvisioningTargets>(sp => new ConnectorTargets(new Dictionary<string, IProvisioningTarget>(StringComparer.Ordinal)
         {
             ["mock-ad"] = new ConnectorTarget(sp.GetRequiredService<MockActiveDirectoryConnector>()),
