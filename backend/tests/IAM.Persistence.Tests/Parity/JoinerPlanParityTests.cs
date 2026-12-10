@@ -94,6 +94,19 @@ public sealed class JoinerPlanParityTests(ParityDatabase db)
         var secondPlan = (await PlanAsync(secondEvent)).Items.Where(i => i.PolicyId == standard || i.PolicyId == finance1).ToList();
         Item(secondPlan, vpn).ShouldSatisfyAllConditions(i => i.Classification.ShouldBe(JoinerPlanRules.BirthrightAuto), i => i.Reason.ShouldBeNull(), i => i.ProvisionFrom.ShouldBe(Start.AddDays(-3)));
         Item(secondPlan, finance).Classification.ShouldBe(JoinerPlanRules.BirthrightAuto);
+
+        // DL-128: the real reader provisioning uses (read-only login), not a test double: the due grants and one by id.
+        await using var reader = TestSupport.CreateLifecycle(db.Provider, db.LifecycleReaderConnectionString);
+        var plans = new JoinerPlanItems(reader);
+        var auto = Item(secondPlan, vpn);
+        var due = await plans.ListDueAsync(Start.AddDays(-3), Start.AddDays(-3), 0, IJoinerPlanItems.MaxPage, Ct);
+        due.Select(g => g.PlanItemId).ShouldContain(auto.Id);
+        due.ShouldAllBe(g => g.Classification == JoinerPlanRules.BirthrightAuto && g.ProvisionFrom == Start.AddDays(-3));
+        (await plans.ListDueAsync(Start.AddDays(-2), Start.AddDays(30), 0, IJoinerPlanItems.MaxPage, Ct)).Select(g => g.PlanItemId).ShouldNotContain(auto.Id);
+        var found = (await plans.FindAsync(auto.Id, Ct)).ShouldNotBeNull();
+        found.ShouldSatisfyAllConditions(g => g.PersonId.ShouldBe(alone.PersonId), g => g.EntitlementId.ShouldBe(vpn), g => g.HrEventId.ShouldBe(secondEvent));
+        (await plans.FindAsync(Item(mine, email).Id, Ct)).ShouldBeNull("an exception approval is never a birthright grant");
+        (await plans.ListForPersonAsync(alone.PersonId, Ct)).Select(g => g.PlanItemId).ShouldContain(auto.Id);
     }
 
     [Fact]

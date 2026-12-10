@@ -107,7 +107,8 @@ public static class ProvisioningWorkerHost
         // DL-115: birthright grants from joiner plans, checked again against the plan (lifecycle login), the person (identity login)
         // and the published policies (policy login), each through its module's contract only.
         services.AddIdentityInfrastructure();
-        services.AddLifecycleInfrastructure();
+        services.AddPersonLinkIntegrity();
+        services.AddLifecycleQueries();
         services.AddPolicyInfrastructure();
         var birthright = configuration.GetSection(BirthrightIntakeSettings.Section);
         services.AddBirthrightProvisioning(BirthrightIntakeSettings.Create(

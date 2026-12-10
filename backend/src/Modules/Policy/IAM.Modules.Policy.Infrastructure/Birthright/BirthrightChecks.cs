@@ -7,6 +7,7 @@ using IAM.Modules.Policy.Domain.Changes;
 using IAM.Modules.Policy.Domain.Rules;
 using IAM.Modules.Policy.Domain.Sod;
 using IAM.Modules.Policy.Infrastructure.Persistence;
+using IAM.Modules.Policy.Infrastructure.Sod;
 using Microsoft.EntityFrameworkCore;
 
 namespace IAM.Modules.Policy.Infrastructure.Birthright;
@@ -109,19 +110,6 @@ public sealed class BirthrightChecks(IEntitlementDirectory entitlements, IWorkgr
     }
 
     /// <summary>Active SoD rules both of whose entitlements are in <paramref name="entitlementIds"/>.</summary>
-    public async Task<IReadOnlyList<SodRule>> ConflictsAsync(IReadOnlyCollection<Guid> entitlementIds, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(entitlementIds);
-        if (entitlementIds.Count < 2)
-        {
-            return [];
-        }
-
-        var ids = entitlementIds.Distinct().ToList();
-        return await db.SodRules.AsNoTracking()
-            .Where(r => r.State == SodRuleState.Active && ids.Contains(r.FirstEntitlementId) && ids.Contains(r.SecondEntitlementId))
-            .OrderBy(r => r.Key)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-    }
+    public Task<IReadOnlyList<SodRule>> ConflictsAsync(IReadOnlyCollection<Guid> entitlementIds, CancellationToken cancellationToken) =>
+        SodConflictQuery.ActiveAsync(db, entitlementIds, cancellationToken);
 }

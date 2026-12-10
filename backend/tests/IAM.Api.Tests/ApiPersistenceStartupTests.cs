@@ -21,6 +21,15 @@ public sealed class ApiPersistenceStartupTests
     }
 
     [Fact]
+    public void ApiStartsInDevelopmentWithEveryServiceItRegisters()
+    {
+        // DL-128: Development checks every registered service at start, so a module the API needs but doesn't register fails here.
+        using var host = new ApiTestHost(environment: "Development", authority: "http://localhost:8180/realms/iam-dev", requireHttpsMetadata: false);
+        using var client = host.CreateClient();
+        client.ShouldNotBeNull();
+    }
+
+    [Fact]
     public void ApiRefusesToStartWithoutModuleConnectionString()
     {
         using var host = new ApiTestHost(identityConnectionString: null);

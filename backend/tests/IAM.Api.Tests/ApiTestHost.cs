@@ -54,13 +54,23 @@ public sealed class ApiTestHost : IDisposable
             // P0-013b (DL-121): the API doesn't start without the audit keys. Made up, used by no deployment.
             builder.UseSetting("Audit:Integrity:ActiveKeyId", "api-test-1");
             // DL-124: secrets reach the host as secret files, as in a deployment.
-            _secrets.Add("Audit:Integrity:Keys:api-test-1", Convert.ToBase64String([.. Enumerable.Range(1, 32).Select(i => (byte)i)]));
-            builder.UseSetting("Secrets:Directory", _secrets.Directory);
-
-            // DL-124(k): outside Development every connection string needs its password file. Made up; nothing is opened with it.
-            foreach (var schema in Schemas)
+            // In Development a secret directory is refused (DL-124) and secrets are ordinary settings, as from user secrets.
+            var development = string.Equals(environment, "Development", StringComparison.Ordinal);
+            var auditKey = Convert.ToBase64String([.. Enumerable.Range(1, 32).Select(i => (byte)i)]);
+            if (development)
             {
-                _secrets.Add($"DatabasePasswords:{schema}", "unused-test-password");
+                builder.UseSetting("Audit:Integrity:Keys:api-test-1", auditKey);
+            }
+            else
+            {
+                _secrets.Add("Audit:Integrity:Keys:api-test-1", auditKey);
+                builder.UseSetting("Secrets:Directory", _secrets.Directory);
+
+                // DL-124(k): outside Development every connection string needs its password file. Made up; nothing is opened with it.
+                foreach (var schema in Schemas)
+                {
+                    _secrets.Add($"DatabasePasswords:{schema}", "unused-test-password");
+                }
             }
 
             // The SQL Server driver can't read a PostgreSQL-style placeholder, and the password is now joined by the driver.

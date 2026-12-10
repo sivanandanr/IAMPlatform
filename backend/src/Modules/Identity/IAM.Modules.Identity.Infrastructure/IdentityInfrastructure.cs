@@ -28,12 +28,9 @@ public static class IdentityInfrastructure
         services.TryAddScoped<PersonRegistry>();
         services.TryAddScoped<IPersonRegistry>(sp => sp.GetRequiredService<PersonRegistry>());
         services.TryAddScoped<IPersonDirectory>(sp => sp.GetRequiredService<PersonRegistry>());
-        services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonAnonymisationAdministration, PersonAnonymisationService>();
 
         // People linked to sign-in ids by a second person (DL-116): requests for a linked sign-in id read the person's current HR values.
-        services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonLinkAdministration, PersonLinkService>();
         services.TryAddScoped<IPersonLinks, PersonLinks>();
-        services.TryAddScoped<IPersonLinkIntegrity, PersonLinkIntegrityCheck>();
         services.TryAddSingleton(IAM.Modules.Identity.Application.People.PersonLinkEvidenceSettings.None);
         services.TryAddScoped<IPersonAttributeSource, LinkedPersonAttributeSource>();
         foreach (var action in PersonAuditActions.All.Concat(PersonAnonymisationAuditActions.All).Concat(PersonLinkAuditActions.All))
@@ -41,6 +38,31 @@ public static class IdentityInfrastructure
             services.AddSingleton(new AuditActionRegistration(action));
         }
 
+        return services;
+    }
+
+    /// <summary>
+    /// The administration services the API offers (DL-128): anonymisation (DL-113), proposing and deciding links (DL-116) and the
+    /// link integrity check. Workers don't register these, so they don't need what these need, such as the audit trail.
+    /// The host also calls <c>AddAuditTrail</c>.
+    /// </summary>
+    public static IServiceCollection AddIdentityAdministration(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddIdentityInfrastructure();
+        services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonAnonymisationAdministration, PersonAnonymisationService>();
+        services.TryAddScoped<IAM.Modules.Identity.Application.People.IPersonLinkAdministration, PersonLinkService>();
+        return services.AddPersonLinkIntegrity();
+    }
+
+    /// <summary>
+    /// The check that a person's link agrees with its audit records (DL-120), for modules that act on a link (requests,
+    /// provisioning). It reads the audit trail: the host also calls <c>AddAuditTrail</c>, with the audit reader login.
+    /// </summary>
+    public static IServiceCollection AddPersonLinkIntegrity(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddScoped<IPersonLinkIntegrity, PersonLinkIntegrityCheck>();
         return services;
     }
 }

@@ -178,4 +178,5 @@ One row per decision. "Approved with conditions" lists the conditions; "Sent bac
 | DL-125 and ADR-0032 (container images, CI SBOM and scan gate), R-049, the `.trivy-exceptions` entry for CVE-2026-136270 (expires 2026-12-23) | DevOps lead + Security Architect | | | | |
 | DL-126 (local seed dataset), the ADR-0001 amendment for tools, R-050 | Lead Solution Architect + Security Architect | | | | |
 | DL-127 (one-command local setup), R-051 | Lead Solution Architect + Security Architect | | | | |
+| DL-128 (workers register only what they use; provisioning runner could not be created), R-052 | Lead Solution Architect + Security Architect | | | | |
 | Open decisions in 2.7 | Business owners / BA | | | | |

@@ -21,7 +21,7 @@ public static class IdentityModule
     public static IServiceCollection AddIdentityModule(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddIdentityInfrastructure();
+        services.AddIdentityAdministration();
         services.AddExceptionHandler<AttributeExceptionHandler>();
         services.AddSingleton<FluentValidation.IValidator<RegisterAttributeBody>, RegisterAttributeBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<UpdateDraftBody>, UpdateDraftBodyValidator>();
