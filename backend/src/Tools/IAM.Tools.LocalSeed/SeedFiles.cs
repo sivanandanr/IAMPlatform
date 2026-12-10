@@ -66,19 +66,16 @@ internal static class SeedFiles
         w.WriteEndObject();
     });
 
-    /// <summary>Settings for the Provisioning worker: the seed's directory application runs on the mock AD connector (never production-ready, rule 10).</summary>
+    /// <summary>
+    /// Settings for the Provisioning worker (DL-129): the seed's directory application runs on the mock AD connector (never
+    /// production-ready, rule 10), and the mock holds the seed's OUs and groups. Flat keys, as user secrets store them.
+    /// </summary>
     public static void WriteProvisioningSettings(string directory, Guid directoryApplication) => Write(Path.Combine(directory, ProvisioningSettingsName), w =>
     {
-        w.WriteStartObject("Provisioning");
-        w.WriteStartArray("Connectors");
-        w.WriteStartObject();
-        w.WriteString("ApplicationId", directoryApplication.ToString("D"));
-        w.WriteString("ConnectorKey", "mock-ad");
-        w.WriteString("AccountContainer", "OU=Users,DC=corp,DC=test");
-        w.WriteString("GroupContainer", "OU=Groups,DC=corp,DC=test");
-        w.WriteEndObject();
-        w.WriteEndArray();
-        w.WriteEndObject();
+        foreach (var (key, value) in SeedPlan.ProvisioningSettings(directoryApplication))
+        {
+            w.WriteString(key, value);
+        }
     });
 
     private static void Write(string path, Action<Utf8JsonWriter> body)

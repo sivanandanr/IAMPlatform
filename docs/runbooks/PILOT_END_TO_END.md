@@ -14,7 +14,9 @@ Each step names the permission it needs. Maker and checker must be **different p
 | Administrators and roles | bootstrap, then role changes by two people | `ACCESS_CONTROL_BOOTSTRAP.md` |
 | A published attribute about the person from the mock source (for example `department`, Code, Internal) | `identity.attributes.manage`, then `.approve` | `LOCAL_ENVIRONMENT.md` |
 | An active application with two entitlements whose owners accepted them (one for birthright, one to request) and a third that conflicts with the first | `catalog.*` | `LOCAL_ENVIRONMENT.md` |
-| The application bound to `mock-ad` (`Provisioning:Connectors:N:*`) with its group container; the groups and containers created in the mock | provisioning worker settings | `LOCAL_ENVIRONMENT.md` |
+| The application bound to `mock-ad` (`Provisioning:Connectors:N:*`), and the mock holding those OUs and the entitlements' groups (`Provisioning:Targets:mock-ad:BaseDn`, `Containers:N`, `Groups:N`, DL-129; the worker refuses to start if a `mock-ad` binding names an OU that isn't listed). The local setup writes both for the seed | provisioning worker settings | `LOCAL_SEED_DATASET.md` |
+| A naming rule for the application's new accounts (`PUT …/naming-rules/{type}/draft`, then a change request a second person approves), or a matrix rule with a naming level. Without either, a request for a new Primary or Secondary account is refused (`NoAccountName`): the requester can't name it. The seed makes one for `seed_directory` (DL-129) | `account.accounts.manage`, then `.approve` | `LOCAL_SEED_DATASET.md` |
+| Two people who may link people to sign-in ids: one with `identity.people.link`, another with `identity.people.approve-link`. No built-in role has these actions: define a role for each and assign them, by two people (the two actions can't be held by one person) | `administration.changes.propose`, then `.approve` | `ACCESS_CONTROL_BOOTSTRAP.md` |
 | A published birthright policy granting the first entitlement to joiners whose `department` matches | `policy.birthright.manage`, then `.approve` | `BIRTHRIGHT_POLICY_ADMINISTRATION.md` |
 | An active SoD rule pairing the first and the third entitlement | `policy.sod.manage`, then `.approve` | `BIRTHRIGHT_POLICY_ADMINISTRATION.md` |
 | An approval matrix that routes the second entitlement on `department` to the entitlement owner | `policy.matrix.manage`, then `.approve` | `LOCAL_ENVIRONMENT.md` |
@@ -61,7 +63,7 @@ The HR worker records the event and the person, and plans their birthright grant
 There is no portal screen for people yet. To find the person's id, a database reader with read-only rights runs, with parameters, `SELECT Id FROM identity.Person WHERE Source = @source AND EmployeeId = @employeeId`. Don't copy the employee id anywhere else.
 
 ## 2. Link the joiner to their sign-in id (before the provision date)
-1. Someone with `identity.people.link` proposes: `POST /api/identity/people/{personId}/link-requests` with `{ "signInId": "<the joiner's sign-in id>", "reason": "New joiner P0-018 pilot" }`. They can't propose their own sign-in id.
+1. Someone with `identity.people.link` proposes: `POST /api/identity/people/{personId}/link-requests` with `{ "signInId": "<the joiner's sign-in id>", "reason": "New joiner P0-018 pilot", "evidenceNote": "<what you checked>" }`. The evidence note is required (see "Proposing and checking a link"). They can't propose their own sign-in id (`SelfLink`).
 2. A **different** person with `identity.people.approve-link`, who is not the joiner, reads `GET /api/identity/person-link-requests/{id}`, checks the sign-in id belongs to the person HR describes, and approves: `POST /api/identity/person-link-requests/{id}/approve` with `{ "reason": "Checked against HR" }`. Rejecting needs a reason; the maker can withdraw.
 
 A link **never changes**: a wrong one can't be edited, so check before approving. Once linked, the joiner's current HR values reach the approval matrix and naming rules, and their birthright account is owned by their sign-in id. Link **before** the provision date: an account made earlier stays owned by `person:<id>` (it isn't moved).
@@ -75,7 +77,7 @@ On the provision date the provisioning worker takes the grant, checks it again (
 Signed in as the joiner, request the third entitlement: `POST /api/request/items`. Expect **409** with `code: SodConflict`. The refusal is audited with the rule's id; the access held isn't named. The same check runs again before an approved item is provisioned: an item that would break a rule approved in the meantime is blocked as `SodConflict`.
 
 ## 5. Requested access is routed, approved and provisioned
-1. Signed in as the joiner, request the second entitlement. The matrix routes it on the joiner's `department` value; an unlinked or stale value gets no route (`NoRoute`), never a guess.
+1. Signed in as the joiner, request the second entitlement: `POST /api/request/items` with the joiner's sign-in id as `beneficiary`, the `entitlementId`, and either an `accountId` or a `newAccountType`. For a new Primary or Secondary account leave out `newAccountName`: the naming rule makes it, or a naming level gives it later. The matrix routes it on the joiner's `department` value; an unlinked or stale value gets no route (`NoRoute`), never a guess. The SoD check counts the joiner's planned birthright grants and waiting requests too, not only access held.
 2. The entitlement owner decides on `POST /api/workflow/instances/{id}/decisions` and, if the route has a naming level, gives the account name (`PUT /api/request/items/{id}/account-name`) and completes it (`POST /api/workflow/instances/{id}/completions`).
 3. The provisioning worker checks the approval against the audit store, checks SoD again and runs it on the mock.
 

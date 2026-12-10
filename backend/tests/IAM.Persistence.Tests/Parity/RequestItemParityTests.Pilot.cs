@@ -32,6 +32,7 @@ using IAM.Modules.Workflow.Contracts;
 using IAM.Modules.Workflow.Infrastructure.Approvals;
 using IAM.Workers.Provisioning;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Shouldly;
 
 namespace IAM.Persistence.Tests.Parity;
@@ -79,14 +80,17 @@ public sealed partial class RequestItemParityTests
         }
 
         // 3. Birthright: the plan item is taken and run; the new Primary account is the sign-in id's.
+        // The mock is filled from settings, as the worker fills it (DL-129), not by hand.
         var mock = new MockActiveDirectoryConnector(ConnectorSettings.Default, new InMemoryOperationLedger(), "DC=corp,DC=test");
-        mock.AddContainer("Users");
-        var groups = mock.AddContainer("Groups");
-        foreach (var entitlement in new[] { world.Standard, world.Privileged })
+        var mockSettings = new Dictionary<string, string?>
         {
-            var dn = await TechnicalNameAsync(entitlement);
-            mock.AddGroup(dn["CN=".Length..dn.IndexOf(',', StringComparison.Ordinal)], groups);
-        }
+            [$"{MockDirectorySettings.Section}:BaseDn"] = "DC=corp,DC=test",
+            [$"{MockDirectorySettings.Section}:Containers:0"] = "OU=Users,DC=corp,DC=test",
+            [$"{MockDirectorySettings.Section}:Containers:1"] = "OU=Groups,DC=corp,DC=test",
+            [$"{MockDirectorySettings.Section}:Groups:0"] = await TechnicalNameAsync(world.Standard),
+            [$"{MockDirectorySettings.Section}:Groups:1"] = await TechnicalNameAsync(world.Privileged),
+        };
+        MockDirectorySettings.From(new ConfigurationBuilder().AddInMemoryCollection(mockSettings).Build(), []).Fill(mock);
 
         var plans = new PilotPlans();
         var grant = await plans.GrantAsync(db.Provider, db.CatalogAppConnectionString, person, source, world.Standard, correlation);

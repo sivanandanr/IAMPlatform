@@ -1,3 +1,5 @@
+using IAM.Connectors.ActiveDirectory.Mock;
+using IAM.Connectors.Sdk;
 using IAM.Tools.LocalSeed;
 using IAM.Workers.Lifecycle;
 using IAM.Workers.Notification;
@@ -46,8 +48,35 @@ public sealed class WorkerDevelopmentStartupTests
         scope.ServiceProvider.GetRequiredService<IAM.Modules.Provisioning.Infrastructure.Items.BirthrightIntake>().ShouldNotBeNull();
     }
 
+    /// <summary>
+    /// DL-129: the worker built with the settings local setup writes holds the seed's OUs and every seed directory group,
+    /// so an approved seed request (or a birthright grant) has somewhere to go. Before, the mock started empty under another base DN.
+    /// </summary>
+    [Fact]
+    public async Task TheProvisioningWorkersMockHoldsTheSeedDirectory()
+    {
+        using var host = ProvisioningWorkerHost.Build(Development, ProvisioningSettings);
+        var directory = host.Services.GetRequiredService<MockActiveDirectoryConnector>();
+
+        directory.BaseDn.ShouldBe(SeedPlan.DirectoryBaseDn);
+        foreach (var container in new[] { SeedPlan.AccountContainer, SeedPlan.GroupContainer })
+        {
+            (await directory.ReadAsync(new ObjectRef(ObjectTypes.Container, container), CancellationToken.None)).ShouldNotBeNull(container);
+        }
+
+        SeedPlan.DirectoryGroups.Count.ShouldBe(SeedPlan.Applications.Single(a => a.Key == SeedPlan.DirectoryApplication).Entitlements.Length);
+        foreach (var group in SeedPlan.DirectoryGroups)
+        {
+            (await directory.ReadAsync(new ObjectRef(ObjectTypes.Entitlement, group), CancellationToken.None)).ShouldNotBeNull(group);
+        }
+    }
+
+    /// <summary>The seed's directory application, bound to the mock exactly as local setup binds it (DL-129).</summary>
+    private static readonly Guid SeedDirectoryApplication = Guid.Parse("0193f1c0-5eed-7000-8000-00000000a001");
+
     private static KeyValuePair<string, string?>[] ProvisioningSettings =>
     [
+        .. SeedPlan.ProvisioningSettings(SeedDirectoryApplication).Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)),
         .. Schemas("IAM.Workers.Provisioning"),
         .. Broker("iam-provisioning"),
         .. TestLedgerKeys.Settings,

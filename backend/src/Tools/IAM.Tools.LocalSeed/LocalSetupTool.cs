@@ -441,7 +441,7 @@ internal sealed class LocalSetupRun(LocalSetupTool.Target target, TextWriter out
         secrets.Save();
     }
 
-    /// <summary>Points the Lifecycle worker at the seed's HR file and binds the seed's directory application to the mock AD connector.</summary>
+    /// <summary>Points the Lifecycle worker at the seed's HR file and binds the seed's directory application to the mock AD connector, with the mock's OUs and groups (DL-129).</summary>
     private void WriteSeedSettings(string directory, Guid directoryApplication)
     {
         var lifecycle = UserSecretsFile.Open(secretsPath(LocalHosts.Named("IAM.Workers.Lifecycle").UserSecretsId));
@@ -450,10 +450,11 @@ internal sealed class LocalSetupRun(LocalSetupTool.Target target, TextWriter out
         lifecycle.Save();
 
         var provisioning = UserSecretsFile.Open(secretsPath(LocalHosts.Named("IAM.Workers.Provisioning").UserSecretsId));
-        provisioning.Set("Provisioning:Connectors:0:ApplicationId", directoryApplication.ToString("D"));
-        provisioning.Set("Provisioning:Connectors:0:ConnectorKey", "mock-ad");
-        provisioning.Set("Provisioning:Connectors:0:AccountContainer", "OU=Users,DC=corp,DC=test");
-        provisioning.Set("Provisioning:Connectors:0:GroupContainer", "OU=Groups,DC=corp,DC=test");
+        foreach (var (key, value) in SeedPlan.ProvisioningSettings(directoryApplication))
+        {
+            provisioning.Set(key, value);
+        }
+
         provisioning.Save();
     }
 

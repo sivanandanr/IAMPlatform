@@ -111,7 +111,7 @@ public sealed class LocalSetupParityTests(EmptyServer server) : IDisposable
         lines.Count(l => l.StartsWith("created  role ", StringComparison.Ordinal)).ShouldBe(DevUsers.Roles.Count);
         lines.Count(l => l.StartsWith("created  ", StringComparison.Ordinal) && !l.Contains("schema ", StringComparison.Ordinal)
             && !l.Contains("role ", StringComparison.Ordinal) && !l.Contains("access control", StringComparison.Ordinal)
-            && !l.Contains(SeedFiles.HrFileName, StringComparison.Ordinal)).ShouldBe(32);
+            && !l.Contains(SeedFiles.HrFileName, StringComparison.Ordinal)).ShouldBe(33, "the seed's items, with its naming rule (DL-129)");
         File.Exists(Path.Combine(seed, SeedFiles.HrFileName)).ShouldBeTrue();
 
         // The bootstrap's own login is gone again.
@@ -130,7 +130,14 @@ public sealed class LocalSetupParityTests(EmptyServer server) : IDisposable
         lifecycle["Lifecycle:MockHr:Source"].ShouldBe(SeedPlan.HrSource);
         lifecycle["Lifecycle:MockHr:Path"].ShouldBe(Path.Combine(seed, SeedFiles.HrFileName));
         lifecycle["Audit:Integrity:Keys:local-1"].ShouldBe(api["Audit:Integrity:Keys:local-1"]);
-        Secrets("iam-platform-provisioning-worker-local")["Provisioning:Connectors:0:ConnectorKey"].ShouldBe("mock-ad");
+        var provisioningWorker = Secrets("iam-platform-provisioning-worker-local");
+        provisioningWorker["Provisioning:Connectors:0:ConnectorKey"].ShouldBe("mock-ad");
+
+        // DL-129: the mock directory the worker starts with is the seed's, from the one list the seed file also has.
+        foreach (var (key, value) in SeedPlan.ProvisioningSettings(Guid.Parse(provisioningWorker["Provisioning:Connectors:0:ApplicationId"])))
+        {
+            provisioningWorker[key].ShouldBe(value, key);
+        }
 
         // Every stored password connects as its login.
         foreach (var schema in IamDatabaseSetup.MigrationOrder)

@@ -1,5 +1,6 @@
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security;
+using IAM.Modules.Account.Application.Accounts;
 using IAM.Modules.Administration.Domain.Access;
 using IAM.Modules.Audit.Infrastructure;
 using IAM.Modules.Catalog.Application.Applications;
@@ -61,9 +62,9 @@ public sealed class LocalSeedParityTests(ParityDatabase db) : IDisposable
             first = await new SeedRunner(services, actors).RunAsync(Ct);
         }
 
-        // 3 attributes, 1 workgroup, 4 applications, 20 entitlements, 2 SoD rules, 1 birthright policy, 1 matrix.
+        // 3 attributes, 1 workgroup, 4 applications, 20 entitlements, 1 naming rule (DL-129), 2 SoD rules, 1 birthright policy, 1 matrix.
         first.ShouldSatisfyAllConditions(
-            r => r.Created.ShouldBe(32, string.Join('\n', r.Lines)),
+            r => r.Created.ShouldBe(33, string.Join('\n', r.Lines)),
             r => r.Existing.ShouldBe(0),
             r => r.Entitlements.Count.ShouldBe(20),
             r => r.Applications.Count.ShouldBe(4));
@@ -99,6 +100,13 @@ public sealed class LocalSeedParityTests(ParityDatabase db) : IDisposable
             (await scope.ServiceProvider.GetRequiredService<IBirthrightPolicyAdministration>().ListAsync(Ct))
                 .ShouldContain(p => p.Key == SeedPlan.BirthrightKey && p.ActiveVersion == 1 && p.DraftVersion == null);
             (await scope.ServiceProvider.GetRequiredService<IApprovalMatrixAdministration>().FindAsync(Ct)).ShouldNotBeNull().Active.ShouldNotBeNull();
+
+            // DL-129: the directory's Primary accounts are named by an active rule, so a seed joiner can request access with a new account.
+            var naming = (await scope.ServiceProvider.GetRequiredService<IAccountAdministration>()
+                .FindNamingRuleAsync(first.Applications[SeedPlan.DirectoryApplication], SeedPlan.NamedAccountType, Ct)).ShouldNotBeNull();
+            naming.ShouldSatisfyAllConditions(
+                n => n.Draft.ShouldBeNull(),
+                n => n.Active.ShouldNotBeNull().Parts.Select(p => p.Attribute).OfType<string>().ShouldBe([SeedPlan.CompanyKey, SeedPlan.DepartmentKey, SeedPlan.SubgroupKey]));
         }
 
         // Every change has its maker and a different checker in the audit trail; the seed has no identity of its own.
@@ -106,14 +114,14 @@ public sealed class LocalSeedParityTests(ParityDatabase db) : IDisposable
         {
             var actorsSeen = await audit.Events.AsNoTracking().Select(e => e.ActorId).Distinct().ToListAsync(Ct);
             actorsSeen.ShouldBeSubsetOf([Maker, Checker, Owner]);
-            (await audit.Events.AsNoTracking().CountAsync(e => e.ActorId == Checker && e.Action.EndsWith("approved"), Ct)).ShouldBeGreaterThanOrEqualTo(31);
+            (await audit.Events.AsNoTracking().CountAsync(e => e.ActorId == Checker && e.Action.EndsWith("approved"), Ct)).ShouldBeGreaterThanOrEqualTo(32);
         }
 
         // Again: everything is found, nothing is made, the matrix is kept.
         await using (var services = Services())
         {
             var second = await new SeedRunner(services, actors).RunAsync(Ct);
-            second.ShouldSatisfyAllConditions(r => r.Created.ShouldBe(0), r => r.Existing.ShouldBe(32));
+            second.ShouldSatisfyAllConditions(r => r.Created.ShouldBe(0), r => r.Existing.ShouldBe(33));
         }
 
         // The people: through the real HR sync (DL-111), with their codes and leading zeros as sent.
@@ -196,6 +204,7 @@ public sealed class LocalSeedParityTests(ParityDatabase db) : IDisposable
             "policy" => db.PolicyAppConnectionString,
             "configuration" => db.AdministrationAppConnectionString,
             "audit" => db.AuditAppConnectionString,
+            "account" => db.AccountAppConnectionString,
             _ => throw new InvalidOperationException($"The seed uses no {schema} login."),
         };
     }

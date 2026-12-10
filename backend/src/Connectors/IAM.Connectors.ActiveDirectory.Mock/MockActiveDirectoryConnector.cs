@@ -110,6 +110,9 @@ public sealed class MockActiveDirectoryConnector : ConnectorBase
     /// <summary>Mock only: adds an OU, as an administrator would outside IAM.</summary>
     public ObjectRef AddContainer(string ou) => Add(ObjectTypes.Container, $"OU={ou},{_baseDn}", new Node(ObjectTypes.Container));
 
+    /// <summary>Mock only: adds an OU by its full name, which may sit inside other OUs (DL-129). Adding one that exists changes nothing.</summary>
+    public ObjectRef AddContainerAt(string dn) => Add(ObjectTypes.Container, dn, new Node(ObjectTypes.Container));
+
     /// <summary>Mock only: adds a group in <paramref name="container"/>, as an administrator would outside IAM.</summary>
     public ObjectRef AddGroup(string name, ObjectRef container) => Add(ObjectTypes.Entitlement, $"CN={name},{container.Id}", new Node(ObjectTypes.Entitlement));
 

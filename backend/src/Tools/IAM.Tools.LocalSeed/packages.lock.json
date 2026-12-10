@@ -230,6 +230,18 @@
           "IAM.BuildingBlocks.Abstractions": "[1.0.0, )"
         }
       },
+      "iam.modules.account.endpoints": {
+        "type": "Project",
+        "dependencies": {
+          "FluentValidation": "[12.2.0, )",
+          "IAM.BuildingBlocks.Abstractions": "[1.0.0, )",
+          "IAM.BuildingBlocks.Security": "[1.0.0, )",
+          "IAM.Modules.Account.Application": "[1.0.0, )",
+          "IAM.Modules.Account.Contracts": "[1.0.0, )",
+          "IAM.Modules.Account.Infrastructure": "[1.0.0, )",
+          "IAM.Modules.Administration.Contracts": "[1.0.0, )"
+        }
+      },
       "iam.modules.account.infrastructure": {
         "type": "Project",
         "dependencies": {

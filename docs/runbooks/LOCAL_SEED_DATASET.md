@@ -12,6 +12,7 @@ The seed tool (`backend/src/Tools/IAM.Tools.LocalSeed`) fills a local database w
 | Applications | 4 | `seed_directory`, `seed_finance`, `seed_hr_portal`, `seed_crm`; owner `--owner` |
 | Entitlements | 20 | 5 per application; 4 standard (Medium risk, Primary accounts) and 1 privileged (High risk, Secondary accounts) each; owner `--owner`, who accepts each one |
 | SoD rules | 2 | `dir_readers` with `fin_ap_approver`; `fin_ap_clerk` with `fin_ap_approver` |
+| Naming rule | 1 | `seed_directory` Primary accounts: `seed.<company>.<department>.<subgroup>` (DL-129) |
 | Birthright policy | 1 | `seed_joiner_directory`: joiners in department `010` get `dir_readers`, with no per-person approval |
 | Approval matrix | 1 | three rules (below); only if the deployment has no matrix yet |
 | People | 100 | written to `hr-joiners.json`; the Lifecycle worker records them through the real HR sync |
@@ -62,9 +63,13 @@ dotnet run --project backend/src/Tools/IAM.Tools.LocalSeed -- --maker 0193f1c0-d
 |---|---|
 | `hr-joiners.json` | the 100 joiners; written once and kept on later runs |
 | `lifecycle-worker.seed.json` | `Lifecycle:MockHr:Source` and `Path` for the Lifecycle worker |
-| `provisioning-worker.seed.json` | binds `seed_directory` to the mock AD connector (never production-ready, CLAUDE.md rule 10) |
+| `provisioning-worker.seed.json` | binds `seed_directory` to the mock AD connector (never production-ready, CLAUDE.md rule 10), and lists what the mock holds (DL-129): base DN `DC=corp,DC=test`, the OUs `Users` and `Groups`, and one group per `seed_directory` entitlement. Flat keys, as user secrets store them |
 
-Then start the Lifecycle worker with those settings (copy them into its user secrets). It records the people, and joiners in department `010` get their birthright plan. To walk the pilot, follow [PILOT_END_TO_END.md](PILOT_END_TO_END.md) from "Proposing and checking a link".
+Then start the Lifecycle worker with those settings (copy them into its user secrets, and the Provisioning worker's likewise; the one-command setup does both).
+
+**The mock directory** (DL-129). The Provisioning worker's mock AD connector lives in memory. At start it holds exactly the OUs and groups listed in its settings, checked first: a name outside the base DN, a group outside a listed OU, a repeat, or a `mock-ad` binding to an unlisted OU stops the worker. It forgets every account it made when the worker stops, while the Account module still lists them, so later changes to those accounts fail (R-053). To start clean, recreate the local database.
+
+**The naming rule** (DL-129). The seed makes the `seed_directory` Primary naming rule `seed.<company>.<department>.<subgroup>` (for example `seed.0010.010.01`), drafted and proposed by the maker and approved by the checker. The seed's codes give only 50 different names for 100 people: the second person with a name gets nothing (the directory refuses the create as `AlreadyExists`), never the first person's account. It records the people, and joiners in department `010` get their birthright plan. To walk the pilot, follow [PILOT_END_TO_END.md](PILOT_END_TO_END.md) from "Proposing and checking a link".
 
 ## Running it again
 A second run finds everything and changes nothing.

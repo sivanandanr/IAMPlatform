@@ -1,6 +1,7 @@
 using IAM.BuildingBlocks.Abstractions.People;
 using IAM.BuildingBlocks.Persistence;
 using IAM.BuildingBlocks.Security.SecretDelivery;
+using IAM.Modules.Account.Endpoints;
 using IAM.Modules.Administration.Endpoints;
 using IAM.Modules.Audit.Endpoints;
 using IAM.Modules.Catalog.Endpoints;
@@ -38,7 +39,7 @@ internal static class LocalSeedTool
     internal static readonly HashSet<string> LocalHosts = new(StringComparer.OrdinalIgnoreCase) { "localhost", "127.0.0.1", "::1", "(local)", "." };
 
     /// <summary>Module schemas whose services the seed composes; each needs its own connection string, as in the API.</summary>
-    internal static readonly string[] Schemas = ["identity", "organization", "catalog", "policy", "configuration", "audit"];
+    internal static readonly string[] Schemas = ["identity", "organization", "catalog", "policy", "configuration", "audit", "account"];
 
     public static async Task<int> RunAsync(string[] args, IConfiguration configuration, string? environmentName, TextWriter output, TimeProvider clock, CancellationToken cancellationToken)
     {
@@ -182,6 +183,11 @@ internal static class LocalSeedTool
         services.AddIdentityModule();
         services.AddOrganizationModule();
         services.AddCatalogModule();
+
+        // DL-129: the Account module for the naming rule only. The seed makes and requests no accounts, so the account review
+        // gate (which reads provisioning items) is one that always says "needs review": it fails closed if anything asks.
+        services.AddScoped<IAM.Modules.Account.Contracts.IAccountReviewGate, ClosedAccountReviewGate>();
+        services.AddAccountModule();
         services.AddPolicyModule();
         services.AddAuditModule(configuration);
         services.AddAdministrationModule();
@@ -225,4 +231,19 @@ internal static class LocalSeedTool
 
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
+}
+
+/// <summary>
+/// The seed's account review gate (DL-129): every account needs a review and every owner waits, so nothing the seed could
+/// ever be asked to do with an account goes ahead. The seed itself only defines a naming rule, which never asks.
+/// </summary>
+internal sealed class ClosedAccountReviewGate : IAM.Modules.Account.Contracts.IAccountReviewGate
+{
+    public Task<bool> NeedsReviewAsync(Guid accountId, CancellationToken cancellationToken) => Task.FromResult(true);
+
+    public Task<bool> AnyNeedsReviewAsync(Guid applicationId, string owner, CancellationToken cancellationToken) => Task.FromResult(true);
+
+    public Task<bool> PersonAccountWaitsAsync(Guid applicationId, Guid personId, CancellationToken cancellationToken) => Task.FromResult(true);
+
+    public Task<bool> LinkedAccountWaitsAsync(Guid applicationId, string signInId, CancellationToken cancellationToken) => Task.FromResult(true);
 }
