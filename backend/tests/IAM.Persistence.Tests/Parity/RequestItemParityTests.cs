@@ -507,7 +507,7 @@ public sealed partial class RequestItemParityTests(ParityDatabase db, RabbitMqBr
         var catalog = TestSupport.CreateCatalog(db.Provider, db.CatalogAppConnectionString);
         Track(provisioning, identity, lifecycle, policy, catalog);
         return new AccessConflicts(provisioning, new PersonLinks(identity), new JoinerPlanItems(lifecycle),
-            new SodRuleDirectory(new BirthrightChecks(new EntitlementDirectory(catalog), new AnyWorkgroup(), policy)));
+            new SodRuleDirectory(policy));
     }
 
     private CatalogScope Catalog(string actor, Grants permissions)

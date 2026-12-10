@@ -172,10 +172,10 @@ public sealed class BirthrightAndSodParityTests(ParityDatabase db)
 
         await using (var context = Context(Author))
         {
-            var conflict = (await new SodRuleDirectory(Checks(context, world)).FindConflictsAsync([other, pay, approve], Ct)).ShouldHaveSingleItem();
+            var conflict = (await new SodRuleDirectory(context).FindConflictsAsync([other, pay, approve], Ct)).ShouldHaveSingleItem();
             conflict.RuleId.ShouldBe(proposed.RuleId);
             conflict.ContentHash.ShouldBe(proposed.ContentHash);
-            (await new SodRuleDirectory(Checks(context, world)).FindConflictsAsync([pay, other], Ct)).ShouldBeEmpty();
+            (await new SodRuleDirectory(context).FindConflictsAsync([pay, other], Ct)).ShouldBeEmpty();
         }
 
         // A policy whose own grants conflict can't be created; a new rule names the active policies it now blocks.
@@ -215,7 +215,7 @@ public sealed class BirthrightAndSodParityTests(ParityDatabase db)
 
         await using (var context = Context(Author))
         {
-            (await new SodRuleDirectory(Checks(context, world)).FindConflictsAsync([pay, approve], Ct)).ShouldBeEmpty();
+            (await new SodRuleDirectory(context).FindConflictsAsync([pay, approve], Ct)).ShouldBeEmpty();
         }
     }
 

@@ -17,7 +17,7 @@ public static class PolicyModule
     public static IServiceCollection AddPolicyModule(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddPolicyInfrastructure();
+        services.AddPolicyAdministration();
         services.AddExceptionHandler<MatrixExceptionHandler>();
         services.AddSingleton<FluentValidation.IValidator<MatrixDraftBody>, MatrixDraftBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<MatrixReasonBody>, MatrixReasonBodyValidator>();

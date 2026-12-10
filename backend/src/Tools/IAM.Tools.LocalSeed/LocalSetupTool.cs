@@ -71,7 +71,7 @@ internal static class LocalSetupTool
         {
             return parsed.Check
                 ? await run.CheckAsync(cancellationToken).ConfigureAwait(false)
-                : await run.SetupAsync(parsed.Directory!, clock, cancellationToken).ConfigureAwait(false);
+                : await run.SetupAsync(Path.GetFullPath(parsed.Directory!), clock, cancellationToken).ConfigureAwait(false);
         }
         catch (SetupStoppedException ex)
         {
@@ -151,6 +151,12 @@ internal static class LocalSetupTool
 
     internal static string NewPassword() =>
         "Aa1-" + RandomNumberGenerator.GetString("abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", 32);
+
+    /// <summary>
+    /// The seed's HR file in full form, as the Lifecycle worker requires (DL-111): a directory given as <c>C:/a/b</c>, as Git Bash
+    /// passes it, would otherwise give <c>C:/a/b\hr-joiners.json</c>, which the worker refuses (DL-128).
+    /// </summary>
+    internal static string HrFilePath(string directory) => Path.Combine(Path.GetFullPath(directory), SeedFiles.HrFileName);
 
     internal static string NewKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
@@ -440,7 +446,7 @@ internal sealed class LocalSetupRun(LocalSetupTool.Target target, TextWriter out
     {
         var lifecycle = UserSecretsFile.Open(secretsPath(LocalHosts.Named("IAM.Workers.Lifecycle").UserSecretsId));
         lifecycle.Set("Lifecycle:MockHr:Source", SeedPlan.HrSource);
-        lifecycle.Set("Lifecycle:MockHr:Path", Path.Combine(directory, SeedFiles.HrFileName));
+        lifecycle.Set("Lifecycle:MockHr:Path", LocalSetupTool.HrFilePath(directory));
         lifecycle.Save();
 
         var provisioning = UserSecretsFile.Open(secretsPath(LocalHosts.Named("IAM.Workers.Provisioning").UserSecretsId));

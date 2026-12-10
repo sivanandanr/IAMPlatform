@@ -28,18 +28,27 @@ public sealed class JoinerPlanItems(LifecycleDbContext db) : IJoinerPlanItems
             orderby item.Id
             select new { item, plan })
             .Take(IJoinerPlanItems.MaxPage + 1)
-            .ToListAsync(cancellationToken).ConfigureAwait(false)).Select(x => Map(new Row(x.item, x.plan)))];
+            .ToListAsync(cancellationToken).ConfigureAwait(false)).Select(x => Map(new Row { Item = x.item, Plan = x.plan }))];
 
     private IQueryable<Row> Query() =>
         from item in db.JoinerPlanItems.AsNoTracking()
         join plan in db.JoinerPlans.AsNoTracking() on item.PlanId equals plan.Id
         where item.Classification == JoinerPlanRules.BirthrightAuto && item.EntitlementId != null && item.ProvisionFrom != null && plan.Outcome == JoinerPlanRules.Planned
-        select new Row(item, plan);
+        select new Row { Item = item, Plan = plan };
 
     private static JoinerPlanGrant Map(Row row) => new(
         row.Item.Id, row.Plan.Id, row.Plan.HrEventId, row.Plan.PersonId, row.Plan.Source, row.Plan.CorrelationId,
         row.Item.PolicyId, row.Item.PolicyKey, row.Item.PolicyVersionId, row.Item.PolicyVersionNumber, row.Item.PolicyContentHash, row.Item.PolicyCompiledHash,
         row.Item.EntitlementId!.Value, row.Item.EntitlementVersion!.Value, row.Item.EntitlementContentHash!, row.Item.Classification, row.Item.ProvisionFrom!.Value);
 
-    private sealed record Row(JoinerPlanItem Item, JoinerPlan Plan);
+    /// <summary>
+    /// An item with its plan. Built with an initializer, never a constructor: EF Core can filter and order on the members of an
+    /// initialized object, but not of one made by a constructor, which failed every query composed on <see cref="Query"/> (DL-128).
+    /// </summary>
+    private sealed class Row
+    {
+        public required JoinerPlanItem Item { get; init; }
+
+        public required JoinerPlan Plan { get; init; }
+    }
 }

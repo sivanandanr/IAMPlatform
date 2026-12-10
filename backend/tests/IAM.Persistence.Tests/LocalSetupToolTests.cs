@@ -187,6 +187,23 @@ public sealed class LocalSetupToolTests : IDisposable
             .Encrypt.ShouldBe(Microsoft.Data.SqlClient.SqlConnectionEncryptOption.Strict);
     }
 
+    [Theory]
+    [InlineData("C:/Projects/IAMPlatform/.local/seed")]
+    [InlineData(@"C:\Projects\IAMPlatform\.local\seed\")]
+    [InlineData(@"C:\Projects\IAMPlatform\.local\seed")]
+    public void TheHrFileSettingIsOneTheLifecycleWorkerAccepts(string directory)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var path = LocalSetupTool.HrFilePath(directory);
+
+        path.ShouldBe(@"C:\Projects\IAMPlatform\.local\seed\hr-joiners.json");
+        IAM.Modules.Lifecycle.Infrastructure.HrEvents.MockHrSettings.Create("local_seed", path).Path.ShouldBe(path);
+    }
+
     [Fact]
     public void ASecretsFileKeepsOtherKeysAndNeverEchoesBadContent()
     {

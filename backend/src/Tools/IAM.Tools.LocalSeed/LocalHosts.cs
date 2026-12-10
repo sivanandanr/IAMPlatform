@@ -61,10 +61,10 @@ internal static class LocalHosts
         new("IAM.Api", "iam-platform-api-local", Own(
             "identity", "organization", "catalog", "policy", "configuration", "audit", "workflow", "account", "request", "notification", "provisioning")
             .With("lifecycle", IamDatabaseSetup.LifecycleReaderLogin), Audit: true, HrHashKey: null, LedgerKey: null),
-        new("IAM.Workers.Workflow", "iam-platform-workflow-worker-local", Own("audit", "catalog", "identity", "organization", "workflow"), Audit: true, HrHashKey: null, LedgerKey: null),
+        new("IAM.Workers.Workflow", "iam-platform-workflow-worker-local", Own("audit", "catalog", "identity", "organization", "request", "workflow"), Audit: true, HrHashKey: null, LedgerKey: null),
         new("IAM.Workers.Notification", "iam-platform-notification-worker-local", Own("notification"), Audit: false, HrHashKey: null, LedgerKey: null),
         new("IAM.Workers.Request", "iam-platform-request-worker-local", Own("request"), Audit: false, HrHashKey: null, LedgerKey: null),
-        new("IAM.Workers.Provisioning", "iam-platform-provisioning-worker-local", Own("account", "audit", "catalog", "identity", "policy", "provisioning")
+        new("IAM.Workers.Provisioning", "iam-platform-provisioning-worker-local", Own("account", "audit", "catalog", "identity", "policy", "provisioning", "request", "workflow")
             .With("lifecycle", IamDatabaseSetup.LifecycleReaderLogin), Audit: true, HrHashKey: null, LedgerKey: "Provisioning:Ledger"),
         new("IAM.Workers.Lifecycle", "iam-platform-lifecycle-worker-local", Own("audit", "catalog", "lifecycle", "policy")
             .With("identity", IamDatabaseSetup.IdentityHrLogin), Audit: true, HrHashKey: "Lifecycle:HrHash", LedgerKey: null),

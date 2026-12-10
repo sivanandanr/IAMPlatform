@@ -17,7 +17,7 @@ public static class CatalogModule
     public static IServiceCollection AddCatalogModule(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddCatalogInfrastructure();
+        services.AddCatalogAdministration();
         services.AddExceptionHandler<CatalogExceptionHandler>();
         services.AddSingleton<FluentValidation.IValidator<RegisterApplicationBody>, RegisterApplicationBodyValidator>();
         services.AddSingleton<FluentValidation.IValidator<RenameApplicationBody>, RenameApplicationBodyValidator>();

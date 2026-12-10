@@ -378,7 +378,7 @@ public sealed class SodRuleService(
 }
 
 /// <summary>The active SoD rules for other modules (DL-112): pairs both of whose entitlements are in the given set.</summary>
-public sealed class SodRuleDirectory(BirthrightChecks checks) : ISodRules
+public sealed class SodRuleDirectory(PolicyDbContext db) : ISodRules
 {
     public async Task<IReadOnlyList<SodConflict>> FindConflictsAsync(IReadOnlyCollection<Guid> entitlementIds, CancellationToken cancellationToken)
     {
@@ -388,7 +388,7 @@ public sealed class SodRuleDirectory(BirthrightChecks checks) : ISodRules
             throw new ArgumentException($"At most {ISodRules.MaxEntitlements} entitlements can be checked at once.", nameof(entitlementIds));
         }
 
-        var rules = await checks.ConflictsAsync(entitlementIds, cancellationToken).ConfigureAwait(false);
+        var rules = await SodConflictQuery.ActiveAsync(db, entitlementIds, cancellationToken).ConfigureAwait(false);
         return [.. rules.Select(r => new SodConflict(r.Id, r.Key, r.ContentHash, r.FirstEntitlementId, r.SecondEntitlementId))];
     }
 }
