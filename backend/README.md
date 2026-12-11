@@ -38,7 +38,7 @@ Also enforced:
 Rules are checked against the declared `.csproj` references **and** the compiled assembly references.
 
 ## Commands
-Prerequisite: .NET SDK 10.0.403 or a later 10.0 patch (pinned in `/global.json`).
+Prerequisite: .NET SDK 10.0.405 or a later 10.0 patch (pinned in `/global.json`).
 ```bash
 dotnet restore IAM.slnx
 ```

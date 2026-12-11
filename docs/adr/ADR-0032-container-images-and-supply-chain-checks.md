@@ -21,7 +21,7 @@ Status: Proposed (DL-125; built and run locally; not approved) | Date: 2026-12-0
 | `iam/bff` | `Host/IAM.Bff` |
 | `iam/worker-lifecycle`, `-notification`, `-provisioning`, `-request`, `-workflow` | `Workers/IAM.Workers.*` |
 
-- **Build stage:** `mcr.microsoft.com/dotnet/sdk:10.0.403-noble`, pinned by digest, matching `global.json`. Locked restore and Release build with warnings as errors, as in CI. The context is the repository root, cut down by `backend/Dockerfile.dockerignore` to an allowlist: shared build files and `backend/src` without `bin`, `obj` or local settings. `.env` can't reach the build.
+- **Build stage:** `mcr.microsoft.com/dotnet/sdk:10.0.405-noble` (10.0.403 until DL-130), pinned by digest, matching `global.json`. Locked restore and Release build with warnings as errors, as in CI. The context is the repository root, cut down by `backend/Dockerfile.dockerignore` to an allowlist: shared build files and `backend/src` without `bin`, `obj` or local settings. `.env` can't reach the build.
 - **Runtime stage:** `mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled`, pinned by digest. Chiseled Ubuntu: no shell, no package manager. The workers use it too, because they reference ASP.NET Core through the Security building block.
 - **Process:** user 1654 (non-root). The application files are owned by root, mode 0555, so the process can't change its own code. Entry point `/app/iam-host`; `.pdb` files and `appsettings.Development.json` are removed.
 - **Secrets:** none in the image. `Secrets__Directory=/run/iam-secrets` is set, so a host without the mount stops at startup (DL-124). The base image sets `DOTNET_RUNNING_IN_CONTAINER=true`, so Development is refused in these images (DL-124(k)). `DOTNET_ENVIRONMENT` is not set, which means Production.
@@ -71,5 +71,5 @@ Local, 2026-12-09 (Docker Desktop, Windows 11, Linux containers):
 ## Open questions and approvals
 - Registry, signing (keyless or key-based) and promotion stages: wait for the deployment platform decision.
 - Branch protection making `containers` a required check (O-2).
-- Dependabot or another way to keep base-image digests and Trivy current.
+- Dependabot or another way to keep base-image digests and Trivy current. `scripts/base-image-check.sh` (DL-130) says when a pinned tag has moved to a newer digest; running it on a schedule is still to decide.
 - Sign-off: DevOps lead and Security Architect (approval pack §4).
