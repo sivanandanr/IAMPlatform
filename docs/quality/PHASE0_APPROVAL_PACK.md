@@ -180,4 +180,5 @@ One row per decision. "Approved with conditions" lists the conditions; "Sent bac
 | DL-127 (one-command local setup), R-051 | Lead Solution Architect + Security Architect | | | | |
 | DL-128 (workers register only what they use; provisioning runner could not be created), R-052 | Lead Solution Architect + Security Architect | | | | |
 | DL-129 (local mock directory matches the seed; seed naming rule), R-053 | Lead Solution Architect + Security Architect | | | | |
+| DL-130 (build SDK 10.0.405; base-image check script), R-049 update | DevOps lead + Security Architect | | | | |
 | Open decisions in 2.7 | Business owners / BA | | | | |
