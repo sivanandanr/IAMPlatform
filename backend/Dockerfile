@@ -9,8 +9,8 @@
 # - No secret is ever in the image. Secrets are mounted at /run/iam-secrets at run time (DL-124, ADR-0031); without the mount the
 #   host stops at startup.
 
-ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
-ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled@sha256:2721816bf06e13da5a162a9e3ee759ae475697f75730e25cca647976034896e0
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e
+ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled@sha256:b0d2fb5222beaf8dd6501192a8cafbef42a04fcfcc72602ecd4c4e756aacc2fb
 
 FROM ${SDK_IMAGE} AS build
 # The host project, relative to backend/src, for example Workers/IAM.Workers.Provisioning/IAM.Workers.Provisioning.csproj.

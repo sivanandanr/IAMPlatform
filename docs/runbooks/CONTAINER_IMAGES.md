@@ -54,7 +54,7 @@ trivy image --format cyclonedx --output api.cdx.json iam/api:local
 2. Base image: `scripts/base-image-check.sh` says whether either pinned tag now points to a newer digest (exit 3, the new digest printed; exit 0 up to date; DL-130). Or look up the new digest with `docker buildx imagetools inspect mcr.microsoft.com/dotnet/aspnet:<tag>` and change both the tag and the digest in `backend/Dockerfile` in a reviewed PR.
 3. Don't add `--skip` options or a `.trivyignore` to get past the gate. The only way past it is an entry in `.trivy-exceptions`: one finding, with a reason, a reference, an owner decision, Security Architect approval and an `exp:` date (at most two weeks ahead). After that date the gate fails again. Remove the entry when the fix lands.
 
-Current exceptions: CVE-2026-136270 (libc6, base image), until 2026-12-23 (R-049). On 2026-12-11 Microsoft had not rebuilt `aspnet:10.0.16-noble-chiseled`; run `scripts/base-image-check.sh` to see whether it has. If there is no rebuild by 2026-12-21, the owner and Security Architect decide what happens before the expiry (R-049).
+Current exceptions: none. CVE-2026-136270 (libc6, base image) was removed on 2026-12-22, when Microsoft's rebuilt `aspnet:10.0.16-noble-chiseled` image (built 2026-12-15) was pinned (DL-130(a), R-049).
 
 Findings with no fixed version are listed by the "Unfixed HIGH and CRITICAL findings" step and tracked under R-049.
 
