@@ -66,6 +66,7 @@ Local, 2026-12-09 (Docker Desktop, Windows 11, Linux containers):
 - Trivy v0.77.0 on the seven saved images: 0 HIGH or CRITICAL findings, with or without a fix; no secrets found. SBOM for `iam/api`: CycloneDX 1.7, 127 components (8 Ubuntu packages, 115 NuGet packages).
 - Refused startups exit with the runtime's unhandled-exception code (139 in these images) after printing the reason. The smoke test checks a non-zero exit that is not the 90-second timeout.
 - First CI run (PR #89): build, smoke test and SBOM passed on the Linux runner; the gate failed on CVE-2026-136270 (HIGH, libc6 2.39-0ubuntu8.12, fixed in 8.13), published 2026-12-08, after the local scan. Microsoft had not published a rebuilt image. The images contain no setuid or setgid file, which the exploit needs. Owner decision 2026-12-09: an expiring exception until 2026-12-23, pending Security Architect sign-off. Checked locally: the gate fails without the entry, passes with it, and fails again with an expired entry.
+- DL-130(a), 2026-12-22: Microsoft rebuilt both base images on 2026-12-15 (same .NET versions); the rebuilt digests are pinned and the CVE-2026-136270 exception is removed. Proof is the CI scan gate passing with no exception.
 - Workflow YAML not linted locally (no actionlint or YAML parser installed); first evidence comes from the first PR run.
 
 ## Open questions and approvals
